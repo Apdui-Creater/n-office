@@ -120,6 +120,13 @@ test('스캔한 쪽은 읽어 둔 글이 넉넉할 때만 그림을 뺀다', asy
   assert.equal(enough.notes.length, 1);
 });
 
+test('옆면에 찍은 글을 따라 스캔을 눕히지 않고, 돌려 쓴 종이는 세운다', async () => {
+  const pages = await getDocument({ data: new Uint8Array(readFileSync('tests/fixtures/turned.pdf')), fontExtraProperties: true, verbosity: 0, standardFontDataUrl: 'node_modules/pdfjs-dist/standard_fonts/' }).promise;
+  const [scanned, sideways] = [await readLeaf(pages, 0, 0, blind), await readLeaf(pages, 1, 0, blind)];
+  assert.deepEqual([scanned.width, scanned.height], [595, 842]);
+  assert.deepEqual([sideways.width, sideways.height], [842, 595]);
+});
+
 test('작은 동그라미로 그린 가운뎃점을 글로 되돌린다', async () => {
   const words = [word('인수', 60, 100), word('합병', 84, 100)];
   const { sections, notes } = await layOut(1, async () => leaf({ words, art: [{ x: 81.2, y: 95.5, w: 1.6, h: 1.6 }] }));
