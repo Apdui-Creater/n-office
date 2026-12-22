@@ -5,12 +5,14 @@ import { openDocument } from './engines/index.ts';
 import type { Limit } from './engines/types.ts';
 import { DocumentError } from './errors.ts';
 import { fingerprint } from './fingerprint.ts';
+import { showHelp } from './help.ts';
 import { Indexer } from './indexer.ts';
 import { Library } from './library.ts';
 import { NotesPane } from './notes-pane.ts';
-import { Notebook } from './notebook.ts';
+import { Notebook, removeDrafts } from './notebook.ts';
 import {
   documentName,
+  onCleared,
   onCloseAsked,
   onJump,
   openLibrary,
@@ -24,8 +26,9 @@ import {
   type Jump,
   type ViewState,
 } from './platform.ts';
-import { savePrefs } from './prefs.ts';
+import { applyListSize, prefs, savePrefs } from './prefs.ts';
 import { showRecent } from './recent.ts';
+import { showSettings } from './settings.ts';
 import { Show, type Source } from './show.ts';
 import { Side } from './side.ts';
 import { PageView } from './viewer.ts';
@@ -115,7 +118,13 @@ class ViewMemory {
   constructor(view: PageView, side: Side, saved: ViewState | null) {
     this.view = view;
     this.side = side;
-    if (!saved) return;
+    if (!saved) {
+      const { fit, pane } = prefs();
+      if (pane) side.show(pane);
+      if (fit === 'actual') view.setScale(1);
+      else view.setFit(fit);
+      return;
+    }
     if (saved.pane) side.show(saved.pane);
     if (saved.fit) view.setFit(saved.fit);
     else view.setScale(saved.scale);
@@ -179,7 +188,7 @@ async function load(): Promise<void> {
     });
     if (signal.aborted) return engine.close();
     // 기록을 읽지 못해도 문서는 보여 준다.
-    const saved = await rememberDocument().catch((error) => (console.error(error), null));
+    const saved = await rememberDocument(prefs().keepRecent).catch((error) => (console.error(error), null));
     const to = await takeJump().catch((error) => (console.error(error), null));
     if (signal.aborted) return engine.close();
     if (to && saved) saved.page = 0;
@@ -226,6 +235,7 @@ async function load(): Promise<void> {
       $('notes-toggle').ariaPressed = String(open);
       savePrefs({ notesOpen: open });
     };
+    $('side-toggle').ariaPressed = String(!!panel.pane);
     $('notes-toggle').ariaPressed = String(pane.open);
     notebook.onChange = () => {
       pane.refresh();
@@ -302,6 +312,12 @@ async function copyPage(): Promise<void> {
   setTimeout(() => ($('copy').textContent = '글 복사'), 1500);
 }
 
+/** 기록을 지웠을 수 있으므로 닫은 뒤 시작 화면을 고친다. */
+async function openSettings(): Promise<void> {
+  await showSettings();
+  if (!$('start').hidden) showPart('start');
+}
+
 $('open').onclick = $('open-big').onclick = () => void pickFiles();
 $('zoom-in').onclick = () => view?.setScale(view.scale * 1.1);
 $('zoom-out').onclick = () => view?.setScale(view.scale / 1.1);
@@ -312,6 +328,8 @@ $('search-open').onclick = () => side?.open('search');
 $('notes-toggle').onclick = () => notes?.toggle();
 $('show-start').onclick = () => void startShow('dialog');
 $('library-open').onclick = () => void openLibrary();
+$('settings').onclick = () => void openSettings();
+$('help').onclick = () => void showHelp();
 $('copy').onclick = () => void copyPage();
 pageInput.onchange = () => {
   const page = Number.parseInt(pageInput.value, 10);
@@ -343,6 +361,11 @@ window.addEventListener('keydown', (event) => {
   if (event.ctrlKey && event.key.toLowerCase() === 'o') {
     event.preventDefault();
     void pickFiles();
+    return;
+  }
+  if (event.key === 'F1') {
+    event.preventDefault();
+    if (!show) void showHelp();
     return;
   }
   if (event.ctrlKey && event.shiftKey && event.code === 'KeyF') {
@@ -386,7 +409,12 @@ window.addEventListener('keydown', (event) => {
 
 onDocument(() => void load());
 onJump(() => void takeJump().then((to) => to && view && jump(to)));
+onCleared(() => {
+  removeDrafts();
+  source?.notebook.forget();
+});
 onCloseAsked(() => void show?.askClose());
+applyListSize();
 void load();
 
 // 다른 창에서 문서를 열면 목록이 바뀐다.

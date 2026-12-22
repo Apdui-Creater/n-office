@@ -1,7 +1,15 @@
 import type { ShowFit } from './deck.ts';
+import type { Pane } from './platform.ts';
 
 /** 문서와 관계없이 다음에도 이어 쓰는 설정 */
 export interface Prefs {
+  /** 처음 여는 문서의 확대율과 왼쪽 칸 */
+  fit: 'width' | 'page' | 'actual';
+  pane: Pane | null;
+  /** 최근 문서와 왼쪽 칸의 글자 크기(px) */
+  listSize: number;
+  /** 최근 문서와 보던 자리를 기억한다. */
+  keepRecent: boolean;
   /** 노트 글자 크기(px). 발표자 화면은 이보다 크게 쓴다. */
   noteSize: number;
   presenterNoteSize: number;
@@ -15,6 +23,10 @@ export interface Prefs {
 
 const KEY = 'prefs';
 const DEFAULTS: Prefs = {
+  fit: 'width',
+  pane: null,
+  listSize: 14,
+  keepRecent: true,
   noteSize: 14,
   presenterNoteSize: 22,
   notesOpen: false,
@@ -34,6 +46,10 @@ export function prefs(): Prefs {
 export function savePrefs(changed: Partial<Prefs>): void {
   localStorage.setItem(KEY, JSON.stringify({ ...prefs(), ...changed }));
 }
+
+export const resetPrefs = (): void => localStorage.removeItem(KEY);
+
+export const applyListSize = (): void => document.documentElement.style.setProperty('--list-size', `${prefs().listSize}px`);
 
 type SizePref = 'noteSize' | 'presenterNoteSize';
 

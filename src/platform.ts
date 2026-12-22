@@ -36,9 +36,9 @@ export const pickFiles = async (): Promise<void> => (isTauri() ? invoke('pick_fi
 /** 창에서 문서를 떼어 낸다. 그 뒤에 여는 문서는 이 창에 열린다. */
 export const releaseDocument = async (): Promise<void> => (isTauri() ? invoke('release_document') : undefined);
 
-/** 이 창의 문서를 최근 문서 맨 위에 올리고, 지난번에 보던 상태를 돌려준다. */
-export const rememberDocument = async (): Promise<ViewState | null> =>
-  isTauri() ? invoke('remember_document') : null;
+/** 이 창의 문서를 최근 문서 맨 위에 올리고, 지난번에 보던 상태를 돌려준다. 기록을 껐으면 올리지 않는다. */
+export const rememberDocument = async (keep: boolean): Promise<ViewState | null> =>
+  isTauri() ? invoke('remember_document', { keep }) : null;
 
 export const saveView = async (view: ViewState): Promise<void> =>
   isTauri() ? invoke('save_view', { view }) : undefined;
@@ -188,6 +188,16 @@ export function onIndex(callback: (paused: boolean) => void): void {
 /** 이미 열려 있는 문서를 검색 결과에서 눌렀다. */
 export function onJump(callback: () => void): void {
   if (isTauri()) void getCurrentWindow().listen('jump', callback);
+}
+
+/** 최근 문서, 색인, 노트를 모두 지운다. */
+export const clearRecords = async (): Promise<void> => (isTauri() ? invoke('clear_records') : undefined);
+
+export const dataFolder = async (): Promise<string> => (isTauri() ? invoke('data_folder') : '');
+
+/** 다른 창에서 기록을 모두 지웠을 때도 알려 준다. */
+export function onCleared(callback: () => void): void {
+  if (isTauri()) void getCurrentWindow().listen('cleared', callback);
 }
 
 /** 이 창에 새 문서가 배정되면 알려 준다. */

@@ -64,6 +64,14 @@ impl Notes {
         Ok(())
     }
 
+    pub fn clear(&self) -> io::Result<()> {
+        let _guard = self.lock.lock().unwrap();
+        match fs::remove_dir_all(&self.folder) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+
     /// 읽지 못하는 파일은 건너뛰되 지우지 않는다.
     fn records(&self) -> io::Result<Vec<(PathBuf, Record)>> {
         let files = match fs::read_dir(&self.folder) {

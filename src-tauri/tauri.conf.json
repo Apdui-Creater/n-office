@@ -5,7 +5,7 @@
   "identifier": "kr.n-office.viewer",
   "build": {
     "beforeDevCommand": "npm run dev",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run licenses && npm run build",
     "devUrl": "http://localhost:5173",
     "frontendDist": "../dist"
   },
@@ -21,7 +21,7 @@
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
     "windows": {
       "webviewInstallMode": { "type": "skip" },
-      "nsis": { "installMode": "currentUser", "languages": ["Korean"], "displayLanguageSelector": false }
+      "nsis": { "installMode": "currentUser", "languages": ["Korean"], "customLanguageFiles": { "Korean": "Korean.nsh" }, "displayLanguageSelector": false }
     }
   }
 }

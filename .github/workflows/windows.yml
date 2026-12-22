@@ -56,12 +56,24 @@ jobs:
           New-Item $key -Force | Out-Null
           Set-ItemProperty $key 'n-office.exe' '--remote-debugging-port=9222'
           node tests/smoke.ts
-      - name: 제거
+      - name: 덮어 설치와 제거
         shell: pwsh
         run: |
+          $data = "$env:LOCALAPPDATA/kr.n-office.viewer"
+          function Get-Records {
+            Get-ChildItem $data -Recurse -File | Where-Object { $_.FullName -notmatch 'EBWebView' } |
+              Sort-Object FullName | ForEach-Object { "$($_.Name) $((Get-FileHash $_.FullName).Hash)" }
+          }
+          $before = Get-Records
+          $before
+          if (-not (Get-ChildItem "$data/notes")) { throw '시험할 노트가 없음' }
+          if (-not (Test-Path "$data/window.json")) { throw '창 자리가 저장되지 않음' }
+          Start-Process (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe) -ArgumentList '/S' -Wait
+          if (Compare-Object $before @(Get-Records)) { throw '덮어 설치한 뒤 기록이 달라짐' }
           Start-Process "$env:LOCALAPPDATA/N-office/uninstall.exe" -ArgumentList '/S' -Wait
           Start-Sleep 5
           if (Test-Path "$env:LOCALAPPDATA/N-office/n-office.exe") { throw '제거 뒤에도 프로그램이 남아 있음' }
+          if (Compare-Object $before @(Get-Records)) { throw '지우겠다고 고르지 않았는데 제거한 뒤 기록이 달라짐' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

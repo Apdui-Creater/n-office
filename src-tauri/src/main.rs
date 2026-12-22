@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod bounds;
 mod index;
 mod library;
 mod notes;
@@ -20,6 +21,7 @@ use tauri::{
 };
 use tauri_plugin_dialog::DialogExt;
 
+use bounds::LastBounds;
 use index::{Index, Stamp};
 use notes::Notes;
 use recent::{Listing, Recent, View};
@@ -71,6 +73,7 @@ impl Documents {
 fn new_window(app: &AppHandle, path: Option<PathBuf>) -> tauri::Result<()> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let label = format!("doc-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let first = app.webview_windows().is_empty();
     if let Some(path) = path {
         app.state::<Documents>().assign(&label, path);
     }
@@ -78,11 +81,21 @@ fn new_window(app: &AppHandle, path: Option<PathBuf>) -> tauri::Result<()> {
         .title("N-office")
         .inner_size(1100.0, 800.0)
         .min_inner_size(480.0, 360.0)
+        // 자리와 크기를 맞춘 뒤에 보여야 창이 튀지 않는다.
+        .visible(false)
         .build();
-    if built.is_err() {
-        app.state::<Documents>().forget(&label);
+    let window = match built {
+        Ok(window) => window,
+        Err(error) => {
+            app.state::<Documents>().forget(&label);
+            return Err(error);
+        }
+    };
+    if let Err(error) = app.state::<LastBounds>().restore(&window, first) {
+        eprintln!("창 자리를 되살리지 못함: {error}");
     }
-    built.map(|_| ())
+    window.show()?;
+    window.set_focus()
 }
 
 /// 이미 열린 문서는 그 창을 앞으로 가져온다. 아니면 비어 있는 `from` 창에, 그것도 아니면 새 창에 연다.
@@ -143,13 +156,18 @@ fn release_document(window: WebviewWindow, documents: State<Documents>) {
     let _ = window.set_title("N-office");
 }
 
+/// 기록을 끄면(`keep` 이 false) 목록에 올리지 않는다. 목록에 없는 문서는 보던 쪽도 저장하지 않는다.
 #[tauri::command(async)]
 fn remember_document(
     window: WebviewWindow,
     documents: State<Documents>,
     recent: State<Recent>,
+    keep: bool,
 ) -> Result<Option<View>, String> {
     let path = documents.of(window.label()).ok_or(NO_DOCUMENT)?;
+    if !keep {
+        return Ok(None);
+    }
     recent.open(&path).map_err(|e| e.to_string())
 }
 
@@ -269,6 +287,24 @@ fn import_notes(app: AppHandle, window: WebviewWindow) -> Result<Option<String>,
     std::fs::read_to_string(path).map(Some).map_err(|e| e.to_string())
 }
 
+/// 최근 문서, 색인, 노트를 모두 지운다. 환경 설정과 원본 문서는 남긴다.
+#[tauri::command(async)]
+fn clear_records(app: AppHandle, recent: State<Recent>, notes: State<Notes>, index: State<Index>) -> Result<(), String> {
+    recent.clear().map_err(|e| e.to_string())?;
+    notes.clear().map_err(|e| e.to_string())?;
+    index.clear().map_err(|e| e.to_string())?;
+    // 열린 창은 들고 있던 노트를 비우고, 시작 창은 목록을 고친다.
+    let _ = app.emit("cleared", ());
+    let _ = app.emit("index", index.paused());
+    Ok(())
+}
+
+/// 도움말에 보여 줄 저장 위치
+#[tauri::command]
+fn data_folder(app: AppHandle) -> Result<PathBuf, String> {
+    app.path().app_local_data_dir().map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn pick_files(app: AppHandle, window: WebviewWindow) {
     let label = window.label().to_owned();
@@ -317,6 +353,8 @@ fn main() {
             remove_recent,
             clear_recent,
             pick_files,
+            clear_records,
+            data_folder,
             load_notes,
             save_notes,
             remove_notes,
@@ -348,6 +386,11 @@ fn main() {
             WindowEvent::CloseRequested { api, .. } if show::hold_close(window.app_handle(), window.label()) => {
                 api.prevent_close();
             }
+            WindowEvent::CloseRequested { .. } if !show::is_audience(window.label()) => {
+                if let Err(error) = window.state::<LastBounds>().save(window) {
+                    eprintln!("창 자리를 저장하지 못함: {error}");
+                }
+            }
             WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) if !show::is_audience(window.label()) => {
                 let app = window.app_handle().clone();
                 let label = window.label().to_owned();
@@ -363,6 +406,7 @@ fn main() {
         })
         .setup(|app| {
             let folder = app.path().app_local_data_dir()?;
+            app.manage(LastBounds::load(folder.join("window.json")));
             app.manage(Recent::load(folder.join("recent.json")));
             app.manage(Index::open(folder.join("index.db"), library::turned_off_by_policy())?);
             app.manage(library::Jumps::default());

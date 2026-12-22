@@ -51,7 +51,7 @@ function clearing(redraw: () => void): HTMLElement {
       ' ',
       button('취소', reset),
     );
-  const reset = () => box.replaceChildren(button('기록 모두 지우기', ask));
+  const reset = () => box.replaceChildren(button('목록 비우기', ask));
   reset();
   return box;
 }

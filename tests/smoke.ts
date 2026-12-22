@@ -287,6 +287,21 @@ try {
   await press(slides, '끝내고 닫기');
   await until('창 닫힘', async () => ((await targets()).some((t) => t.title.startsWith('elements.pptx')) ? undefined : true));
   check(true, '발표 중에 닫으려 하면 먼저 묻고, 답하면 닫힘');
+
+  await evaluate(start, `document.getElementById('help').click()`);
+  await until('도움말', async () => (await evaluate<boolean>(start, `!!document.querySelector('.help')`)) || undefined);
+  await shoot(start, 'help');
+  await press(start, '오픈소스 고지 보기');
+  await until('오픈소스 고지', async () => (await evaluate<boolean>(start, `document.querySelector('.help pre').textContent.includes('MPL-2.0')`)) || undefined);
+  check(true, '도움말과 오픈소스 고지');
+
+  // 창을 닫으면 크기와 자리를 남기고, 다음 창을 같은 크기로 연다.
+  const size = await evaluate<string>(opened, '[innerWidth, innerHeight].join()');
+  askToClose('elements.docx - N-office');
+  await until('문서 창 닫힘', async () => ((await targets()).some((t) => t.title.startsWith('elements.docx')) ? undefined : true));
+  run([files[3]]);
+  const again = await evaluate<string>(await windowOf('elements.docx '), '[innerWidth, innerHeight].join()');
+  check(again === size, `다시 연 창의 크기 ${again}`, size);
 } catch (error) {
   describeFailure();
   throw error;

@@ -5,6 +5,12 @@ import { exportNotes, importNotes, loadNotes, removeNotes, saveNotes } from './p
 
 const SAVE_DELAY = 500;
 const RETRY_DELAY = 5000;
+const DRAFTS = 'notes:';
+
+/** 열지 않은 문서의 것까지, 저장하기 전에 남겨 둔 초안을 모두 지운다. */
+export function removeDrafts(): void {
+  for (const key of Object.keys(localStorage)) if (key.startsWith(DRAFTS)) localStorage.removeItem(key);
+}
 
 /** 저장하는 모양 */
 interface Book {
@@ -173,6 +179,14 @@ export class Notebook {
     this.changed = false;
     await this.saving;
     await removeNotes();
+    this.forget();
+  }
+
+  /** 저장한 노트가 지워졌으므로 화면에 있던 것도 비운다. */
+  forget(): void {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    this.changed = false;
     localStorage.removeItem(this.draftKey);
     this.book = { hash: this.book.hash, notes: [], reviewed: true };
     this.state = 'idle';
@@ -227,7 +241,7 @@ export class Notebook {
   }
 
   private get draftKey(): string {
-    return `notes:${this.name}:${this.book.hash}`;
+    return `${DRAFTS}${this.name}:${this.book.hash}`;
   }
 
   private draft(): Book | null {
