@@ -1,4 +1,5 @@
 // 설치된 N-office 로 시험 문서를 열어 보고, 창마다 끝까지 열렸는지 확인한다. Windows 에서만 돈다.
+// 화면을 들여다보는 포트는 windows.yml 이 WebView2 정책으로 열어 둔다.
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -15,8 +16,7 @@ const EXPECTED: Record<string, number> = {
 
 const exe = join(process.env.LOCALAPPDATA!, 'N-office', 'n-office.exe');
 const files = Object.keys(EXPECTED).map((name) => resolve('tests/fixtures', name));
-const env = { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT}` };
-const run = (args: string[]) => spawn(exe, args, { env, stdio: 'inherit' });
+const run = (args: string[]) => spawn(exe, args, { stdio: 'inherit' });
 
 type Target = { title: string; type: string; webSocketDebuggerUrl: string };
 const targets = async (): Promise<Target[]> => {

@@ -46,7 +46,13 @@ jobs:
           $size = (Get-ChildItem "$env:LOCALAPPDATA/N-office" -Recurse | Measure-Object Length -Sum).Sum
           "설치 파일 {0:N1}MB, 설치 후 {1:N1}MB" -f ($setup.Length / 1MB), ($size / 1MB)
       - name: 문서 열기
-        run: node tests/smoke.ts
+        shell: pwsh
+        run: |
+          # 관리자로 도는 프로그램은 WebView2 환경 변수를 무시하므로, 시험용 포트는 정책으로 연다.
+          $key = 'HKLM:/SOFTWARE/Policies/Microsoft/Edge/WebView2/AdditionalBrowserArguments'
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key 'n-office.exe' '--remote-debugging-port=9222'
+          node tests/smoke.ts
       - name: 제거
         shell: pwsh
         run: |
