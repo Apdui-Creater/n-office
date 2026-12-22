@@ -1,4 +1,4 @@
-import type { Photo } from './read.ts';
+import type { Photo } from '../ai/photo.ts';
 
 export interface Stroke {
   x1: number;

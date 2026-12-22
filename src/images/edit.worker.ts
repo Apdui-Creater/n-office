@@ -1,14 +1,8 @@
 import UPNG from 'upng-js';
-import { canDraw, centered, kindFor, markSpots, padded, pixels, resized, turned, type Edit, type Kind, type Mark, type Output, type Pad, type Rect, type Size } from './edit.ts';
-import { Tiff } from './tiff.ts';
+import { canDraw, centered, kindFor, markSpots, padded, pixels, resized, turned, type Cut, type Edit, type Kind, type Mark, type Output, type Pad, type Rect, type Size } from './edit.ts';
+import { decode, type Source } from './decode.ts';
 
-export interface Job {
-  /** 사진 파일. SVG 는 화면 쪽에서 그려 넘긴다. */
-  source: Blob | ImageBitmap;
-  /** 원본 형식 */
-  from: string;
-  /** 여러 쪽인 TIFF 에서 쓸 쪽. 0부터 */
-  page?: number;
+export interface Job extends Source {
   edit: Edit;
   output: Output;
 }
@@ -37,14 +31,6 @@ function canvasOf(width: number, height: number): [OffscreenCanvas, OffscreenCan
   return [canvas, pen];
 }
 
-/** 휴대폰 사진은 돌려 찍은 방향이 파일에 따로 적혀 있다. 화면에 보이는 방향으로 푼다. */
-async function decode({ source, from, page = 0 }: Pick<Job, 'source' | 'from' | 'page'>): Promise<[image: ImageBitmap, pages: number]> {
-  if (source instanceof ImageBitmap) return [source, 1];
-  if (from !== 'tiff') return [await createImageBitmap(source, { imageOrientation: 'from-image' }), 1];
-  const tiff = new Tiff(await source.arrayBuffer());
-  return [await tiff.decode(page), tiff.count];
-}
-
 function layOut(image: ImageBitmap, { turns = 0, flipX, flipY, crop, resize, tone }: Edit): [OffscreenCanvas, OffscreenCanvasRenderingContext2D] {
   const upright = turned(image, turns);
   const area = crop ? pixels(typeof crop === 'number' ? centered(crop, upright) : crop, upright) : { x: 0, y: 0, w: upright.width, h: upright.height };
@@ -61,6 +47,14 @@ function layOut(image: ImageBitmap, { turns = 0, flipX, flipY, crop, resize, ton
   pen.resetTransform();
   pen.filter = 'none';
   return [canvas, pen];
+}
+
+/** 모델이 남기라고 한 곳만 남긴다. */
+function cut(canvas: OffscreenCanvas, pen: OffscreenCanvasRenderingContext2D, { mask, color }: Cut): void {
+  pen.globalCompositeOperation = 'destination-in';
+  pen.drawImage(mask, 0, 0, canvas.width, canvas.height);
+  pen.globalCompositeOperation = 'source-over';
+  if (color) paintBehind(canvas, pen, color);
 }
 
 /** 흐리게 한 자리는 되살릴 수 없게, 몇 칸의 색만 남기고 버린 뒤 늘린다. */
@@ -117,10 +111,9 @@ async function mark(canvas: OffscreenCanvas, pen: OffscreenCanvasRenderingContex
   pen.globalAlpha = 1;
 }
 
-/** JPG 는 투명한 자리를 담지 못한다. 그대로 두면 검게 나온다. */
-function whiten(canvas: OffscreenCanvas, pen: OffscreenCanvasRenderingContext2D): void {
+function paintBehind(canvas: OffscreenCanvas, pen: OffscreenCanvasRenderingContext2D, color: string): void {
   pen.globalCompositeOperation = 'destination-over';
-  pen.fillStyle = '#fff';
+  pen.fillStyle = color;
   pen.fillRect(0, 0, canvas.width, canvas.height);
   pen.globalCompositeOperation = 'source-over';
 }
@@ -171,6 +164,7 @@ async function run(job: Job): Promise<Answer> {
   let [canvas, pen] = layOut(image, edit);
   const natural = { width: image.width, height: image.height };
   image.close();
+  if (edit.cut) cut(canvas, pen, edit.cut);
   if (edit.hide) hide(canvas, pen, edit.hide.areas, edit.hide.how);
   if (edit.pad) [canvas, pen] = pad(canvas, edit.pad);
   if (edit.mark) await mark(canvas, pen, edit.mark);
@@ -178,7 +172,8 @@ async function run(job: Job): Promise<Answer> {
 }
 
 async function finish(canvas: OffscreenCanvas, pen: OffscreenCanvasRenderingContext2D, kind: Kind, output: Output, natural: Size, pages: number): Promise<Answer> {
-  if (kind === 'jpg') whiten(canvas, pen);
+  // JPG 는 투명한 자리를 담지 못한다. 그대로 두면 검게 나온다.
+  if (kind === 'jpg') paintBehind(canvas, pen, '#fff');
   const [blob, made] = output.maxBytes
     ? await fit(canvas, kind, output.maxBytes)
     : [await write(canvas, kind, output.quality, output.squeeze), canvas];

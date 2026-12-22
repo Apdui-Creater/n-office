@@ -8,7 +8,7 @@ export class Editor {
   private last: Promise<unknown> = Promise.resolve();
   private stopped = new AbortController();
 
-  run(file: Blob, from: ImageKind, edit: Edit, output: Output, page = 0): Promise<Answer> {
+  run(file: Blob | ImageBitmap, from: ImageKind, edit: Edit, output: Output, page = 0): Promise<Answer> {
     return this.queue(async () => ({ source: await ready(file, from), from, page, edit, output }));
   }
 
@@ -57,7 +57,8 @@ export class Editor {
   }
 }
 
-const ready = async (file: Blob, from: ImageKind): Promise<Blob | ImageBitmap> => (from === 'svg' ? drawSvg(file) : file);
+/** 일꾼에게 넘길 수 있게 한다. */
+export const ready = async (file: Blob | ImageBitmap, from: ImageKind): Promise<Blob | ImageBitmap> => (from === 'svg' && file instanceof Blob ? drawSvg(file) : file);
 
 /** 일꾼은 SVG 를 그리지 못한다. <img> 로 읽으면 안에 든 스크립트는 돌지 않는다. */
 async function drawSvg(file: Blob): Promise<ImageBitmap> {

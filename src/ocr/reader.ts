@@ -1,5 +1,7 @@
+import type { Photo } from '../ai/photo.ts';
+import { Pool } from '../ai/pool.ts';
 import { findRules, type Stroke } from './rules.ts';
-import { inkOutside, isBlank, LINE, widthOf, type Found, type Photo, type Spot } from './read.ts';
+import { inkOutside, isBlank, LINE, widthOf, type Found, type Spot } from './read.ts';
 import type { OcrJob, OcrReply } from './ocr.worker.ts';
 
 /** 읽어 낸 글줄. 단위는 그림의 점이고, 기운 쪽을 바로 세운 뒤의 자리다. */
@@ -30,17 +32,12 @@ export interface Page {
 const SIDE = 1600;
 const TILTED = 0.004;
 
-/** 스캔한 쪽을 읽는 일꾼들. 모델을 읽는 데 시간이 걸리므로 다 쓸 때까지 둔다. */
+/** 스캔한 쪽을 읽는다. */
 export class Reader {
-  private idle: Worker[] = [];
-  private busy = new Set<Worker>();
-  private waiting: ((worker: Worker) => void)[] = [];
-  private readonly most = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
-  private readonly signal: AbortSignal;
+  private readonly pool: Pool<OcrJob, OcrReply>;
 
   constructor(signal: AbortSignal) {
-    this.signal = signal;
-    signal.addEventListener('abort', () => this.close(), { once: true });
+    this.pool = new Pool(() => new Worker(new URL('./ocr.worker.ts', import.meta.url), { type: 'module' }), signal);
   }
 
   /** 넘겨받은 그림판은 손대지 않는다. dpi 는 그림의 선명도다. keep 이면 읽지 못한 자리를 그림으로 떠 둔다. */
@@ -55,7 +52,7 @@ export class Reader {
     }
     const { spots } = found;
     // 비슷한 길이끼리 고르게 나눈다.
-    const shares = Array.from({ length: Math.min(this.most, Math.ceil(spots.length / 6)) || 0 }, (): number[] => []);
+    const shares = Array.from({ length: Math.min(this.pool.most, Math.ceil(spots.length / 6)) || 0 }, (): number[] => []);
     for (const [n, i] of [...spots.keys()].sort((a, b) => widthOf(spots[b]) - widthOf(spots[a])).entries()) shares[n % shares.length].push(i);
     const texts: Text[] = [];
     await Promise.all(
@@ -78,9 +75,7 @@ export class Reader {
   }
 
   close(): void {
-    for (const worker of [...this.idle, ...this.busy]) worker.terminate();
-    this.idle = [];
-    this.busy.clear();
+    this.pool.close();
   }
 
   /** 글줄의 자리. 돌려주는 자리는 원래 그림에 맞춘 것이다. */
@@ -93,31 +88,8 @@ export class Reader {
     return { tilt: reply.found.tilt, spots: reply.found.spots.map(({ x, y, w, h }) => ({ x: x * across, y: y * down, w: w * across, h: h * down })) };
   }
 
-  private async ask(job: OcrJob): Promise<OcrReply> {
-    const worker = await this.take();
-    try {
-      return await new Promise<OcrReply>((resolve, reject) => {
-        this.signal.throwIfAborted();
-        this.signal.addEventListener('abort', () => reject(this.signal.reason), { once: true });
-        worker.onmessage = ({ data }: MessageEvent<OcrReply>) => resolve(data);
-        worker.onerror = (event) => (console.error(event.message), reject(new Error('글자를 읽는 중 멈췄습니다')));
-        worker.postMessage(job, ('find' in job ? [job.find] : job.read).map(({ data }) => data.buffer));
-      });
-    } finally {
-      this.busy.delete(worker);
-      const next = this.waiting.shift();
-      if (this.signal.aborted) worker.terminate();
-      else if (next) (this.busy.add(worker), next(worker));
-      else this.idle.push(worker);
-    }
-  }
-
-  private async take(): Promise<Worker> {
-    this.signal.throwIfAborted();
-    const worker = this.idle.pop() ?? (this.busy.size < this.most ? new Worker(new URL('./ocr.worker.ts', import.meta.url), { type: 'module' }) : undefined);
-    if (!worker) return new Promise((take) => this.waiting.push(take));
-    this.busy.add(worker);
-    return worker;
+  private ask(job: OcrJob): Promise<OcrReply> {
+    return this.pool.ask(job, ('find' in job ? [job.find] : job.read).map(({ data }) => data.buffer));
   }
 }
 

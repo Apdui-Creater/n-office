@@ -422,6 +422,8 @@ fn suffix(tool: &str) -> Option<&'static str> {
         "join" => "이어붙임",
         "number" => "쪽번호",
         "trim" => "여백자르기",
+        "cut" => "배경제거",
+        "grow" => "확대",
         "steps" => "처리",
         "document" | "word" => "",
         "lock" => "암호",

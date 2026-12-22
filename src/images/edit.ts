@@ -1,6 +1,6 @@
 /** 사진 도구가 하는 일을 적은 것. 그리는 일은 worker 가 하고, 여기서는 크기와 자리만 셈한다. */
 
-export type Tool = 'resize' | 'compress' | 'convert' | 'crop' | 'turn' | 'mark' | 'tone' | 'hide' | 'pad' | 'join' | 'steps';
+export type Tool = 'resize' | 'compress' | 'convert' | 'crop' | 'turn' | 'mark' | 'tone' | 'hide' | 'pad' | 'join' | 'cut' | 'grow' | 'steps';
 export type Kind = 'jpg' | 'png' | 'webp';
 
 /** 사진 크기에 대한 비율(0~1). 사진마다 크기가 달라도 같은 자리를 가리킨다. */
@@ -41,9 +41,18 @@ export interface Edit {
   resize?: Resize;
   /** 100 이 원래대로 */
   tone?: { brightness: number; contrast: number; saturation: number };
+  cut?: Cut;
   hide?: { areas: Rect[]; how: 'blur' | 'fill' };
   pad?: Pad;
   mark?: Mark;
+}
+
+/** 배경을 지운다. 사진의 방향이나 크기를 바꾸는 일과는 함께 하지 않는다. */
+export interface Cut {
+  /** 남길 곳만 불투명한 작은 그림. 사진 크기로 늘려 쓴다. */
+  mask: ImageBitmap;
+  /** 지운 자리에 칠할 색. 없으면 투명하게 둔다. */
+  color?: string;
 }
 
 /** 사진 둘레에 넣는 여백 */

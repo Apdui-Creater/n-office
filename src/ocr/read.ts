@@ -1,9 +1,6 @@
 /** 스캔한 쪽에서 글자를 읽는다. 모델을 돌리는 일은 밖에서 넣어 준다. */
 
-export interface Tensor {
-  data: Float32Array;
-  dims: number[];
-}
+import type { Photo, Tensor } from '../ai/photo.ts';
 
 export interface Models {
   /** 글자가 있을 만한 자리의 지도. 들어간 그림과 크기가 같다. */
@@ -12,12 +9,6 @@ export interface Models {
   recognize(input: Tensor): Promise<Tensor>;
   /** 첫 자리는 빈칸표(blank), 끝은 띄어쓰기 */
   letters: string[];
-}
-
-export interface Photo {
-  data: Uint8ClampedArray;
-  width: number;
-  height: number;
 }
 
 export interface Spot {

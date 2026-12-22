@@ -18,13 +18,15 @@ import {
   startBatch,
   type ImageFile,
 } from '../platform.ts';
+import { covered } from '../ai/photo.ts';
+import { Finder, grow, tooBig } from '../ai/helper.ts';
 import { check, heading, imagePick, labelled, note, pills as pillRow, places, slider as slide, textField } from '../fields.ts';
 import { restore, stepsPanel, type Task } from '../tasks.ts';
 import { Areas } from './areas.ts';
 import { bytes, centered, joined, kindFor, type Edit, type Join, type Kind, type Output, type Rect, type Size, type Tool } from './edit.ts';
 import type { Answer } from './edit.worker.ts';
 import { Tiff } from './tiff.ts';
-import { Editor } from './worker.ts';
+import { Editor, ready } from './worker.ts';
 
 export const TOOLS: { tool: Tool; name: string; what: string }[] = [
   { tool: 'resize', name: '크기 조절', what: '가로세로를 줄이거나 늘립니다' },
@@ -36,6 +38,8 @@ export const TOOLS: { tool: Tool; name: string; what: string }[] = [
   { tool: 'tone', name: '사진 보정', what: '밝기와 색을 고칩니다' },
   { tool: 'hide', name: '가리기', what: '얼굴이나 번호를 가립니다' },
   { tool: 'pad', name: '여백 넣기', what: '둘레에 여백을 넣거나 정사각형으로 맞춥니다' },
+  { tool: 'cut', name: '배경 제거', what: '사람이나 물건만 남기고 배경을 지웁니다' },
+  { tool: 'grow', name: '확대', what: '작은 사진을 또렷하게 늘립니다' },
   { tool: 'join', name: '이어 붙이기', what: '여러 장을 한 장으로 잇습니다' },
   { tool: 'steps', name: '여러 단계', what: '여러 가지를 한 번에 하고, 자주 쓰는 작업으로 저장합니다' },
 ];
@@ -82,12 +86,17 @@ const start = () => ({
   pad: 5,
   padColor: '#ffffff',
   square: false,
+  fine: true,
+  /** 배경을 지운 자리를 칠할지 */
+  paint: false,
+  cutColor: '#ffffff',
+  times: 2 as 2 | 4,
   way: 'down' as Join['way'],
   gap: 0,
   gapColor: '#ffffff',
 });
 
-/** 여러 단계로 할 수 있는 것. 하는 차례대로 적는다. 사진마다 자리를 그려야 하는 가리기는 뺀다. */
+/** 여러 단계로 할 수 있는 것. 하는 차례대로 적는다. 사진마다 자리를 그려야 하는 가리기와 오래 걸리는 것은 뺀다. */
 const STEPS = ['turn', 'crop', 'resize', 'tone', 'pad', 'mark', 'convert', 'compress'] as const satisfies Tool[];
 const KIND_NAMES: Record<Kind, string> = { jpg: 'JPG', png: 'PNG', webp: 'WebP' };
 /** 한 장으로 이을 수 있는 사진 수 */
@@ -99,6 +108,8 @@ interface Entry {
   note: HTMLElement;
   crop?: Rect;
   hidden: Rect[];
+  /** 남길 곳을 찾은 것. of 는 어느 내용에서 어떻게 찾았는지다. */
+  cut?: { of: string; mask: Promise<ImageBitmap>; done?: boolean };
   /** 움직이는 사진이라 첫 장면만 저장된다. */
   moving?: boolean;
   /** 여러 쪽인 TIFF 의 쪽 수. 읽기 전에는 모른다. */
@@ -129,6 +140,7 @@ export class Tools {
   private preview = new Editor();
   private saver = new Editor();
   private shrinker = new Editor();
+  private finder = new Finder();
   /** 하고 있는 저장. 그만두거나 도구를 닫으면 끊는다. */
   private job: AbortController | undefined;
   /** 새 미리보기를 시작할 때마다 는다. 앞서 시작한 것은 버린다. */
@@ -225,6 +237,7 @@ export class Tools {
     this.job?.abort();
     this.job = undefined;
     this.saver.stop();
+    this.finder.stop();
     this.panel.inert = false;
   }
 
@@ -267,6 +280,7 @@ export class Tools {
   }
 
   private choose(tool: Tool): void {
+    if (tool !== this.tool) this.finder.stop();
     this.tool = tool;
     this.tabs.replaceChildren(
       ...TOOLS.map((each) => {
@@ -310,7 +324,7 @@ export class Tools {
     if (this.tool === 'join') return [bytes(file.size), entry.moving ? '첫 장면만' : (entry.pages ?? 1) > 1 ? '첫 쪽만' : ''].filter(Boolean).join(' · ');
     const own = file.name.split('.').pop()!.toLowerCase().replace(/^(jpeg|jfif)$/, 'jpg');
     const made = kindFor(own, this.outputFor().kind);
-    return [bytes(file.size), own === made ? '' : `${made === 'webp' ? 'WebP' : made.toUpperCase()}로 저장`, this.partNote(entry)].filter(Boolean).join(' · ');
+    return [bytes(file.size), own === made ? '' : `${made === 'webp' ? 'WebP' : made.toUpperCase()}로 저장`, this.partNote(entry), this.tool === 'hide' && entry.hidden.length ? `가릴 곳 ${entry.hidden.length}곳` : ''].filter(Boolean).join(' · ');
   }
 
   /** 여러 쪽인 사진은 쪽마다 저장한다. 자리를 정하는 도구는 첫 쪽만 보고 정하므로 첫 쪽만 저장한다. */
@@ -321,7 +335,7 @@ export class Tools {
   }
 
   private pagesOf(pages = 1): number {
-    return this.tool === 'hide' || this.tool === 'join' || (this.tool === 'crop' && !this.options.ratio) ? 1 : pages;
+    return ['hide', 'join', 'cut', 'grow'].includes(this.tool) || (this.tool === 'crop' && !this.options.ratio) ? 1 : pages;
   }
 
   private labelNotes(): void {
@@ -435,6 +449,8 @@ export class Tools {
     const o = this.options;
     const { doing } = this;
     const kind = doing.includes('convert') ? o.convert : o.kind || undefined;
+    // 지운 배경을 투명하게 두려면 JPG 로는 저장할 수 없다.
+    if (this.tool === 'cut' && !o.paint) return { kind: kind === 'webp' ? 'webp' : 'png', quality: 0.92 };
     if (!doing.includes('compress')) return { kind, quality: 0.92 };
     const kb = Number(o.maxKb);
     return { kind, quality: o.level, squeeze: true, maxBytes: kb > 0 ? kb * 1024 : undefined };
@@ -459,6 +475,25 @@ export class Tools {
     entry.moving = isMoving(seen, kind);
     entry.pages = kind === 'tiff' ? tiffPages(data) : 1;
     return { blob: new Blob([data]), kind };
+  }
+
+  /** 남길 곳을 찾는다. 색만 바꾸거나 다시 보여 줄 때는 앞서 찾은 것을 쓴다. 기다려야 하면 waiting 을 부른다. */
+  private async cutOf(entry: Entry, blob: Blob, kind: ImageKind, waiting?: () => Promise<void>): Promise<Edit> {
+    const { fine, paint, cutColor } = this.options;
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
+    const of = `${digest} ${fine}`;
+    if (entry.cut?.of !== of) {
+      const wanted = () => this.tool === 'cut' && this.options.fine === fine && (this.saving || this.chosen === entry);
+      const mask = ready(blob, kind).then((source) => this.finder.cut({ source, from: kind }, fine, wanted));
+      const made: Entry['cut'] = (entry.cut = { of, mask });
+      mask.then(
+        () => (made.done = true),
+        () => entry.cut === made && (entry.cut = undefined),
+      );
+    }
+    const { cut } = entry;
+    if (!cut.done) await waiting?.();
+    return { cut: { mask: await cut.mask, color: paint ? cutColor : undefined } };
   }
 
   private clearStage(): void {
@@ -535,8 +570,8 @@ export class Tools {
       if (entry.note.className === 'recent-place') entry.note.textContent = this.noteFor(entry);
       const placing = tool === 'crop' || tool === 'hide';
       const problem = this.problem();
-      const edit = placing || problem ? {} : this.editFor(entry);
-      if (typeof edit === 'string') return;
+      const edit = placing || problem ? {} : tool === 'cut' ? await this.cutOf(entry, blob, kind, () => this.showWaiting(blob, kind, turn)) : this.editFor(entry);
+      if (typeof edit === 'string' || turn !== this.turn) return;
       // 자리를 정하는 도구는 원본을 보여 주고 그 위에 네모를 그린다.
       const output = placing || problem ? { kind: 'webp' as const, quality: 0.85 } : this.outputFor();
       const made = await this.preview.run(blob, kind, edit, output);
@@ -552,15 +587,33 @@ export class Tools {
         this.captionAreas(entry);
       } else {
         this.stage.replaceChildren(image);
-        this.caption.textContent = problem || this.describe(entry, made);
-        if (!problem) this.offerBefore(blob, kind, image, turn);
+        this.caption.textContent = problem || (tool === 'grow' ? this.describeGrowth(made) : this.describe(entry, made));
+        if (!problem && tool !== 'grow') this.offerBefore(blob, kind, image, turn);
       }
     } catch (error) {
-      if (turn !== this.turn) return;
+      // 저장을 그만두면 함께 기다리던 미리보기도 끊긴다. 곧 다시 그린다.
+      if (turn !== this.turn || (error as Error).name === 'AbortError') return;
       if (!(error instanceof DocumentError)) console.error(error);
       this.clearStage();
       this.caption.textContent = error instanceof DocumentError ? [error.title, error.message].filter(Boolean).join('. ') : '미리보기를 만들지 못했습니다.';
     }
+  }
+
+  /** 배경을 찾는 동안 원본을 보여 준다. */
+  private async showWaiting(blob: Blob, kind: ImageKind, turn: number): Promise<void> {
+    const made = await this.preview.run(blob, kind, { resize: { by: 'box', width: 1600, height: 1600, keep: true } }, { kind: 'webp', quality: 0.85 });
+    if (turn !== this.turn) return;
+    if ('problem' in made) throw new DocumentError(made.problem, '');
+    const image = this.picture(made.blob);
+    this.clearStageBut(image);
+    this.stage.replaceChildren(image);
+    this.caption.textContent = `배경을 찾는 중… ${this.options.fine ? '사진마다 10~30초 걸립니다.' : '몇 초 걸립니다.'}`;
+  }
+
+  /** 늘리는 데는 오래 걸리므로 미리 보여 주지 않는다. */
+  private describeGrowth({ width, height }: Size): string {
+    const { times } = this.options;
+    return tooBig({ width, height }, 4) ? `${width} × ${height} · 이미 큰 사진이라 늘리지 않습니다.` : `${width} × ${height} → ${width * times} × ${height * times} · 늘린 모습은 저장한 파일에서 볼 수 있습니다.`;
   }
 
   /** 단추를 눌러 처리하기 전의 사진과 번갈아 본다. */
@@ -600,7 +653,10 @@ export class Tools {
     this.applyRatio(entry);
     areas.onChange = () => {
       if (this.tool === 'crop') entry.crop = areas.rects[0];
-      else entry.hidden = areas.rects;
+      else {
+        entry.hidden = areas.rects;
+        if (entry.note.className === 'recent-place') entry.note.textContent = this.noteFor(entry);
+      }
       this.captionAreas(entry);
     };
     return element('div', { className: 'tool-frame' }, image, areas.box);
@@ -632,7 +688,7 @@ export class Tools {
 
   /** 한 장이 실패해도 나머지는 이어서 하고, 실패한 사진에는 까닭을 남긴다. */
   private async saveAll(): Promise<void> {
-    if (this.job) return this.job.abort(), this.saver.stop();
+    if (this.job) return this.job.abort(), this.saver.stop(), this.finder.stop();
     const job = (this.job = new AbortController());
     this.panel.inert = true;
     this.choose(this.tool);
@@ -715,7 +771,9 @@ export class Tools {
   private async saveOne(entry: Entry, output: Output, signal: AbortSignal): Promise<string> {
     const { blob, kind } = await this.load(entry, true);
     signal.throwIfAborted();
-    const edit = this.editFor(entry);
+    if (this.tool === 'grow') return this.saveGrown(entry, blob, kind, output, signal);
+    const edit = this.tool === 'cut' ? await this.cutOf(entry, blob, kind) : this.editFor(entry);
+    signal.throwIfAborted();
     if (typeof edit === 'string') throw new DocumentError(edit, '');
     const count = this.tool === 'crop' && entry.crop ? 1 : this.pagesOf(entry.pages);
     if (count > 1) return this.savePages(entry, blob, kind, edit, output, count, signal);
@@ -727,6 +785,61 @@ export class Tools {
     }
     const name = await this.write(entry, made, signal);
     return [name, bytes(made.blob.size), this.partNote(entry)].filter(Boolean).join(' · ');
+  }
+
+  private async saveGrown(entry: Entry, blob: Blob, kind: ImageKind, output: Output, signal: AbortSignal): Promise<string> {
+    const { times } = this.options;
+    const began = this.result.textContent;
+    const grown = await grow({ source: await ready(blob, kind), from: kind }, signal, (done) => {
+      if (!signal.aborted) this.result.textContent = `${began} ${Math.round(done * 100)}%`;
+    });
+    const made = await this.saver.run(grown, kind, { resize: { by: 'percent', percent: (times / 4) * 100 } }, output);
+    if ('problem' in made) throw new DocumentError(made.problem, '');
+    const name = await this.write(entry, made, signal);
+    return [name, `${made.width} × ${made.height}`, bytes(made.blob.size), this.partNote(entry)].filter(Boolean).join(' · ');
+  }
+
+  /** 목록의 모든 사진에서 얼굴을 찾아 가릴 곳에 더한다. 이미 그린 자리는 그대로 둔다. */
+  private async findFaces(): Promise<void> {
+    if (!this.entries.length) return;
+    const job = (this.job = new AbortController());
+    this.panel.inert = true;
+    this.choose(this.tool);
+    const entries = [...this.entries];
+    let found = 0;
+    let none = 0;
+    let failed = 0;
+    for (const [i, entry] of entries.entries()) {
+      if (job.signal.aborted) break;
+      this.result.textContent = `얼굴을 찾는 중… ${entries.length}장 중 ${i + 1}번째`;
+      try {
+        const { blob, kind } = await this.load(entry);
+        const faces = await this.finder.faces({ source: await ready(blob, kind), from: kind });
+        const fresh = faces.filter((face) => !covered(face, entry.hidden));
+        entry.hidden = [...entry.hidden, ...fresh];
+        found += fresh.length;
+        if (!faces.length) none++;
+        entry.note.className = 'recent-place';
+        entry.note.textContent = `${this.noteFor(entry)}${faces.length ? '' : ' · 얼굴을 찾지 못함'}`;
+        if (entry === this.chosen) this.refresh();
+      } catch (error) {
+        if (job.signal.aborted) break;
+        if (!(error instanceof DocumentError)) console.error(error);
+        entry.note.textContent = error instanceof DocumentError ? error.title : '얼굴을 찾지 못함';
+        entry.note.classList.add('failed');
+        failed++;
+      }
+    }
+    if (this.job !== job) return;
+    const stopped = job.signal.aborted;
+    this.stopSaving();
+    this.choose(this.tool);
+    this.result.textContent = [
+      found ? `얼굴 ${found}곳에 네모를 그렸습니다. 놓치거나 잘못 찾은 곳이 있을 수 있으니 저장하기 전에 사진마다 확인해 주세요.` : '새로 찾은 얼굴이 없습니다. 있다면 직접 그려 주세요.',
+      found && none && `${none}장에서는 얼굴을 찾지 못했습니다.`,
+      failed && `${failed}장은 읽지 못했습니다.`,
+      stopped && '나머지는 그만두었습니다.',
+    ].filter(Boolean).join(' ');
   }
 
   private async savePages(entry: Entry, blob: Blob, kind: ImageKind, edit: Edit, output: Output, count: number, signal: AbortSignal): Promise<string> {
@@ -768,7 +881,7 @@ export class Tools {
       slide(text, o[key], min, max, (value) => ((o[key] = value), change()));
     const number = (text: string, key: 'width' | 'height' | 'maxKb', unit: string) =>
       textField(text, o[key], (value) => ((o[key] = value.replace(/\D/g, '').slice(0, 6)), change(), o[key]), { unit, placeholder: key === 'maxKb' ? '정하지 않음' : '자동' });
-    const color = (text: string, key: 'color' | 'padColor' | 'gapColor') => {
+    const color = (text: string, key: 'color' | 'padColor' | 'gapColor' | 'cutColor') => {
       const input = element('input', { type: 'color', value: o[key] });
       input.oninput = () => ((o[key] = input.value), change());
       return labelled(text, input);
@@ -855,11 +968,27 @@ export class Tools {
       case 'hide':
         parts.push(
           pills<'blur' | 'fill'>('방법', [['흐리게', 'blur'], ['검게', 'fill']], o.how, (value) => (o.how = value)),
-          note('가린 곳은 새 파일에서 되살릴 수 없습니다. 사진마다 따로 그려 주세요.'),
+          button('사진에서 얼굴 찾기', () => void this.findFaces()),
+          note('얼굴을 찾아 네모를 그려 줍니다. 놓친 곳은 사진 위를 끌어 직접 그려 주세요. 가린 곳은 새 파일에서 되살릴 수 없습니다.'),
         );
         break;
       case 'pad':
         parts.push(slider('여백', 'pad', 0, 50), color('여백 색', 'padColor'), check('정사각형으로 맞추기', o.square, (value) => ((o.square = value), change())), note('여백은 사진의 짧은 변을 기준으로 잡습니다.'));
+        break;
+      case 'cut':
+        parts.push(
+          pills<boolean>('찾는 방법', [['꼼꼼하게', true], ['빠르게', false]], o.fine, (value) => (o.fine = value)),
+          note(o.fine ? '머리카락과 가는 부분까지 살핍니다. 사진마다 10~30초 걸립니다.' : '몇 초면 되지만 가장자리가 거칠 수 있습니다.'),
+          pills<boolean>('배경', [['투명하게', false], ['한 가지 색으로', true]], o.paint, (value) => (o.paint = value)),
+          ...(o.paint ? [color('배경 색', 'cutColor')] : []),
+          note('이 PC 안에서만 처리하고, 사진을 밖으로 보내지 않습니다.'),
+        );
+        break;
+      case 'grow':
+        parts.push(
+          pills<2 | 4>('배수', [['2배', 2], ['4배', 4]], o.times, (value) => (o.times = value)),
+          note('작거나 흐릿한 사진을 선명하게 늘립니다. 없던 세부를 어림해 그리므로 글자나 얼굴이 실제와 조금 달라질 수 있습니다. 한 장에 몇 초에서 몇 분까지 걸리고, 2048 × 1536보다 큰 사진은 늘리지 않습니다.'),
+        );
         break;
       case 'join':
         parts.push(
@@ -888,7 +1017,9 @@ export class Tools {
         );
         break;
     }
-    if (!this.doing.includes('convert')) {
+    if (this.tool === 'cut' && !o.paint) {
+      parts.push(heading('저장할 형식'), pills<Kind | ''>('저장할 형식', [['PNG', ''], ['WebP', 'webp']], o.kind === 'webp' ? 'webp' : '', (value) => (o.kind = value)));
+    } else if (!this.doing.includes('convert')) {
       parts.push(
         heading('저장할 형식'),
         pills<Kind | ''>('저장할 형식', [[this.tool === 'join' ? '첫 사진대로' : '원본대로', ''], ['JPG', 'jpg'], ['PNG', 'png'], ['WebP', 'webp']], o.kind, (value) => (o.kind = value)),

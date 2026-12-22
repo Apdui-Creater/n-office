@@ -59,8 +59,8 @@ const evaluate = async <T>(target: Target, expression: string): Promise<T> =>
     userGesture: true, // 복사처럼 사용자가 눌러야 되는 기능도 시험한다
   })).result.value;
 
-async function until<T>(what: string, check: () => Promise<T | undefined>): Promise<T> {
-  for (const end = Date.now() + 60_000; Date.now() < end; await sleep(500)) {
+async function until<T>(what: string, check: () => Promise<T | undefined>, most = 60_000): Promise<T> {
+  for (const end = Date.now() + most; Date.now() < end; await sleep(500)) {
     const value = await check();
     if (value !== undefined) return value;
   }
@@ -485,11 +485,32 @@ async function photos(): Promise<void> {
     await until(`${tab} 끝`, async () => (await evaluate<string>(first, `document.querySelector('.tool-result').textContent`)).startsWith('1장을') || undefined);
     check(true, '사진 도구', made, `${readFileSync(join(folder, made)).length}바이트`);
   }
+  // 모델을 돌리는 도구. 설치된 프로그램이 모델을 읽고 끝까지 해내는지 본다.
+  const settled = (tab: string, pattern: string) =>
+    until(tab, async () => (await evaluate<boolean>(first, `/${pattern}/.test(document.querySelector('.tool-result').textContent)`)) || undefined, 300_000);
+  for (const [tab, option, made] of [
+    ['배경 제거', '꼼꼼하게', '1_배경제거.png'],
+    ['배경 제거', '빠르게', '1_배경제거 (2).png'],
+    ['확대', '2배', '1_확대.jpg'],
+  ]) {
+    const began = Date.now();
+    await evaluate(first, `[...document.querySelectorAll('.tool-tabs button')].find((b) => b.textContent === '${tab}').click()`);
+    await press(first, option);
+    await evaluate(first, `document.querySelector('.tool-save').click()`);
+    await settled(tab, '저장했습니다|저장하지 않았습니다|저장한 사진이 없습니다');
+    if (tab === '배경 제거') await shoot(first, 'photo-cut');
+    check(existsSync(join(folder, made)), tab, option, made, `${Math.round((Date.now() - began) / 1000)}초`, await evaluate(first, `document.querySelector('.tool-files li').innerText`));
+  }
+  await evaluate(first, `[...document.querySelectorAll('.tool-tabs button')].find((b) => b.textContent === '가리기').click()`);
+  await press(first, '사진에서 얼굴 찾기');
+  await settled('얼굴 찾기', '새로 찾은 얼굴이 없습니다|네모를 그렸습니다');
+  check(!(await evaluate<string>(first, `document.querySelector('.tool-result').textContent`)).includes('읽지 못했습니다'), '얼굴 찾기');
+
   const sizeOf = (name: string) =>
     evaluate<string>(first, `createImageBitmap(new Blob([Uint8Array.from(atob('${readFileSync(join(folder, name)).toString('base64')}'), (c) => c.charCodeAt(0))])).then((i) => i.width + 'x' + i.height)`);
   const sizes = [];
-  for (const name of ['1_크기조절.jpg', '1_자르기.jpg', '1_돌리기.jpg', '1_보정.jpg', '1_가림.jpg', '1_여백.jpg', '1_처리.jpg']) sizes.push(await sizeOf(name));
-  check(sizes.join() === '600x400,800x800,800x1200,1200x800,1200x800,1280x1280,640x640', '저장한 사진의 크기', sizes);
+  for (const name of ['1_크기조절.jpg', '1_자르기.jpg', '1_돌리기.jpg', '1_보정.jpg', '1_가림.jpg', '1_여백.jpg', '1_처리.jpg', '1_배경제거.png', '1_확대.jpg']) sizes.push(await sizeOf(name));
+  check(sizes.join() === '600x400,800x800,800x1200,1200x800,1200x800,1280x1280,640x640,1200x800,2400x1600', '저장한 사진의 크기', sizes);
   check(readFileSync(join(folder, '1_압축.jpg')).length < readFileSync(join(folder, '1.jpg')).length, '압축하면 작아짐');
   check(contents() === original, '사진 원본은 그대로임');
   await press(first, '폴더에서 보기');

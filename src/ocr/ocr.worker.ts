@@ -1,26 +1,15 @@
-import * as ort from 'onnxruntime-web/wasm';
-import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
-import { findLines, readLine, type Found, type Photo, type Tensor } from './read.ts';
+import { once, openModel } from '../ai/ort.ts';
+import type { Photo, Tensor } from '../ai/photo.ts';
+import { findLines, readLine, type Found } from './read.ts';
 
 export type OcrJob = { find: Photo } | { read: Photo[] };
 export type OcrReply = { found: Found } | { texts: string[] } | { failed: string };
 
 declare const self: Worker;
 
-// 일꾼을 여럿 두어 나눠 읽으므로 하나하나는 갈래를 나누지 않는다.
-ort.env.wasm.numThreads = 1;
-ort.env.wasm.wasmPaths = { wasm: wasmUrl };
-
 const open = async (path: string) => {
-  const session = await ort.InferenceSession.create(path, { executionProviders: ['wasm'] });
-  return async ({ data, dims }: Tensor): Promise<Tensor> => {
-    const made = (await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', data, dims) }))[session.outputNames[0]];
-    return { data: made.data as Float32Array, dims: [...made.dims] };
-  };
-};
-const once = <T>(make: () => Promise<T>) => {
-  let made: Promise<T> | undefined;
-  return () => (made ??= make());
+  const run = await openModel(path);
+  return async (input: Tensor): Promise<Tensor> => (await run(input))[0];
 };
 const detect = once(() => open('/ocr/detect.onnx'));
 const recognize = once(() => open('/ocr/korean.onnx'));
