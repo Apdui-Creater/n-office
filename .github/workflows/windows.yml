@@ -18,8 +18,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - uses: actions/cache@v4
-        with:
+      - uses: actions/cache/restore@v4
+        id: cache
+        with: &cache
           path: |
             ~/.cargo/registry
             src-tauri/target
@@ -29,6 +30,14 @@ jobs:
       - run: cargo test --release
         working-directory: src-tauri
       - run: npx tauri build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: N-office-setup
+          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+      - uses: actions/cache/save@v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with: *cache
       - name: 설치
         shell: pwsh
         run: |
@@ -38,17 +47,23 @@ jobs:
           "설치 파일 {0:N1}MB, 설치 후 {1:N1}MB" -f ($setup.Length / 1MB), ($size / 1MB)
       - name: 문서 열기
         run: node tests/smoke.ts
+      - name: 실패한 화면 남기기
+        if: failure()
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+          [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
+          New-Item -ItemType Directory -Force smoke-out | Out-Null
+          $image.Save("$PWD/smoke-out/desktop.png")
+          Get-CimInstance Win32_Process | Where-Object Name -match 'n-office|msedgewebview2' | Format-List Name, CommandLine
       - name: 제거
         shell: pwsh
         run: |
           Start-Process "$env:LOCALAPPDATA/N-office/uninstall.exe" -ArgumentList '/S' -Wait
           Start-Sleep 5
           if (Test-Path "$env:LOCALAPPDATA/N-office/n-office.exe") { throw '제거 뒤에도 프로그램이 남아 있음' }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: N-office-setup
-          path: src-tauri/target/release/bundle/nsis/*-setup.exe
-          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -59,6 +59,7 @@ const windowOf = (name: string) =>
 
 mkdirSync('smoke-out', { recursive: true });
 const app = run(files.slice(0, 1));
+app.on('exit', (code) => console.log('프로그램 종료', code));
 let failed = false;
 try {
   await windowOf('elements.hwp ');
@@ -87,7 +88,9 @@ try {
   const count = (await targets()).length;
   console.log(count === files.length ? '통과' : '실패', `이미 열린 문서를 다시 열어도 창은 ${count}개`);
   failed ||= count !== files.length;
-} finally {
-  app.kill();
+} catch (error) {
+  for (const target of await targets()) console.log(target.title, target.type, target.webSocketDebuggerUrl);
+  throw error; // 화면을 남길 수 있게 프로그램은 켜 둔다
 }
+app.kill();
 process.exit(failed ? 1 : 0);
