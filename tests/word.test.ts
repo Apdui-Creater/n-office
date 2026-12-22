@@ -10,7 +10,7 @@ import { writeMarkdown } from '../src/word/markdown.ts';
 import { texOf } from '../src/word/tex.ts';
 import { layOut } from '../src/word/layout.ts';
 import type { Leaf, Rule, Word } from '../src/word/leaf.ts';
-import type { Block, Look, Para, Table, Writing } from '../src/word/model.ts';
+import type { Block, Inline, Look, Para, Table, Writing } from '../src/word/model.ts';
 import type { Painter } from '../src/word/painter.ts';
 import { readLeaf } from '../src/word/pdf.ts';
 import { writeSlides } from '../src/word/slides.ts';
@@ -300,4 +300,14 @@ test('수식의 괄호 이름과 가로줄 없는 분수를 옮긴다', () => {
   assert.equal(texOf(equation('LEFT lceil x RIGHT rceil')), '\\left\\lceil x \\right\\rceil');
   assert.equal(texOf(equation('a atop b')), '{a \\atop b}');
   assert.equal(texOf(equation('LEFT foo x RIGHT )')), '\\left. foox \\right)');
+});
+
+test('각주 바로 뒤의 괄호와 쌍점을 링크나 각주 내용으로 읽히지 않게 한다', () => {
+  const noted = (before: string, after: string): Block => {
+    const block = para(before);
+    block.inside = [...(before ? block.inside : []), { kind: 'note', blocks: [para('설명')] } as Inline, { kind: 'text', text: after, look: {} }];
+    return block;
+  };
+  assert.equal(markdown([noted('대주', '(이하 "갑")')]), '대주[^1]\\(이하 "갑")\n\n[^1]: 설명');
+  assert.equal(markdown([noted('', ': 갑')]), '[^1]\\: 갑\n\n[^1]: 설명');
 });

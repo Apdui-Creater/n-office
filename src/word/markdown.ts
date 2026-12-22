@@ -202,7 +202,8 @@ class Writer {
         parts.push(parts.at(-1)?.endsWith('(그림)') ? ' (그림)' : '(그림)');
       }
     }
-    return parts.join('');
+    // 각주 표시 바로 뒤의 괄호는 링크 주소로, 쌍점은 각주 내용으로 읽힌다.
+    return parts.join('').replace(/(\[\^\d+\])(?=[(:])/g, '$1\\');
   }
 
   private table(table: Table): string {
