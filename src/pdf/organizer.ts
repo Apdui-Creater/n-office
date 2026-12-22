@@ -277,7 +277,7 @@ export class Organizer {
       if (kind) await this.readPhoto(entry, data, kind);
       else entry.doc = await this.readPdf(entry, await this.asPdf(entry, data));
       if (turn !== this.turn || !this.entries.includes(entry)) return release(entry);
-      if (entry.made && entry.doc!.numPages !== entry.made.pages) throw new Error(`${entry.made.pages}쪽인 문서가 ${entry.doc!.numPages}쪽이 됨`);
+      if (entry.made && entry.doc!.numPages !== entry.made.pages) throw new DocumentError(`PDF로 바꾸지 못함: ${entry.made.pages}쪽인 문서가 ${entry.doc!.numPages}쪽이 됨`, '');
       const count = (entry.count = entry.doc?.numPages ?? entry.photo!.pages.length);
       const many = count > 1 ? ` ${count}쪽` : '';
       const warnings = (entry.warnings ?? []).map((text) => ` · ${text}`).join('');

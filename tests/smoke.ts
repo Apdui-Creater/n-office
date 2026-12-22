@@ -310,8 +310,15 @@ async function bundle(start: Target, folder: string): Promise<void> {
   check(names.every((name, i) => readFileSync(join(folder, name)).equals(originals[i])), '묶음의 원본은 그대로임');
 
   await evaluate(start, `document.getElementById('bundle-edit').click()`);
-  await until('묶음 고치기', async () => (await evaluate<number>(start, `document.querySelectorAll('.bundle-card').length`)) === names.length || undefined);
+  await until('묶음 고치기', async () => (await evaluate<boolean>(start, `!document.getElementById('bundle').hidden && document.querySelectorAll('.bundle-card').length === ${names.length}`)) || undefined);
+  // 고친 뒤에는 창을 닫으려 해도 먼저 묻는다.
+  await evaluate(start, `const page = document.querySelector('.bundle-start input'); page.value = '2'; page.dispatchEvent(new Event('change'))`);
+  await sleep(300);
+  askToClose(await evaluate<string>(start, 'document.title'));
+  await until('저장할지 물음', async () => (await evaluate<boolean>(start, `!!document.querySelector('.ask')`)) || undefined);
+  await press(start, '취소');
   await evaluate(start, `document.querySelector('#bundle .tool-back').click()`);
+  await press(start, '저장 안 함');
   await until('시작 화면', async () => (await evaluate<boolean>(start, `!document.getElementById('start').hidden`)) || undefined);
 }
 

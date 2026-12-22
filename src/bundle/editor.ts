@@ -3,7 +3,7 @@ import { button, element } from '../dom.ts';
 import { heading, note } from '../fields.ts';
 import { drawIcons, fileIcon, isPhoto } from '../icons.ts';
 import { Grid } from '../pdf/grid.ts';
-import { closeBench, openBundle, pickImages, removeBundle, removeImage, saveBundle, type BundleFile, type ImageFile } from '../platform.ts';
+import { closeBench, markUnsaved, openBundle, pickImages, removeBundle, removeImage, saveBundle, type BundleFile, type ImageFile } from '../platform.ts';
 
 /** 화면을 새로 불러와도 이어서 고칠 수 있게 넘기는 모양 */
 export interface Draft {
@@ -126,12 +126,18 @@ export class BundleEditor {
   }
 
   private async leave(): Promise<void> {
-    if (this.draft.changed && this.draft.files.length) {
-      const answer = await ask('묶음을 저장할까요?', `"${this.title}"에서 바꾼 것을 아직 저장하지 않았습니다.`, '취소', '저장 안 함', '저장');
-      if (!answer) return;
-      if (answer === 2 && !(await this.keep())) return;
-    }
-    await this.close();
+    if (await this.settle()) await this.close();
+  }
+
+  /** 저장하지 않은 것이 있으면 어떻게 할지 묻는다. 그만두지 않으면 참 */
+  async settle(): Promise<boolean> {
+    if (!this.unsaved) return true;
+    const answer = await ask('묶음을 저장할까요?', `"${this.title}"에서 바꾼 것을 아직 저장하지 않았습니다.`, '취소', '저장 안 함', '저장');
+    return answer === 1 || (answer === 2 && (await this.keep()));
+  }
+
+  private get unsaved(): boolean {
+    return this.draft.changed && this.draft.files.length > 0;
   }
 
   private async keep(): Promise<boolean> {
@@ -185,6 +191,7 @@ export class BundleEditor {
     for (const use of this.uses) use.disabled = none;
     this.save.disabled = !files.length || (id !== null && !changed);
     this.erase.hidden = id === null;
+    void markUnsaved(this.unsaved).catch(console.error);
   }
 
   private card(item: BundleFile): HTMLElement {

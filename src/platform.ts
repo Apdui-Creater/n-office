@@ -100,7 +100,7 @@ export const endShow = async (): Promise<void> => (isTauri() ? invoke('end_show'
 
 export const closeWindow = (): Promise<void> => invoke('close_window');
 
-/** 발표 중에 이 창이나 청중 화면을 닫으려 하면 알려 준다. */
+/** 발표 중이거나 저장하지 않은 묶음이 있을 때 창을 닫으려 하면 알려 준다. */
 export function onCloseAsked(callback: () => void): void {
   if (isTauri()) void getCurrentWindow().listen('close-asked', callback);
 }
@@ -286,6 +286,9 @@ export const openBundle = async (id: number | null): Promise<{ name: string; fil
 /** 저장한 묶음의 번호를 돌려준다. */
 export const saveBundle = (id: number | null, name: string, files: [id: number, start: number][]): Promise<number> =>
   invoke('save_bundle', { id, name, files });
+/** 저장하지 않은 묶음이 있으면 창을 닫기 전에 onCloseAsked 로 알린다. */
+export const markUnsaved = async (unsaved: boolean): Promise<void> => (isTauri() ? invoke('mark_unsaved', { unsaved }) : undefined);
+export const titleBundle = async (name: string | null): Promise<void> => (isTauri() ? invoke('title_bundle', { name }) : undefined);
 export const removeBundle = (id: number): Promise<void> => invoke('remove_bundle', { id });
 
 export interface FileDates {

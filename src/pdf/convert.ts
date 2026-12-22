@@ -40,7 +40,11 @@ export async function convert(data: ArrayBuffer, signal: AbortSignal, step: (tex
     await content.read();
     const { headings } = await content.outline();
     const total = engine.pages.length;
-    const made = await print(engine, signal, (page) => step(`PDF로 바꾸는 중… ${page + 1} / ${total}쪽`));
+    const made = await print(engine, signal, (page) => step(`PDF로 바꾸는 중… ${page + 1} / ${total}쪽`)).catch((error) => {
+      if (signal.aborted) throw error;
+      console.error(error);
+      throw new DocumentError('PDF로 바꾸지 못함', '');
+    });
     const notes = engine.limits.filter(({ screenOnly }) => !screenOnly).map(({ text, pages }) => (pages ? `${text}: ${pageList(pages)}` : text));
     return { data: made, pages: total, headings, notes };
   } finally {

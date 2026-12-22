@@ -197,6 +197,8 @@ struct Bench {
     batch: Option<Batch>,
     /// 마지막으로 바꾼 이름
     renamed: Done,
+    /// 고친 묶음을 아직 저장하지 않았다.
+    unsaved: bool,
     /// 화면이 마지막으로 읽어 간 내용
     seen: HashMap<usize, u64>,
 }
@@ -217,6 +219,21 @@ impl Benches {
     /// 앞서 담은 것을 비우고 새로 시작한다.
     pub fn start(&self, label: &str, kind: Kind) {
         self.0.lock().unwrap().insert(label.to_owned(), Bench { kind, ..Bench::default() });
+    }
+
+    pub fn set_unsaved(&self, label: &str, unsaved: bool) {
+        if let Some(bench) = self.0.lock().unwrap().get_mut(label) {
+            bench.unsaved = unsaved;
+        }
+    }
+
+    pub fn is_unsaved(&self, label: &str) -> bool {
+        self.0.lock().unwrap().get(label).is_some_and(|bench| bench.unsaved)
+    }
+
+    /// 다른 창의 도구나 묶음에 담겨 있는가
+    fn held_elsewhere(&self, label: &str, path: &Path) -> bool {
+        self.0.lock().unwrap().iter().any(|(other, bench)| other != label && bench.files.iter().any(|(_, file)| file == path))
     }
 
     fn kind(&self, label: &str) -> Option<Kind> {
@@ -517,9 +534,9 @@ pub fn file_dates(window: WebviewWindow, benches: State<Benches>, ids: Vec<usize
         .collect()
 }
 
-/// 열어 둔 창은 옛 이름으로 노트를 저장하므로, 닫은 뒤에 바꾸게 한다.
-fn refuse_open(documents: &Documents, writers: &Writers, path: &Path) -> Result<(), String> {
-    if documents.window_showing(path).is_some() || writers.taken(path) {
+/// 열어 둔 창은 옛 이름으로 노트와 묶음을 저장하므로, 닫은 뒤에 바꾸게 한다.
+fn refuse_open(documents: &Documents, writers: &Writers, benches: &Benches, label: &str, path: &Path) -> Result<(), String> {
+    if documents.window_showing(path).is_some() || writers.taken(path) || benches.held_elsewhere(label, path) {
         return Err(format!("{}은(는) N-Vkit에서 열려 있습니다. 그 창을 먼저 닫아 주세요", name(path)));
     }
     Ok(())
@@ -542,7 +559,7 @@ pub fn rename_files(app: AppHandle, window: WebviewWindow, documents: State<Docu
     let mut plan = Vec::new();
     for (id, stem) in &changes {
         let from = benches.file(window.label(), *id).ok_or(NO_DOCUMENT)?;
-        refuse_open(&documents, &writers, &from)?;
+        refuse_open(&documents, &writers, &benches, window.label(), &from)?;
         plan.push((from.clone(), rename::target(&from, stem)?));
     }
     let done = rename::run(plan)?;
@@ -556,7 +573,7 @@ pub fn rename_files(app: AppHandle, window: WebviewWindow, documents: State<Docu
 pub fn undo_rename(app: AppHandle, window: WebviewWindow, documents: State<Documents>, benches: State<Benches>, writers: State<Writers>) -> Result<Renamed, String> {
     let done = benches.0.lock().unwrap().get(window.label()).map(|bench| bench.renamed.clone()).unwrap_or_default();
     for (_, now) in &done.moves {
-        refuse_open(&documents, &writers, now)?;
+        refuse_open(&documents, &writers, &benches, window.label(), now)?;
     }
     let back = rename::undo(&done)?;
     let renamed = follow(&app, window.label(), &back);
@@ -614,6 +631,17 @@ mod tests {
             std::fs::write(folder.join(file), b"x").unwrap();
         }
         folder
+    }
+
+    #[test]
+    fn other_windows_keep_the_names_they_hold() {
+        let benches = Benches::default();
+        benches.start("doc-0", Kind::Pdf);
+        benches.start("doc-1", Kind::Any);
+        benches.add("doc-0", vec!["a.pdf".into()]);
+        benches.add("doc-1", vec!["a.pdf".into(), "b.pdf".into()]);
+        assert!(benches.held_elsewhere("doc-1", Path::new("a.pdf")));
+        assert!(!benches.held_elsewhere("doc-1", Path::new("b.pdf")));
     }
 
     #[test]

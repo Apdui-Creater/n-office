@@ -162,6 +162,18 @@ pub fn save_bundle(
     bundles.save(id, name, files).map_err(|e| e.to_string())
 }
 
+/// 작업 표시줄에 묶음의 이름이 보이게 한다. 이름이 없으면 원래 제목으로 돌린다.
+#[tauri::command]
+pub fn title_bundle(window: WebviewWindow, name: Option<String>) -> tauri::Result<()> {
+    window.set_title(&name.map_or_else(|| "N-Vkit".into(), |name| format!("{name} - N-Vkit")))
+}
+
+/// 저장하지 않은 묶음이 있으면 창을 닫기 전에 묻게 한다.
+#[tauri::command]
+pub fn mark_unsaved(window: WebviewWindow, benches: State<Benches>, unsaved: bool) {
+    benches.set_unsaved(window.label(), unsaved);
+}
+
 #[tauri::command(async)]
 pub fn remove_bundle(bundles: State<Bundles>, id: u64) -> Result<(), String> {
     bundles.remove(id).map_err(|e| e.to_string())

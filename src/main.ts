@@ -21,6 +21,7 @@ import { NotesPane } from './notes-pane.ts';
 import { Notebook } from './notebook.ts';
 import {
   bundles,
+  closeWindow,
   documentName,
   fillScreen,
   goToImage,
@@ -31,6 +32,7 @@ import {
   onJump,
   openLibrary,
   takeJump,
+  titleBundle,
   onDocument,
   pickFiles,
   readDocument,
@@ -340,8 +342,13 @@ let joined: JoinedEngine | undefined;
 /** 화면을 새로 불러올 때 고치던 묶음을 넘기는 자리 */
 const DRAFT = 'bundle';
 
+function showTitle(name: string | null): void {
+  document.title = name === null ? 'N-Vkit' : `${name} - N-Vkit`;
+  void titleBundle(name).catch(console.error);
+}
+
 editor.onClose = () => {
-  document.title = 'N-Vkit';
+  showTitle(null);
   showPart('start');
 };
 editor.onUse = (use) => {
@@ -355,7 +362,9 @@ editor.onUse = (use) => {
 function openEditor(open: () => void | Promise<void>): void {
   status.replaceChildren();
   showPart('bundle');
-  void Promise.resolve(open()).catch(console.error);
+  void Promise.resolve(open())
+    .then(() => showTitle(editor.title))
+    .catch(console.error);
 }
 
 /** 저장한 묶음과 새로 만드는 단추를 시작 화면에 보여 준다. */
@@ -418,7 +427,7 @@ async function openJoined(present: boolean): Promise<void> {
     if ((await ask(`파일 ${failed.length}개를 열 수 없습니다`, failed.join('\n'), ...choices)) !== 1) return back();
   }
   const engine = (joined = new JoinedEngine(opened));
-  document.title = `${title} - N-Vkit`;
+  showTitle(title);
   $('bundle-edit').hidden = false;
   showDocument(engine, {
     name: title,
@@ -429,6 +438,13 @@ async function openJoined(present: boolean): Promise<void> {
     content: { members: opened.map(({ member }) => member) },
   });
   if (present) void startShow('dialog');
+}
+
+/** 저장하지 않은 묶음이 있는 창을 닫으려 할 때. 이어서 보는 중이어도 묻는다. */
+async function closeAfterAsking(): Promise<void> {
+  if (!(await editor.settle())) return;
+  await source?.notebook.flush();
+  await closeWindow();
 }
 
 /** 보던 화면을 모두 치우고 묶음을 고치는 화면으로 간다. */
@@ -812,7 +828,10 @@ onCleared(() => {
     notes?.fail();
   });
 });
-onCloseAsked(() => void show?.askClose());
+onCloseAsked(() => {
+  if (show) void show.askClose();
+  else if (!dialogOpen()) void closeAfterAsking().catch(console.error);
+});
 drawIcons(document);
 $('formats').append(...['hwp', 'hwpx', 'pptx', 'pdf', 'docx', 'jpg'].map((kind) => fileIcon(`.${kind}`)));
 $('tool-cards').append(...toolCards(TOOLS, (tool) => openTools(tool)), ...toolCards([{ tool: 'rename', name: '이름 바꾸기', what: '사진과 문서의 이름을 한꺼번에 바꿉니다' }], openRenamer));

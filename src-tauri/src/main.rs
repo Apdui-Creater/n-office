@@ -406,6 +406,8 @@ fn main() {
             bundles::open_bundle,
             bundles::save_bundle,
             bundles::remove_bundle,
+            bundles::mark_unsaved,
+            bundles::title_bundle,
             library::index_status,
             library::enable_index,
             library::pause_index,
@@ -449,6 +451,10 @@ fn main() {
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } if show::hold_close(window.app_handle(), window.label()) => {
                 api.prevent_close();
+            }
+            WindowEvent::CloseRequested { api, .. } if window.state::<Benches>().is_unsaved(window.label()) => {
+                api.prevent_close();
+                let _ = window.app_handle().emit_to(window.label(), "close-asked", ());
             }
             WindowEvent::CloseRequested { .. } if !show::is_audience(window.label()) => {
                 if let Err(error) = window.state::<LastBounds>().save(window) {
