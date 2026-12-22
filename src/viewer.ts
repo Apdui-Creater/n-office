@@ -49,6 +49,7 @@ export class PageView {
     this.resize = new ResizeObserver(() => this.fit && this.setFit(this.fit));
     this.addPages();
     this.setFit('width');
+    this.choose(0);
     this.resize.observe(scroller);
     scroller.addEventListener('scroll', this.scrolled);
   }
