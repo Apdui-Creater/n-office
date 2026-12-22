@@ -4,6 +4,9 @@ import {
   type PDFOperator,
 } from '@cantoo/pdf-lib';
 import { markSpots, type Rect, type Size } from '../images/edit.ts';
+import { fillForm, type Answers } from './answers.ts';
+import { lettersFor } from './letters.ts';
+import { drawMarks, type Placed } from './marks.ts';
 import { shrink, type Encode, type Level } from './shrink.ts';
 
 /** 워터마크. 글도 그림으로 만들어 넣으므로 어느 글꼴이든 쓸 수 있다. */
@@ -27,23 +30,35 @@ export interface Numbers {
   size: number;
 }
 
-/** 모은 쪽에 마지막으로 할 일. 압축, 여백 자르기, 워터마크, 쪽 번호 차례로 한다. */
+/** 모은 쪽에 마지막으로 할 일. 압축, 여백 자르기, 워터마크, 쪽 번호, 표시, 양식, 암호 차례로 한다. */
 export interface Finish {
   /** 쪽마다 남길 자리. 보이는 방향에서의 비율이다. */
   trims?: (Rect | undefined)[];
   stamp?: Stamp;
   numbers?: Numbers;
   compress?: Level;
+  /** 쪽마다 얹을 표시 */
+  marks?: Placed[][];
+  /** 양식에 적은 값 */
+  answers?: Answers;
+  /** 새 파일을 여는 데 쓸 암호 */
+  secret?: string;
 }
 
-type Matrix = [number, number, number, number, number, number];
+/** 바깥에서 가져오는 것. 시험에서는 다른 것으로 바꾼다. */
+export interface Aids {
+  encode?: Encode;
+  font?: () => Promise<Uint8Array>;
+}
+
+export type Matrix = [number, number, number, number, number, number];
 
 const MM = 72 / 25.4;
 /** 쪽 번호와 용지 끝 사이 */
 const EDGE = 9 * MM;
 
-/** 보이는 쪽의 크기와, 보이는 쪽의 왼쪽 아래를 0으로 한 자리를 쪽 안의 자리로 옮기는 셈 */
-export function view(page: PDFPage): Size & { matrix: Matrix } {
+/** 보이는 쪽의 크기와, 보이는 쪽의 왼쪽 아래를 0으로 한 자리를 쪽 안의 자리로 옮기는 셈. away 는 그만큼 덜 돌린 방향에서 본다. */
+export function view(page: PDFPage, away = 0): Size & { matrix: Matrix } {
   const media = page.getMediaBox();
   const crop = page.getCropBox();
   // 용지 밖으로 나간 자르기 상자는 뷰어가 용지 안으로 줄여 본다.
@@ -51,7 +66,7 @@ export function view(page: PDFPage): Size & { matrix: Matrix } {
   const y = Math.max(media.y, crop.y);
   const w = Math.min(media.x + media.width, crop.x + crop.width) - x;
   const h = Math.min(media.y + media.height, crop.y + crop.height) - y;
-  switch (((page.getRotation().angle % 360) + 360) % 360) {
+  switch ((((page.getRotation().angle - away * 90) % 360) + 360) % 360) {
     case 90:
       return { width: h, height: w, matrix: [0, 1, -1, 0, x + w, y] };
     case 180:
@@ -77,14 +92,27 @@ export function stampSpots({ width, height, place }: Pick<Stamp, 'width' | 'heig
   return markSpots(place, page, { width: w, height: h }).map(({ x, y }) => ({ x, y, w, h }));
 }
 
-export async function finish(doc: PDFDocument, { trims, stamp, numbers, compress }: Finish, encode?: Encode): Promise<void> {
+export async function finish(doc: PDFDocument, { trims, stamp, numbers, compress, marks, answers, secret }: Finish, { encode, font }: Aids = {}): Promise<void> {
   // 새로 얹는 것까지 줄이지 않도록 먼저 한다.
   if (compress && encode) await shrink(doc.context, compress, encode);
   const pages = doc.getPages();
   for (const [i, page] of pages.entries()) if (trims?.[i]) trim(page, trims[i]);
-  if (stamp || numbers) for (const page of pages) balance(page);
+  if (stamp || numbers || marks) for (const page of pages) balance(page);
   if (stamp) await drawStamp(doc, pages, stamp);
   if (numbers) await drawNumbers(doc, pages, numbers);
+  const letters = lettersFor(doc, font ?? (() => Promise.reject(new Error('글꼴이 없음'))));
+  if (marks) for (const [i, page] of pages.entries()) await drawMarks(doc, page, marks[i], letters);
+  if (answers) await fillForm(doc, answers, letters);
+  if (secret) lock(doc, secret);
+}
+
+/** 여는 암호만 건다. 인쇄와 복사는 막지 않는다. */
+function lock(doc: PDFDocument, secret: string): void {
+  doc.encrypt({
+    userPassword: secret,
+    ownerPassword: secret,
+    permissions: { printing: 'highResolution', modifying: true, copying: true, annotating: true, fillingForms: true, contentAccessibility: true, documentAssembly: true },
+  });
 }
 
 function trim(page: PDFPage, { x, y, w, h }: Rect): void {

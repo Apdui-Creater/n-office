@@ -1,10 +1,10 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { detectFormat, detectImage, isMoving, type ImageKind } from '../detect.ts';
-import { askSecret, dialogOpen } from '../dialog.ts';
+import { ask, askSecret, dialogOpen } from '../dialog.ts';
 import { button, element } from '../dom.ts';
 import { DocumentError } from '../errors.ts';
 import { drawIcons } from '../icons.ts';
-import { heading, note, pills as pillRow } from '../fields.ts';
+import { check, heading, imagePick, labelled, note, pills as pillRow, slider } from '../fields.ts';
 import { bytes, type Rect, type Size } from '../images/edit.ts';
 import { Editor } from '../images/worker.ts';
 import {
@@ -13,6 +13,7 @@ import {
   closeBench,
   endBatch,
   MANY,
+  markUnsaved,
   onImagesAdded,
   openBench,
   pickImages,
@@ -25,20 +26,25 @@ import {
 } from '../platform.ts';
 import type { Heading } from '../outline.ts';
 import { restore, stepsPanel, type Task } from '../tasks.ts';
+import type { Answers } from './answers.ts';
 import type { Loss } from './assemble.ts';
 import { Builder } from './builder.ts';
 import { convert } from './convert.ts';
 import { compare } from './compare.ts';
 import { DECORS, decorPanel, decorProblem, decorSummary, markImage, numbersFor, stampOf, startDecor, trimFor, type Decor, type MarkImage } from './decor.ts';
+import { Easel, type Sheet } from './easel.ts';
 import type { Finish } from './finish.ts';
 import { Grid } from './grid.ts';
 import { pictureOf, type Picture } from './export.ts';
 import { every, ranges, type Group } from './order.ts';
+import { turned, type Mark, type MarkKind, type Placed } from './marks.ts';
+import { stampImage } from './stamp.ts';
 import type { Paper } from './paper.ts';
 import type { PhotoPage } from './photos.ts';
+import { formPages } from './sheet.ts';
 import { decorate, drawPage, drawPhoto, Thumbs, type Look } from './thumbs.ts';
 
-export type PdfTool = 'merge' | 'arrange' | 'split' | 'document' | 'album' | 'image' | Decor | 'steps';
+export type PdfTool = 'merge' | 'arrange' | 'split' | 'document' | 'album' | 'image' | Decor | 'steps' | 'write' | 'form' | 'hide' | 'secret';
 
 export const PDF_TOOLS: { tool: PdfTool; name: string; what: string }[] = [
   { tool: 'merge', name: '합치기', what: '여러 PDF를 하나로 만듭니다' },
@@ -51,6 +57,10 @@ export const PDF_TOOLS: { tool: PdfTool; name: string; what: string }[] = [
   { tool: 'number', name: '쪽 번호', what: '쪽마다 번호를 적습니다' },
   { tool: 'mark', name: '워터마크', what: '모든 쪽에 글이나 그림을 넣습니다' },
   { tool: 'trim', name: '여백 자르기', what: '쪽 둘레의 여백을 잘라 냅니다' },
+  { tool: 'write', name: '표시', what: '형광펜, 글, 메모, 도장을 얹습니다' },
+  { tool: 'form', name: '양식 채우기', what: '입력 칸이 있는 PDF를 채웁니다' },
+  { tool: 'hide', name: '가리기', what: '보이면 안 되는 곳을 지우고 검게 칠합니다' },
+  { tool: 'secret', name: '암호', what: '여는 암호를 걸거나 풉니다' },
   { tool: 'steps', name: '여러 단계', what: '여러 가지를 한 번에 하고, 자주 쓰는 작업으로 저장합니다' },
 ];
 
@@ -72,6 +82,9 @@ interface Entry {
   /** 쪽 수 */
   count?: number;
   doc?: PDFDocumentProxy;
+  /** 양식 칸이 있는 쪽과 적은 값 */
+  forms: Set<number>;
+  answers: Answers;
   /** 한글, Word, PPT 를 바꾼 PDF. doc 은 이것을 연 것이다. */
   made?: { data: Blob; headings: Heading[]; pages: number };
   /** 원래 크기와 화면에 보여 줄 작은 그림. 여러 쪽인 TIFF 는 여러 장이다. */
@@ -87,10 +100,13 @@ interface Page {
 }
 
 type Small = { size: Size; image: ImageBitmap };
-type State = { entries: Entry[]; pages: Page[] };
+type State = { entries: Entry[]; pages: Page[]; marks: readonly Mark[] };
 type SplitBy = 'ranges' | 'every' | 'chosen';
 
 const startPicture = () => ({ kind: 'jpg' as Picture, dpi: 150, chosen: false });
+const startSecret = () => ({ by: 'lock' as 'lock' | 'unlock', word: '', again: '', seen: false });
+/** 가린 쪽을 그림으로 바꿀 때의 선명도 */
+const COVER_DPI = 200;
 const startPaper = (): Paper => ({ size: 'a4', way: 'auto', margin: 10 });
 
 /** PDF 도구 화면. 모든 도구가 같은 파일과 쪽을 함께 쓴다. */
@@ -109,6 +125,18 @@ export class Organizer {
   private decor = startDecor();
   /** '여러 단계'에서 고른 것 */
   private steps = new Set<string>();
+  private secret = startSecret();
+  private easel = new Easel();
+  /** 표시에서 마지막으로 고른 것 */
+  private writing: MarkKind = 'light';
+  /** 할 것이 있을 때만 켜는 단추. 글을 적다가 옆 단추를 누를 수 있어, 표시가 바뀔 때마다 칸 전체를 새로 그리지는 않는다. */
+  private undoing = button('되돌리기', () => this.undo(), { title: 'Ctrl+Z' });
+  private wiping = button('적은 것 모두 지우기', () => this.wipe());
+  private zoom = 1;
+  /** 저장하지 않은 표시나 적은 값이 있는 도구 */
+  private unsaved = new Set<PdfTool>();
+  private stampFile: Blob | undefined;
+  private clearWhite = true;
   private stamp: { key: string; image?: Blob; made: Promise<MarkImage> } | undefined;
   private trims = new WeakMap<Page, { key: string; made: Promise<Rect> }>();
   private timer: number | undefined;
@@ -149,13 +177,24 @@ export class Organizer {
     this.sheets.onMove = (pages) => this.change(pages);
     this.files.onChoose = this.sheets.onChoose = () => (this.drawPanel(), this.refresh());
 
+    this.easel.onMarks = (marks) => {
+      this.past.push({ entries: this.entries, pages: this.pages, marks });
+      this.keepUnsaved((unsaved) => unsaved.add(this.tool));
+      this.result.replaceChildren();
+      this.refresh();
+    };
+    this.easel.onAnswer = () => {
+      this.keepUnsaved((unsaved) => unsaved.add(this.tool));
+      this.result.replaceChildren();
+      this.refresh();
+    };
     onImagesAdded((files) => this.open && this.add(files));
     window.addEventListener('keydown', this.key);
-    const back = button('돌아가기', () => void this.close(), { className: 'tool-back' });
+    const back = button('돌아가기', () => void this.leave(), { className: 'tool-back' });
     back.dataset.icon = 'previous';
     const add = (label: string, folder: boolean, className = '') => button(label, () => void pickImages(folder).catch(console.error), { className });
     this.empty.append(add('파일 추가', false, 'primary'));
-    this.middle.append(this.empty, this.files.box, this.sheets.box, this.caption);
+    this.middle.append(this.empty, this.files.box, this.sheets.box, this.easel.box, this.caption);
     host.append(
       element('header', {}, back, this.tabs),
       element(
@@ -203,6 +242,11 @@ export class Organizer {
     this.paper = startPaper();
     this.picture = startPicture();
     this.decor = startDecor();
+    this.secret = startSecret();
+    this.keepUnsaved((unsaved) => unsaved.clear());
+    this.zoom = 1;
+    this.writing = 'light';
+    this.easel.pen = { kind: 'light', color: '#ffe14d', size: 12 };
     this.steps.clear();
     this.adding = Promise.resolve();
     this.loading = 0;
@@ -219,6 +263,23 @@ export class Organizer {
     this.steps = new Set(task.steps);
   }
 
+  private keepUnsaved(change: (unsaved: Set<PdfTool>) => void): void {
+    const before = this.unsaved.size > 0;
+    change(this.unsaved);
+    const now = this.unsaved.size > 0;
+    if (before !== now) void markUnsaved('pdf', now).catch(console.error);
+  }
+
+  /** 적은 것을 저장하지 않았으면 먼저 묻는다. 닫아도 되면 true */
+  async settle(): Promise<boolean> {
+    if (!this.open || !this.unsaved.size) return true;
+    return (await ask('저장하지 않은 내용이 있습니다', '얹은 표시나 적은 값을 새 파일로 저장하지 않았습니다. 그대로 닫으면 사라집니다.', '계속 하기', '저장하지 않고 닫기')) === 1;
+  }
+
+  private async leave(): Promise<void> {
+    if (await this.settle()) await this.close();
+  }
+
   async close(): Promise<void> {
     this.turn++;
     this.opening.abort();
@@ -227,6 +288,9 @@ export class Organizer {
     this.stop();
     this.files.show([]);
     this.sheets.show([]);
+    this.easel.clear();
+    this.secret = startSecret();
+    this.keepUnsaved((unsaved) => unsaved.clear());
     for (const entry of this.entries) {
       release(entry);
       if (this.lent) this.forget(entry);
@@ -244,7 +308,7 @@ export class Organizer {
     this.job?.abort();
     this.job = undefined;
     this.panel.inert = this.list.inert = false;
-    this.files.locked = this.sheets.locked = false;
+    this.files.locked = this.sheets.locked = this.easel.locked = this.easel.box.inert = false;
   }
 
   /** 하나씩 차례로 연다. 암호를 묻는 창이 겹치지 않는다. */
@@ -252,7 +316,7 @@ export class Organizer {
     const { turn } = this;
     for (const file of files) {
       const note = element('span', { className: 'recent-place' }, '여는 중…');
-      const entry: Entry = { file, note, password, what: '', row: element('li') };
+      const entry: Entry = { file, note, password, what: '', row: element('li'), forms: new Set(), answers: new Map() };
       const name = element('div', { className: 'tool-name', title: `${file.folder}\\${file.name}` }, element('b', {}, file.name), note);
       entry.row.append(name, button('×', () => this.remove(entry), { className: 'tool-remove', ariaLabel: `${file.name} 빼기`, title: '목록에서 빼기' }));
       this.entries.push(entry);
@@ -278,6 +342,7 @@ export class Organizer {
       else entry.doc = await this.readPdf(entry, await this.asPdf(entry, data));
       if (turn !== this.turn || !this.entries.includes(entry)) return release(entry);
       if (entry.made && entry.doc!.numPages !== entry.made.pages) throw new DocumentError(`PDF로 바꾸지 못함: ${entry.made.pages}쪽인 문서가 ${entry.doc!.numPages}쪽이 됨`, '');
+      if (entry.doc && !entry.made) entry.forms = await formPages(entry.doc);
       const count = (entry.count = entry.doc?.numPages ?? entry.photo!.pages.length);
       const many = count > 1 ? ` ${count}쪽` : '';
       const warnings = (entry.warnings ?? []).map((text) => ` · ${text}`).join('');
@@ -347,6 +412,7 @@ export class Organizer {
     if (this.job) return;
     this.entries = this.entries.filter((each) => each !== entry);
     this.pages = this.pages.filter((page) => page.entry !== entry);
+    this.easel.marks = this.easel.marks.filter(({ on }) => !on.startsWith(`${entry.file.id}/`));
     this.past = [];
     entry.row.remove();
     this.draw();
@@ -368,7 +434,7 @@ export class Organizer {
   }
 
   private keep(): void {
-    this.past.push({ entries: this.entries, pages: this.pages });
+    this.past.push({ entries: this.entries, pages: this.pages, marks: this.easel.marks });
     this.result.replaceChildren();
   }
 
@@ -385,6 +451,7 @@ export class Organizer {
     if (!last || this.job) return;
     this.entries = last.entries;
     this.pages = last.pages;
+    this.easel.marks = last.marks;
     this.list.append(...this.entries.map(({ row }) => row));
     this.result.replaceChildren();
     this.draw();
@@ -423,6 +490,7 @@ export class Organizer {
 
   private choose(tool: PdfTool): void {
     this.tool = tool;
+    this.easel.pen.kind = tool === 'form' ? 'fill' : tool === 'hide' ? 'cover' : this.writing;
     this.tabs.replaceChildren(
       ...PDF_TOOLS.map((each) => {
         const tab = button(each.name, () => (this.result.replaceChildren(), this.resetNotes(), this.choose(each.tool)), {
@@ -448,10 +516,12 @@ export class Organizer {
     const { merging } = this;
     this.empty.hidden = this.entries.length > 0;
     this.files.box.hidden = !opened.length || !merging;
-    this.sheets.box.hidden = !this.pages.length || merging;
+    this.sheets.box.hidden = !this.pages.length || merging || this.wide;
+    this.easel.box.hidden = !this.wide || !this.pages.length;
     // 보이지 않는 판도 맞춰 두어야 뺀 파일의 그림이 남지 않는다.
     this.files.show(opened);
     this.sheets.show(this.pages);
+    this.easel.show(this.wide ? this.laid : [], this.zoom);
     for (const entry of opened) this.labelFile(entry);
     const several = opened.length > 1;
     for (const [i, page] of this.pages.entries()) {
@@ -533,12 +603,49 @@ export class Organizer {
     return DECORS.filter((decor) => decor === this.tool);
   }
 
+  /** 쪽을 크게 펼쳐 놓고 쓰는 도구인가 */
+  private get wide(): boolean {
+    return this.tool === 'write' || this.tool === 'form' || this.tool === 'hide';
+  }
+
+  /** 크게 펼칠 쪽. 양식은 칸이 있는 쪽만 보여 준다. */
+  private get laid(): Sheet[] {
+    const pages = this.pages.filter(({ entry, index }) => entry.doc && (this.tool !== 'form' || entry.forms.has(index)));
+    const several = new Set(pages.map(({ entry }) => entry)).size > 1;
+    return pages.map(({ entry, index, turns }) => ({
+      on: nameOf(entry, index),
+      doc: entry.doc!,
+      index,
+      turns,
+      title: `${several ? `${entry.file.name} ` : ''}${index + 1}쪽`,
+      answers: entry.answers,
+    }));
+  }
+
+  private marksOn(page: Page): Mark[] {
+    const on = nameOf(page.entry, page.index);
+    return this.easel.marks.filter((mark) => mark.on === on && (mark.kind === 'cover') === (this.tool === 'hide') && (mark.text.trim() || (mark.kind !== 'text' && mark.kind !== 'memo')));
+  }
+
+  /** 그 파일에 지금 도구로 할 일이 있는가 */
+  private touched(entry: Entry): boolean {
+    if (!entry.doc) return false;
+    if (this.tool === 'form') return entry.answers.size > 0;
+    if (this.tool === 'secret') return this.secret.by === 'lock' || !!entry.password;
+    return this.pages.some((page) => page.entry === entry && this.marksOn(page).length > 0);
+  }
+
   /** 파일마다 새 파일을 하나씩 만드는 도구인가 */
   private get each(): boolean {
-    return this.tool === 'document' || this.tool === 'steps' || DECORS.some((decor) => decor === this.tool);
+    return this.tool === 'document' || this.tool === 'steps' || this.tool === 'secret' || this.wide || DECORS.some((decor) => decor === this.tool);
   }
 
   private decorTrouble(): string {
+    if (this.tool === 'secret' && this.secret.by === 'lock') {
+      const { word, again } = this.secret;
+      if (!word) return '새 파일을 열 때 쓸 암호를 적어 주세요.';
+      if (word !== again) return again ? '두 암호가 서로 다릅니다.' : '암호를 한 번 더 적어 주세요.';
+    }
     if (this.tool === 'steps' && !this.steps.size) return '할 단계를 고르세요.';
     return this.decors.map((decor) => decorProblem(decor, this.decor)).find(Boolean) ?? '';
   }
@@ -574,6 +681,9 @@ export class Organizer {
 
   /** 새 PDF 에 할 일. own 은 그 파일의 모든 쪽, chosen 은 그 가운데 만들 쪽이다. */
   private async finishOf(chosen: Page[], own: Page[], signal: AbortSignal): Promise<Finish> {
+    if (this.tool === 'secret') return this.secret.by === 'lock' ? { secret: this.secret.word } : {};
+    if (this.tool === 'form') return { answers: chosen[0].entry.answers };
+    if (this.tool === 'write') return { marks: await Promise.all(chosen.map((page) => Promise.all(this.marksOn(page).map((mark) => placed(mark, page.turns))))) };
     const does = new Set(this.decors);
     const { number, compress } = this.decor;
     const finish: Finish = {};
@@ -609,9 +719,15 @@ export class Organizer {
       const trouble = this.decorTrouble();
       if (trouble) return trouble;
       const changing = this.tool === 'document';
-      const made = this.entries.filter(({ doc, made }) => (changing ? made : doc)).map((entry) => ({ at: [...this.pages.keys()].filter((i) => this.pages[i].entry === entry) }));
+      const made = this.entries.filter((entry) => (changing ? entry.made : this.wide || this.tool === 'secret' ? this.touched(entry) : entry.doc)).map((entry) => ({ at: [...this.pages.keys()].filter((i) => this.pages[i].entry === entry) }));
       const kept = made.filter(({ at }) => at.length);
       if (kept.length) return kept;
+      if (this.entries.some(({ doc }) => doc)) {
+        if (this.tool === 'write') return '도구를 고르고 쪽 위에 얹어 보세요.';
+        if (this.tool === 'hide') return '가릴 곳을 끌어서 칠하세요.';
+        if (this.tool === 'form') return this.entries.some(({ forms }) => forms.size) ? '칸을 눌러 채우세요.' : '입력 칸이 없는 PDF입니다. 글을 얹으려면 위의 [표시]를 누르세요.';
+        if (this.tool === 'secret') return '암호가 걸린 PDF가 없습니다.';
+      }
       return changing ? 'PDF로 바꿀 한글, Word, PPT 문서를 추가하세요.' : 'PDF를 추가하세요. 사진은 [사진 도구]에서 고칠 수 있습니다.';
     }
     if (this.tool !== 'split') return total ? [{ at: [...this.pages.keys()] }] : '남은 쪽이 없습니다.';
@@ -640,9 +756,18 @@ export class Organizer {
     return typeof groups === 'string' ? groups : '';
   }
 
+  private wipe(): void {
+    for (const { answers } of this.entries) answers.clear();
+    this.easel.reset();
+    this.keepUnsaved((unsaved) => unsaved.delete('form'));
+    this.refresh();
+  }
+
   private refresh(): void {
+    this.undoing.disabled = !this.past.length;
+    this.wiping.disabled = !this.entries.some(({ answers }) => answers.size);
     this.folder.textContent = `저장할 곳: ${this.output || '원본과 같은 폴더'}`;
-    const locked = this.pages.some(({ entry }) => entry.password);
+    const locked = this.tool !== 'secret' && this.pages.some(({ entry }) => entry.password);
     this.notice.textContent = locked ? '암호가 걸린 파일이 있습니다. 새 파일은 암호 없이 저장됩니다.' : '';
     const problem = this.problem();
     const made = problem ? [] : this.groups();
@@ -675,7 +800,7 @@ export class Organizer {
     const job = (this.job = new AbortController());
     const { signal } = job;
     this.panel.inert = this.list.inert = true;
-    this.files.locked = this.sheets.locked = true;
+    this.files.locked = this.sheets.locked = this.easel.locked = this.easel.box.inert = true;
     this.result.replaceChildren();
     this.choose(this.tool);
     const { pages } = this;
@@ -710,6 +835,7 @@ export class Organizer {
     // 그사이 도구를 닫았다.
     if (this.job !== job) return;
     const stopped = signal.aborted;
+    if (names.length && !failure && !skipped && !stopped) this.keepUnsaved((unsaved) => unsaved.delete(this.tool));
     this.stop();
     this.choose(this.tool);
     const parts = [names.length > 1 ? `${folder ? `새 폴더 ${folder}에 ` : ''}파일 ${names.length}개를 저장했습니다.` : names.length ? `${names[0]}로 저장했습니다.` : '저장하지 않았습니다.'];
@@ -742,7 +868,7 @@ export class Organizer {
         signal.throwIfAborted();
         // 거의 줄지 않은 새 파일은 남길 까닭이 없다.
         if (this.tool === 'compress' && data.byteLength > entry.file.size * 0.97) throw new DocumentError('이미 충분히 작아 저장하지 않음', '');
-        const name = await saveImage(entry.file.id, this.tool, 'pdf', data).catch((error) => {
+        const name = await saveImage(entry.file.id, this.tool === 'secret' ? this.secret.by : this.tool, 'pdf', data).catch((error) => {
           console.error(error);
           throw new DocumentError('이 폴더에 저장할 수 없음', '');
         });
@@ -796,7 +922,19 @@ export class Organizer {
         await builder.open({ id: opened.size, name: file.name, password, pages: count!, data, paper, headings: made?.headings });
         opened.set(entry, opened.size);
       }
-      const made = await builder.make(chosen.map(({ entry, index, turns }) => ({ source: opened.get(entry)!, index, turns })), finish);
+      const refs = chosen.map(({ entry, index, turns }) => ({ source: opened.get(entry)!, index, turns }));
+      if (this.tool === 'hide') {
+        // 가린 쪽은 그림으로 바꿔 넣고, 원래 쪽은 새 파일로 가져가지 않는다.
+        const covers: PhotoPage[] = [];
+        for (const [i, page] of chosen.entries()) {
+          const marks = this.marksOn(page);
+          if (!marks.length) continue;
+          refs[i] = { source: opened.size, index: covers.length, turns: 0 };
+          covers.push(await covered(page, marks, signal));
+        }
+        await builder.open({ id: opened.size, name: '', password: '', pages: covers.length, data: covers, paper, cover: true });
+      }
+      const made = await builder.make(refs, finish);
       for (const loss of made.losses) losses.add(loss);
       const several = new Set(chosen.map(({ entry }) => entry)).size > 1;
       const tool = this.tool === 'split' ? 'pick' : chosen.every(({ entry }) => entry.photo) ? (several ? 'album' : 'convert') : several ? 'merge' : 'arrange';
@@ -831,13 +969,12 @@ export class Organizer {
 
   private drawPanel(): void {
     // 숫자를 적는 동안 다시 그리면 커서가 사라진다.
-    if (this.panel.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement) return;
+    if (this.panel.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement && document.activeElement.type !== 'checkbox') return;
     const redraw = () => (this.result.replaceChildren(), this.draw());
     const { name, what } = PDF_TOOLS.find(({ tool }) => tool === this.tool)!;
     const row = (...inside: Node[]) => element('div', { className: 'tool-pills' }, ...inside);
     const act = (label: string, run: () => void, enabled = true) => button(label, run, { disabled: !enabled });
-    const undo = act('되돌리기', () => this.undo(), this.past.length > 0);
-    undo.title = 'Ctrl+Z';
+    const undo = this.undoing;
     const pills = <T>(name: string, items: [string, T][], now: T, set: (value: T) => void) => pillRow(name, items, now, (value) => (set(value), redraw()));
     const { picked, paper, picture } = this;
     const parts: Node[] = [];
@@ -905,6 +1042,14 @@ export class Organizer {
           }),
         );
         break;
+      case 'write':
+      case 'hide':
+      case 'form':
+        parts.push(...this.easelPanel(undo, redraw));
+        break;
+      case 'secret':
+        parts.push(...this.secretPanel(redraw));
+        break;
       case 'compress':
       case 'number':
       case 'mark':
@@ -958,12 +1103,123 @@ export class Organizer {
         break;
       }
     }
-    if (this.each && this.tool !== 'document') parts.push(heading('처리 전후 비교'), row(act('한 쪽 크게 보기', () => this.preview(), this.pages.some(({ entry }) => entry.doc))), note('쪽을 눌러 고르면 그 쪽을 보여 줍니다.'));
+    if (this.tool === 'steps' || this.decors.length) parts.push(heading('처리 전후 비교'), row(act('한 쪽 크게 보기', () => this.preview(), this.pages.some(({ entry }) => entry.doc))), note('쪽을 눌러 고르면 그 쪽을 보여 줍니다.'));
     this.panel.replaceChildren(element('h2', {}, name), note(`${what}. 원본은 그대로 두고 새 파일을 만듭니다.`), ...parts);
   }
 
+  private easelPanel(undo: HTMLElement, redraw: () => void): Node[] {
+    const { pen, chosen } = this.easel;
+    const row = (...inside: Node[]) => element('div', { className: 'tool-pills' }, ...inside);
+    const zoom = pillRow('보기 크기', [['맞춤', 1], ['크게', 1.5], ['더 크게', 2]], this.zoom, (value) => ((this.zoom = value), redraw()));
+    const view = [heading('보기 크기'), zoom];
+    if (this.tool === 'form') {
+      return [
+        note('칸을 눌러 채우세요. 저장한 뒤에도 다른 프로그램에서 고칠 수 있습니다.'),
+        note('다른 칸의 값을 스스로 계산하는 칸은 직접 적어야 합니다.'),
+        row(this.wiping),
+        ...view,
+      ];
+    }
+    if (this.tool === 'hide') {
+      return [
+        note('가릴 곳을 끌어서 칠하세요. 칠한 것은 끌어 옮기거나 모서리로 크기를 바꾸고, Delete로 지웁니다.'),
+        note('칠한 쪽은 그림으로 바뀌어 밑에 있던 글이 파일에 남지 않습니다. 대신 그 쪽에서는 글을 찾거나 복사할 수 없습니다.'),
+        note('같은 내용이 다른 쪽이나 파일 이름에 있으면 그대로 남습니다. 저장한 뒤 한 번 더 살펴보세요.'),
+        row(undo),
+        ...view,
+      ];
+    }
+    const kind = this.writing;
+    const set = (change: Partial<Mark>) => {
+      Object.assign(pen, change);
+      this.easel.restyle(change);
+      redraw();
+    };
+    const colors = kind === 'light' ? LIGHTS : INKS;
+    const swatches = element(
+      'div',
+      { className: 'swatches', role: 'group', ariaLabel: '색' },
+      ...colors.map(([name, color]) => {
+        const made = button('', () => set({ color }), { ariaLabel: name, title: name, ariaPressed: String((chosen?.color ?? pen.color) === color) });
+        made.style.setProperty('--swatch', color);
+        return made;
+      }),
+    );
+    // 단추를 누르는 동안에도 고른 표시가 풀리지 않게 한다.
+    swatches.onpointerdown = (event) => event.preventDefault();
+    return [
+      pillRow<MarkKind>('얹을 것', [['형광펜', 'light'], ['글', 'text'], ['메모', 'memo'], ['도장·그림', 'image']], kind, (value) => {
+        pen.kind = this.writing = value;
+        if (value === 'light' || value === 'text') pen.color = (value === 'light' ? LIGHTS : INKS)[0][1];
+        redraw();
+      }),
+      note(HOW[kind]),
+      ...((kind === 'text' || kind === 'image') && this.entries.some(({ forms }) => forms.size) ? [note('이 PDF에는 입력 칸이 있습니다. 칸에 겹쳐 얹은 것은 가려질 수 있으니, 칸은 위의 [양식 채우기]로 채우세요.')] : []),
+      ...(kind === 'light' || kind === 'text' ? [heading('색'), swatches] : []),
+      ...(kind === 'text' ? [slider('글자 크기', pen.size, 6, 40, (size) => ((pen.size = size), this.easel.restyle({ size })), 'pt')] : []),
+      ...(kind === 'image' ? this.stampPanel(redraw) : []),
+      note('얹은 것은 끌어서 옮기고 Delete로 지웁니다.'),
+      row(undo),
+      ...view,
+    ];
+  }
+
+  /** 종이에 찍은 도장을 사진으로 찍은 것은 흰 바탕을 빼야 밑의 글이 보인다. */
+  private stampPanel(redraw: () => void): Node[] {
+    const { pen } = this.easel;
+    const use = async () => {
+      if (this.stampFile) pen.image = await stampImage(this.stampFile, this.clearWhite);
+    };
+    const pick = (image: Blob) => {
+      this.stampFile = image;
+      use().then(redraw, (error) => {
+        console.error(error);
+        this.stampFile = pen.image = undefined;
+        this.result.textContent = '그림을 읽을 수 없습니다.';
+      });
+    };
+    const shown = element('p', { className: 'stamp-shown' });
+    if (pen.image) {
+      const url = URL.createObjectURL(pen.image);
+      const picture = element('img', { src: url, alt: '고른 그림' });
+      picture.onload = () => URL.revokeObjectURL(url);
+      shown.append(picture);
+    }
+    return [
+      element('div', { className: 'tool-pills' }, ...imagePick(pen.image ? '다른 그림 고르기' : '그림 고르기', pick)),
+      ...(pen.image ? [shown] : []),
+      check('흰 바탕 빼기', this.clearWhite, (value) => {
+        this.clearWhite = value;
+        void use().then(redraw, console.error);
+      }),
+    ];
+  }
+
+  private secretPanel(redraw: () => void): Node[] {
+    const { secret } = this;
+    const by = pillRow<'lock' | 'unlock'>('할 일', [['암호 걸기', 'lock'], ['암호 풀기', 'unlock']], secret.by, (value) => ((secret.by = value), redraw()));
+    if (secret.by === 'unlock') return [by, note('암호가 걸린 PDF를 추가하고 암호를 넣으면, 암호 없이 열리는 새 파일로 저장합니다.'), note('모르는 암호를 찾아 주지는 않습니다.')];
+    const field = (label: string, key: 'word' | 'again') => {
+      const input = element('input', { type: secret.seen ? 'text' : 'password', value: secret[key], autocomplete: 'off', maxLength: 100 });
+      input.oninput = () => {
+        secret[key] = input.value;
+        this.result.replaceChildren();
+        this.refresh();
+      };
+      return labelled(label, input);
+    };
+    return [
+      by,
+      field('암호', 'word'),
+      field('한 번 더', 'again'),
+      check('암호 보기', secret.seen, (value) => ((secret.seen = value), redraw())),
+      note('새 파일은 이 암호를 넣어야 열립니다. 길고 짐작하기 어려운 암호일수록 안전합니다.'),
+      note('암호는 어디에도 저장하지 않습니다. 잊어버리면 새 파일을 열 방법이 없습니다.'),
+    ];
+  }
+
   private key = (event: KeyboardEvent) => {
-    if (!this.open || dialogOpen() || this.job || event.target instanceof HTMLInputElement) return;
+    if (!this.open || dialogOpen() || this.job || typing(event.target)) return;
     const key = event.key.toLowerCase();
     if (key === 'escape') {
       if (!this.files.cancel() && !this.sheets.cancel()) this.board.choose([]);
@@ -982,6 +1238,45 @@ export class Organizer {
     if (this.merging) this.files.choose(this.files.items);
     else this.sheets.choose(this.pages);
   }
+}
+
+/** 글을 적는 중에는 그 칸이 글쇠를 쓴다. */
+const typing = (target: EventTarget | null) =>
+  target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || (target instanceof HTMLElement && target.isContentEditable);
+
+const nameOf = (entry: Entry, index: number) => `${entry.file.id}/${index}`;
+
+const LIGHTS: [string, string][] = [['노랑', '#ffe14d'], ['초록', '#a5ec8c'], ['분홍', '#ffb3d1'], ['파랑', '#a6dcff']];
+const INKS: [string, string][] = [['검정', '#111111'], ['빨강', '#d12828'], ['파랑', '#1a52c4'], ['초록', '#00836d']];
+const HOW: Record<MarkKind, string> = {
+  light: '글 위를 끌면 글줄에 맞춰 칠합니다.',
+  text: '쪽을 누르고 글을 적으세요. 적은 글은 두 번 눌러 고칩니다.',
+  memo: '쪽을 누르고 메모를 적으세요. 다른 PDF 프로그램에서도 메모로 보입니다.',
+  image: '그림을 고른 뒤 쪽을 누르면 놓입니다. 모서리를 끌면 크기가 바뀝니다. 도장과 서명은 그림일 뿐 전자서명이 아닙니다.',
+  cover: '',
+};
+
+async function placed({ kind, rect, text, color, size, image, turns }: Mark, now: number): Promise<Placed> {
+  return { kind, rect, text, color, size, away: (now - turns + 4) % 4, png: await image?.arrayBuffer() };
+}
+
+/** 가린 쪽을 그림으로 만든다. 칠한 뒤에 그림 파일로 담으므로 밑에 있던 것은 남지 않는다. */
+async function covered({ entry, index, turns }: Page, marks: Mark[], signal: AbortSignal): Promise<PhotoPage> {
+  const page = await entry.doc!.getPage(index + 1);
+  const { width, height } = page.getViewport({ scale: 1, rotation: (page.rotate + turns * 90) % 360 });
+  const over = (pen: CanvasRenderingContext2D) => {
+    const { width: w, height: h } = pen.canvas;
+    pen.setTransform(1, 0, 0, 1, 0, 0);
+    pen.fillStyle = '#000';
+    for (const mark of marks) {
+      const rect = turned(mark.rect, (turns - mark.turns + 4) % 4);
+      const [left, top] = [Math.floor(rect.x * w), Math.floor(rect.y * h)];
+      pen.fillRect(left, top, Math.ceil((rect.x + rect.w) * w) - left, Math.ceil((rect.y + rect.h) * h) - top);
+    }
+  };
+  const [png, jpg] = [await pictureOf(entry.doc!, index, turns, 'png', COVER_DPI, signal, over), await pictureOf(entry.doc!, index, turns, 'jpg', COVER_DPI, signal, over)];
+  const small = png.byteLength <= jpg.byteLength * 1.5; // 글이 많은 쪽은 PNG 가 또렷하다
+  return { data: small ? png : jpg, kind: small ? 'png' : 'jpg', size: { width, height }, sheet: { width, height } };
 }
 
 const thumbOf = (card: HTMLElement) => card.querySelector<HTMLElement>('.card-thumb')!;

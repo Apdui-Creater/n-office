@@ -286,8 +286,14 @@ export const openBundle = async (id: number | null): Promise<{ name: string; fil
 /** 저장한 묶음의 번호를 돌려준다. */
 export const saveBundle = (id: number | null, name: string, files: [id: number, start: number][]): Promise<number> =>
   invoke('save_bundle', { id, name, files });
-/** 저장하지 않은 묶음이 있으면 창을 닫기 전에 onCloseAsked 로 알린다. */
-export const markUnsaved = async (unsaved: boolean): Promise<void> => (isTauri() ? invoke('mark_unsaved', { unsaved }) : undefined);
+const unsavedIn = new Set<string>();
+
+/** 저장하지 않은 것이 있는 화면이 하나라도 있으면 창을 닫기 전에 onCloseAsked 로 알린다. */
+export async function markUnsaved(screen: 'bundle' | 'pdf', unsaved: boolean): Promise<void> {
+  if (unsaved) unsavedIn.add(screen);
+  else unsavedIn.delete(screen);
+  if (isTauri()) await invoke('mark_unsaved', { unsaved: unsavedIn.size > 0 });
+}
 export const titleBundle = async (name: string | null): Promise<void> => (isTauri() ? invoke('title_bundle', { name }) : undefined);
 export const removeBundle = (id: number): Promise<void> => invoke('remove_bundle', { id });
 

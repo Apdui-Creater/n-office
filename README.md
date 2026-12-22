@@ -3,6 +3,7 @@
 한글(HWP·HWPX), 발표(PPTX), PDF, Word(DOCX) 문서와 사진을 한곳에서 여는 Windows 프로그램입니다.
 사진은 여러 장을 한꺼번에 크기 조절, 압축, 변환, 자르기, 돌리기, 워터마크, 보정, 가리기, 여백 넣기, 이어 붙이기를 할 수 있고, 원본은 그대로 두고 새 파일을 만듭니다.
 PDF는 합치고, 쪽을 옮기거나 돌리거나 지우고, 여러 파일로 나누고, JPG·PNG로 바꿀 수 있습니다. 용량을 줄이고, 쪽 번호와 워터마크를 넣고, 여백을 자를 수도 있습니다. 사진은 PDF로 묶고, 한글·Word·PPT는 PDF로 바꿀 수 있습니다. 여러 문서와 사진을 묶어 한 문서처럼 이어서 보고 발표할 수도 있습니다. 이때도 원본은 그대로 둡니다.
+PDF에 형광펜, 글, 메모, 도장 그림을 얹고, 양식을 채우고, 보이면 안 되는 곳을 밑의 글까지 지우며 가리고, 여는 암호를 걸거나 풀 수도 있습니다.
 
 개정 전후의 규정이나 계약서를 나란히 놓고 바뀐 조문과 문장을 찾아, 두 칸 대비표로 복사할 수 있습니다.
 여러 단계를 이어서 한 번에 하고, 그 단계를 이름 붙여 저장해 시작 화면에서 다시 쓸 수 있습니다.
@@ -28,6 +29,7 @@ PDF는 합치고, 쪽을 옮기거나 돌리거나 지우고, 여러 파일로 �
 - `src/compare/comparer.ts` 두 문서 비교 화면. `clauses.ts` 가 글을 조문이나 문단으로 나누고, `diff.ts` 가 짝을 찾아 바뀐 자리를 셈하고, `pages.ts` 가 원본 쪽에 칠해 보여 줍니다.
 - `src/pdf/organizer.ts` PDF 도구 화면. `grid.ts` 가 끌어서 순서를 바꾸는 판, `thumbs.ts` 가 보이는 쪽만 그리는 그림, `order.ts` 가 나눌 범위 계산입니다.
 - `src/pdf/assemble.ts` 고른 쪽만 새 PDF 로 옮깁니다. 뺀 쪽은 링크나 양식을 거쳐서도 새 파일에 들어가지 않습니다. 화면과 따로 `assemble.worker.ts` 에서 돕니다.
+- `src/pdf/easel.ts` 쪽을 크게 펼쳐 표시를 얹고 양식을 채우는 판. 문서에서 칸과 글줄의 자리는 `sheet.ts` 가 찾고, 새 PDF 에는 `marks.ts` 와 `answers.ts` 가 넣습니다. 글꼴은 `letters.ts` 가 쓴 글자만 담습니다. 가린 쪽은 `assemble.ts` 가 원래 쪽 대신 그림만 넣습니다.
 - `src/pdf/photos.ts` 사진을 PDF 쪽으로 만듭니다. 용지 위의 자리는 `paper.ts` 가 셈하고, 쪽을 그림으로 바꾸는 일은 `export.ts` 가 합니다.
 - `src/rename/` 이름 한꺼번에 바꾸기. `plan.ts` 가 새 이름을 셈하고, `src-tauri/src/rename.rs` 가 바꾸고 되돌립니다.
 - `src-tauri/hooks.nsh` 설치할 때 옛 이름(N-office)의 프로그램을 지웁니다. `identifier` 는 노트와 기록이 이어지도록 옛 이름 그대로 둡니다.
@@ -57,4 +59,5 @@ npx tauri build         # 설치 파일
 | PPTX | [@aiden0z/pptx-renderer](https://www.npmjs.com/package/@aiden0z/pptx-renderer) | Apache-2.0 |
 | PDF | [pdfjs-dist](https://www.npmjs.com/package/pdfjs-dist) | Apache-2.0 |
 | DOCX | [docx-preview](https://www.npmjs.com/package/docx-preview) | Apache-2.0 |
+| PDF 글꼴 | [@cantoo/fontkit](https://www.npmjs.com/package/@cantoo/fontkit), [Noto Sans KR](https://www.npmjs.com/package/@expo-google-fonts/noto-sans-kr) | MIT, OFL-1.1 |
 | PDF 만들기 | [@cantoo/pdf-lib](https://www.npmjs.com/package/@cantoo/pdf-lib) | MIT |

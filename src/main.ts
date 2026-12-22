@@ -451,7 +451,7 @@ async function openJoined(present: boolean): Promise<void> {
 
 /** 저장하지 않은 묶음이 있는 창을 닫으려 할 때. 이어서 보는 중이어도 묻는다. */
 async function closeAfterAsking(): Promise<void> {
-  if (!(await editor.settle())) return;
+  if (!(await editor.settle()) || !(await organizer.settle())) return;
   await source?.notebook.flush();
   await closeWindow();
 }
@@ -705,7 +705,11 @@ async function openSettings(): Promise<void> {
   if (!$('start').hidden) showPart('start');
 }
 
-$('open').onclick = $('open-big').onclick = () => void pickFiles();
+/** 문서를 열면 도구가 닫히므로, 저장하지 않은 표시가 있으면 먼저 묻는다. */
+async function openOther(): Promise<void> {
+  if (!dialogOpen() && (await organizer.settle())) await pickFiles();
+}
+$('open').onclick = $('open-big').onclick = () => void openOther().catch(console.error);
 $('page-previous').onclick = () => place ? stepPhoto(-1) : view?.goTo(view.current - 1);
 $('page-next').onclick = () => place ? stepPhoto(1) : view?.goTo(view.current + 1);
 $('zoom-in').onclick = () => place ? photo.zoom(photo.scale * 1.25) : view?.setScale(view.scale * 1.1);
@@ -782,7 +786,7 @@ window.addEventListener('keydown', (event) => {
   if (dialogOpen()) return;
   if (event.ctrlKey && event.key.toLowerCase() === 'o') {
     event.preventDefault();
-    void pickFiles();
+    void openOther().catch(console.error);
     return;
   }
   if (event.key === 'F1') {

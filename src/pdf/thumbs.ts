@@ -127,8 +127,8 @@ export async function decorate(pen: CanvasRenderingContext2D, size: Size, { trim
   pen.fill('evenodd');
 }
 
-/** 크게 볼 쪽. width 는 화면에서의 너비다. */
-export async function drawSheet(doc: PDFDocumentProxy, index: number, turns: number, width: number): Promise<HTMLCanvasElement> {
+/** 크게 볼 쪽. width 는 화면에서의 너비다. bare 면 양식 칸을 그리지 않는다. */
+export async function drawSheet(doc: PDFDocumentProxy, index: number, turns: number, width: number, bare = false): Promise<HTMLCanvasElement> {
   const page = await doc.getPage(index + 1);
   const rotation = (page.rotate + turns * 90) % 360;
   const scale = (width / page.getViewport({ scale: 1, rotation }).width) * DENSITY;
@@ -137,7 +137,7 @@ export async function drawSheet(doc: PDFDocumentProxy, index: number, turns: num
   canvas.width = Math.round(viewport.width);
   canvas.height = Math.round(viewport.height);
   canvas.style.width = `${width}px`;
-  await page.render({ canvas, viewport }).promise;
+  await page.render({ canvas, viewport, annotationMode: bare ? 2 : 1 }).promise; // ENABLE_FORMS : ENABLE
   page.cleanup();
   return canvas;
 }

@@ -7,6 +7,8 @@ export interface PhotoPage {
   kind: 'jpg' | 'png';
   /** 눈에 보이는 방향의 크기 */
   size: Size;
+  /** 쪽을 그림으로 바꾼 것이면 그 쪽의 크기(pt). 용지를 따르지 않고 꽉 채운다. */
+  sheet?: Size;
 }
 
 type Matrix = [number, number, number, number, number, number];
@@ -25,9 +27,9 @@ const WAYS: Matrix[] = [
 /** 사진 한 장을 한 쪽으로. JPG 는 다시 압축하지 않되, 찍은 곳과 기기 정보는 빼고 넣는다. */
 export async function photoPdf(photos: PhotoPage[], paper: Paper): Promise<ArrayBuffer> {
   const doc = await PDFDocument.create();
-  for (const { data, kind, size } of photos) {
+  for (const { data, kind, size, sheet } of photos) {
     const image = kind === 'jpg' ? await doc.embedJpg(withoutInfo(new Uint8Array(data))) : await doc.embedPng(data);
-    const { width, height, x, y, w, h } = place(size, paper);
+    const { width, height, x, y, w, h } = sheet ? { ...sheet, x: 0, y: 0, w: sheet.width, h: sheet.height } : place(size, paper);
     const page = doc.addPage([width, height]);
     const name = page.node.newXObject('Photo', image.ref);
     const [a, b, c, d, e, f] = WAYS[(kind === 'jpg' ? orientationOf(new Uint8Array(data)) : 1) - 1];

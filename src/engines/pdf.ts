@@ -59,6 +59,23 @@ async function textOf(page: Page): Promise<PieceText> {
   return new PieceText(pieces);
 }
 
+/** 쪽에 붙은 메모. 그림 위에 마우스를 올리면 내용이 보인다. */
+async function memosOf(page: Page): Promise<HTMLElement[]> {
+  const viewport = page.getViewport({ scale: 1 });
+  const { width, height } = viewport;
+  const annots = (await page.getAnnotations()) as { subtype?: string; rect: number[]; contentsObj?: { str: string } }[];
+  return annots.flatMap(({ subtype, rect, contentsObj }) => {
+    if (!contentsObj?.str || !['Text', 'Highlight', 'Underline', 'StrikeOut'].includes(subtype ?? '')) return [];
+    const [x1, y1] = viewport.convertToViewportPoint(rect[0], rect[1]) as number[];
+    const [x2, y2] = viewport.convertToViewportPoint(rect[2], rect[3]) as number[];
+    const memo = document.createElement('div');
+    memo.className = 'pdf-memo';
+    memo.title = contentsObj.str;
+    memo.style.cssText = `left:${(Math.min(x1, x2) / width) * 100}%;top:${(Math.min(y1, y2) / height) * 100}%;width:${(Math.abs(x2 - x1) / width) * 100}%;height:${(Math.abs(y2 - y1) / height) * 100}%`;
+    return [memo];
+  });
+}
+
 type PdfOutline = Awaited<ReturnType<pdfjs.PDFDocumentProxy['getOutline']>>;
 
 async function outlineOf(doc: pdfjs.PDFDocumentProxy): Promise<Heading[]> {
@@ -105,7 +122,7 @@ export async function openPdf(data: ArrayBuffer, { signal, askPassword }: OpenOp
       canvas.width = Math.round(viewport.width);
       canvas.height = Math.round(viewport.height);
       await page.render({ canvas, viewport }).promise;
-      host.replaceChildren(canvas);
+      host.replaceChildren(canvas, ...(await memosOf(page)));
       return () => {
         host.replaceChildren();
         page.cleanup();

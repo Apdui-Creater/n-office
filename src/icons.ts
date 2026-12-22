@@ -1,7 +1,7 @@
 import {
   ArrowLeftRight, BookOpen, ChevronLeft, ChevronRight, CircleQuestionMark, Copy, FolderOpen, Library, Maximize, Minus,
   FileImage, FileOutput, Files, Images, LayoutGrid, TextCursorInput, NotebookPen, Split, Trash2, PanelLeft, Plus, Presentation, Search, Settings, createElement,
-  Crop, Expand, EyeOff, Minimize2, Pencil, RefreshCcw, RotateCw, Scaling, Stamp, SunMedium, FileDigit, FoldVertical, Frame, GalleryVertical, ListChecks, Layers, Columns2, type IconNode,
+  Crop, Expand, EyeOff, Minimize2, Pencil, RefreshCcw, RotateCw, Scaling, Stamp, SunMedium, FileDigit, FoldVertical, Frame, GalleryVertical, ListChecks, Layers, Columns2, LockKeyhole, Highlighter, FormInput, type IconNode,
 } from 'lucide';
 import { element } from './dom.ts';
 
@@ -46,6 +46,9 @@ const ICONS: Record<string, IconNode> = {
   join: GalleryVertical,
   steps: ListChecks,
   bundle: Layers,
+  secret: LockKeyhole,
+  write: Highlighter,
+  form: FormInput,
   versus: Columns2,
   swap: ArrowLeftRight,
 };

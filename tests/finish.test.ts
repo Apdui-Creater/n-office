@@ -11,7 +11,7 @@ import { unfilter, type Encode } from '../src/pdf/shrink.ts';
 async function run(doc: PDFDocument, last: Finish, encode?: Encode): Promise<Uint8Array> {
   const source = await openSource((await doc.save()).slice().buffer, 'a', '');
   const pages = doc.getPages().map((_, index) => ({ source: 0, index, turns: 0 }));
-  return (await assemble([source], pages, (target) => finish(target, last, encode))).data;
+  return (await assemble([source], pages, (target) => finish(target, last, { encode }))).data;
 }
 
 /** 화면에 보이는 방향으로 읽은 글과 왼쪽 위 자리 */
@@ -93,7 +93,7 @@ test('압축은 사진만 다시 만들고, 커지거나 다룰 수 없는 것�
     calls.push('rgba' in pixels ? `${pixels.width} ${pixels.rgba.slice(0, 5).join()}` : 'jpg');
     return { data: new Uint8Array(calls.length === 3 ? 99999 : 10), width: Math.min(50, side), height: 50 };
   };
-  await finish(doc, { compress: 'normal' }, encode);
+  await finish(doc, { compress: 'normal' }, { encode });
   assert.deepEqual(calls, ['100 0,138,25,255,163', '100 0,0,0,255,138', '100 0,138,25,255,163']);
   const made = refs.map((ref) => context.lookup(ref, PDFRawStream).dict);
   assert.deepEqual(made.map((dict) => dict.lookup(PDFName.of('Width'), PDFNumber).asNumber()), [50, 50, 100, 100, 100]);

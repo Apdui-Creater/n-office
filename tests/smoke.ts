@@ -169,10 +169,10 @@ async function present(): Promise<void> {
   check((await evaluate<string>(main, `document.getElementById('page').value`)) === '2', '끝낸 뒤 발표하던 쪽');
 }
 
-/** 마우스로 사진 위에 네모를 그린다. */
-async function drawArea(target: Target): Promise<void> {
+/** 마우스로 사진이나 쪽 위에 네모를 그린다. */
+async function drawArea(target: Target, board = '.areas'): Promise<void> {
   const box = await until('가릴 곳을 그릴 판', () =>
-    evaluate<{ x: number; y: number; width: number; height: number } | undefined>(target, `document.querySelector('.areas')?.getBoundingClientRect().toJSON()`),
+    evaluate<{ x: number; y: number; width: number; height: number } | undefined>(target, `document.querySelector('${board}')?.getBoundingClientRect().toJSON()`),
   );
   const mouse = (type: string, x: number, y: number) =>
     command(target, 'Input.dispatchMouseEvent', { type, x: box.x + box.width * x, y: box.y + box.height * y, button: 'left', buttons: 1, clickCount: 1 });
@@ -240,10 +240,48 @@ async function pdfTools(): Promise<void> {
   await shoot(target, 'pdf-steps');
   await evaluate(target, `document.querySelector('.task-save input').value = '메일용'; document.querySelector('.task-save').requestSubmit()`);
   await until('작업 저장', async () => (await evaluate<boolean>(target, `!!document.querySelector('.tasks li')`)) || undefined);
+  await onPages(target, folder, before);
   check(readFileSync(file).equals(original), 'PDF 원본은 그대로임');
   await evaluate(target, `document.querySelector('#pdf-tools .tool-back').click()`);
   await sleep(500);
   check((await evaluate<string>(target, `document.getElementById('page').value`)) === '3', 'PDF 도구를 닫으면 보던 쪽으로 돌아옴');
+}
+
+/** 쪽 위에 글을 얹고, 한 쪽을 가리고, 암호를 건다. */
+async function onPages(target: Target, folder: string, before: string[]): Promise<void> {
+  const made = async (tab: string, name: string, act: () => Promise<unknown>) => {
+    await press(target, tab);
+    await act();
+    await evaluate(target, `document.querySelector('#pdf-tools .tool-result').textContent = ''; document.querySelector('#pdf-tools .tool-save').click()`);
+    await until(`${name} 저장`, async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-result').textContent`)).includes('저장했습니다') || undefined);
+    return join(folder, name);
+  };
+  const drawn = () => until('크게 펼친 쪽', async () => (await evaluate<boolean>(target, `!!document.querySelector('.leaf canvas')`)) || undefined);
+  const written = await made('표시', '쪽 시험_표시.pdf', async () => {
+    await drawn();
+    await drawArea(target, '.leaf-page');
+    await until('형광펜', async () => (await evaluate<boolean>(target, `!!document.querySelector('.on-sheet')`)) || undefined);
+    await press(target, '글');
+    const { x, y } = await evaluate<{ x: number; y: number }>(target, `document.querySelector('.leaf-page').getBoundingClientRect().toJSON()`);
+    for (const type of ['mousePressed', 'mouseReleased']) await command(target, 'Input.dispatchMouseEvent', { type, x: x + 60, y: y + 60, button: 'left', buttons: 1, clickCount: 1 });
+    await until('글 상자', async () => (await evaluate<boolean>(target, `document.activeElement.className === 'mark-text'`)) || undefined);
+    await command(target, 'Input.insertText', { text: '검토함 金' });
+    await evaluate(target, `document.activeElement.blur()`);
+    await shoot(target, 'pdf-write');
+  });
+  check((await textOf(written))[0].includes('검토함 金'), '쪽 위에 글을 얹음');
+  const hidden = await made('가리기', '쪽 시험_가림.pdf', async () => {
+    await drawn();
+    await drawArea(target, '.leaf-page');
+    await shoot(target, 'pdf-hide');
+  });
+  const left = await textOf(hidden);
+  check(before[0].length > 0 && left[0] === '' && left.slice(1).join() === before.slice(1).join(), '가린 쪽의 글은 새 파일에 남지 않음');
+  const locked = await made('암호', '쪽 시험_암호.pdf', () =>
+    evaluate(target, `for (const input of document.querySelectorAll('.tool-options input[type=password]')) { input.value = '비밀 1234'; input.dispatchEvent(new Event('input')); }`),
+  );
+  const open = (password?: string) => getDocument({ data: new Uint8Array(readFileSync(locked)), password }).promise.then(({ numPages }) => numPages, () => 0);
+  check((await open()) === 0 && (await open('비밀 1234')) === 5, '암호를 넣어야 열림');
 }
 
 /** 형식이 다른 파일을 묶어 한 PDF 로 만들고, 이어서 보고, 두 화면으로 발표한다. */

@@ -191,7 +191,7 @@ export class BundleEditor {
     for (const use of this.uses) use.disabled = none;
     this.save.disabled = !files.length || (id !== null && !changed);
     this.erase.hidden = id === null;
-    void markUnsaved(this.unsaved).catch(console.error);
+    void markUnsaved('bundle', this.unsaved).catch(console.error);
   }
 
   private card(item: BundleFile): HTMLElement {

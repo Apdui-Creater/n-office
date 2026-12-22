@@ -1,3 +1,5 @@
+import fontUrl from '@expo-google-fonts/noto-sans-kr/400Regular/NotoSansKR_400Regular.ttf?url';
+import { DocumentError } from '../errors.ts';
 import type { Heading } from '../outline.ts';
 import type { Paper } from './paper.ts';
 import { photoPdf, withoutInfo, type PhotoPage } from './photos.ts';
@@ -16,6 +18,8 @@ export interface SourceFile {
   paper: Paper;
   /** 책갈피로 넣을 목차 */
   headings?: Heading[];
+  /** 가린 쪽을 대신할 그림 */
+  cover?: boolean;
 }
 
 export type Job = { open: SourceFile } | { make: PageRef[]; finish?: Finish };
@@ -26,9 +30,10 @@ const sources: Source[] = [];
 
 async function run(job: Job): Promise<Answer> {
   if ('open' in job) {
-    const { id, name, password, pages, data, paper, headings } = job.open;
+    const { id, name, password, pages, data, paper, headings, cover } = job.open;
     try {
       sources[id] = await openSource(Array.isArray(data) ? await photoPdf(data, paper) : data, name, password, headings);
+      sources[id].cover = cover;
     } catch (error) {
       console.error(error);
       return { problem: `${name}: 손상됐거나 지원하지 않는 방식으로 만든 파일입니다` };
@@ -36,9 +41,12 @@ async function run(job: Job): Promise<Answer> {
     if (sources[id].doc.getPageCount() !== pages) return { problem: `${name}: 쪽 수가 맞지 않습니다. 파일을 빼고 다시 추가해 주세요` };
     return { opened: true };
   }
-  const { data, losses } = await assemble(sources, job.make, job.finish && ((target) => finish(target, job.finish!, encode)));
+  const { data, losses } = await assemble(sources, job.make, job.finish && ((target) => finish(target, job.finish!, { encode, font })));
   return { data: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), losses };
 }
+
+/** 글을 적을 때만 읽는다. */
+const font = async () => new Uint8Array(await (await fetch(fontUrl)).arrayBuffer());
 
 /** 색은 문서에 적힌 규칙으로 읽으므로 여기서는 값을 바꾸지 않는다. */
 const encode: Encode = async (pixels, side, quality) => {
@@ -56,6 +64,6 @@ const encode: Encode = async (pixels, side, quality) => {
 };
 
 self.onmessage = async ({ data }: MessageEvent<Job>) => {
-  const answer = await run(data).catch((error): Answer => (console.error(error), { problem: 'PDF를 만들지 못했습니다' }));
+  const answer = await run(data).catch((error): Answer => (console.error(error), { problem: error instanceof DocumentError ? error.title : 'PDF를 만들지 못했습니다' }));
   self.postMessage(answer, { transfer: 'data' in answer ? [answer.data] : [] });
 };

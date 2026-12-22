@@ -424,6 +424,10 @@ fn suffix(tool: &str) -> Option<&'static str> {
         "trim" => "여백자르기",
         "steps" => "처리",
         "document" => "",
+        "lock" => "암호",
+        "unlock" => "암호해제",
+        "write" => "표시",
+        "form" => "작성",
         _ => return None,
     })
 }

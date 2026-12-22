@@ -18,6 +18,8 @@ export interface PageRef {
 export interface Source {
   doc: PDFDocument;
   name: string;
+  /** 가린 쪽을 대신할 그림이다. 책갈피에 이름을 남기지 않는다. */
+  cover?: boolean;
 }
 
 /** 새 파일로 옮기지 못한 것 */
@@ -59,17 +61,20 @@ export async function assemble(sources: Source[], pages: PageRef[], last?: (targ
     leaf.setParent(target.catalog.insertLeafNode(ref, target.catalog.Pages().Count().asNumber()));
   }
   const bookmarks: Bookmark[] = [];
-  for (const part of parts.values()) {
-    part.finish();
+  const whole = [...parts.values()].filter(({ source }) => !source.cover);
+  const covering = whole.length < parts.size;
+  for (const part of parts.values()) part.finish();
+  for (const part of whole) {
     part.moveForm(target, losses);
     part.moveLayers(target);
     if (part.hasAttachments()) losses.add('attachment');
-    const own = part.bookmarks();
-    if (parts.size === 1) bookmarks.push(...own);
+    const own = part.bookmarks(covering);
+    if (whole.length === 1) bookmarks.push(...own);
     else bookmarks.push({ title: PDFHexString.fromText(part.source.name), dest: target.context.obj([part.firstPage, 'Fit']), open: false, children: own });
   }
   writeBookmarks(target, bookmarks);
-  if (parts.size === 1) keepTitle(sources[used[0]].doc, target);
+  // 가린 이름이 제목에 남아 있을 수 있어, 가린 파일에는 제목을 옮기지 않는다.
+  if (parts.size === 1 && !covering) keepTitle(sources[used[0]].doc, target);
   await last?.(target);
   const saved = await target.save({ addDefaultPage: false, updateFieldAppearances: false });
   return { data: saved as Uint8Array<ArrayBuffer>, losses: [...losses] };
@@ -391,14 +396,15 @@ class Part {
     return names instanceof PDFDict && names.has(N('EmbeddedFiles'));
   }
 
-  bookmarks(): Bookmark[] {
+  /** strict 면 뺀 쪽을 가리키는 책갈피는 아래 항목이 있어도 제목까지 뺀다. */
+  bookmarks(strict: boolean): Bookmark[] {
     const root = this.source.doc.catalog.lookup(N('Outlines'));
-    const found = root instanceof PDFDict ? this.readBookmarks(root, new Set(), 0) : [];
+    const found = root instanceof PDFDict ? this.readBookmarks(root, new Set(), 0, strict) : [];
     this.finish();
     return found;
   }
 
-  private readBookmarks(parent: PDFDict, seen: Set<PDFObject>, depth: number): Bookmark[] {
+  private readBookmarks(parent: PDFDict, seen: Set<PDFObject>, depth: number, strict: boolean): Bookmark[] {
     const list: Bookmark[] = [];
     // 고리를 이룬 손상된 책갈피에서 멈추지 않도록 지나온 것을 적어 둔다.
     for (let item = parent.lookup(N('First')); item instanceof PDFDict && !seen.has(item) && depth < 50; item = item.lookup(N('Next'))) {
@@ -406,7 +412,11 @@ class Part {
       const action = item.lookup(N('A'));
       const goal = item.get(N('Dest')) ?? (action instanceof PDFDict && action.lookup(N('S')) === N('GoTo') ? action.get(N('D')) : undefined);
       const dest = goal && this.dest(goal);
-      const children = this.readBookmarks(item, seen, depth + 1);
+      const children = this.readBookmarks(item, seen, depth + 1, strict);
+      if (strict && !dest) {
+        list.push(...children);
+        continue;
+      }
       const title = item.lookup(N('Title'));
       if ((!dest && !children.length) || !title) continue;
       const count = item.lookup(N('Count'));
