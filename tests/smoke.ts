@@ -135,7 +135,7 @@ async function present(): Promise<void> {
 
   const width = await evaluate<number>(main, 'innerWidth');
   await pretendTwoScreens(main);
-  await press(main, '발표');
+  await evaluate(main, `document.getElementById('show-start').click()`);
   await until('발표 시작 창', async () => (await evaluate<boolean>(main, `!!document.querySelector('.screen-map .chosen')`)) || undefined);
   await press(main, '처음부터');
   const audience = await windowOf('N-office 청중 화면');
@@ -249,7 +249,7 @@ try {
   check(note === NOTE, '껐다 켠 뒤 노트', note);
 
   // 모니터가 하나일 때의 발표와, 발표 중 창 닫기
-  await press(slides, '발표');
+  await evaluate(slides, `document.getElementById('show-start').click()`);
   await until('발표 시작 창', async () => (await evaluate<boolean>(slides, `!!document.querySelector('.show-start')`)) || undefined);
   await press(slides, '처음부터');
   await until('전체 화면', async () => (await evaluate<boolean>(slides, `innerHeight === screen.height && !!document.querySelector('.sheet')`)) || undefined);
