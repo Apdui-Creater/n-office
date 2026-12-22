@@ -52,7 +52,7 @@ export const PDF_TOOLS: { tool: PdfTool; name: string; what: string }[] = [
   { tool: 'arrange', name: '쪽 정리', what: '쪽을 옮기고, 돌리고, 지웁니다' },
   { tool: 'split', name: '나누기', what: '여러 파일로 나눕니다' },
   { tool: 'document', name: '문서를 PDF로', what: '한글, Word, PPT를 PDF로 바꿉니다' },
-  { tool: 'word', name: 'Word·PPT로', what: 'PDF와 한글을 Word나 PPT 파일로 바꿉니다' },
+  { tool: 'word', name: 'Word·PPT로', what: 'PDF와 한글을 Word, PPT, Markdown 파일로 바꿉니다' },
   { tool: 'album', name: '사진을 PDF로', what: '사진 여러 장을 한 PDF로 묶습니다' },
   { tool: 'image', name: '그림으로 저장', what: '쪽마다 JPG나 PNG로 저장합니다' },
   { tool: 'scan', name: '글자 인식', what: '스캔한 PDF에서 글을 찾고 복사할 수 있게 합니다' },
@@ -107,7 +107,8 @@ type State = { entries: Entry[]; pages: Page[]; marks: readonly Mark[] };
 type SplitBy = 'ranges' | 'every' | 'chosen';
 
 const startPicture = () => ({ kind: 'jpg' as Picture, dpi: 150, chosen: false });
-const startOffice = () => ({ kind: 'docx' as 'docx' | 'pptx', dpi: 150, scans: true });
+type OfficeKind = 'docx' | 'pptx' | 'md';
+const startOffice = () => ({ kind: 'docx' as OfficeKind, dpi: 150, scans: true });
 const startSecret = () => ({ by: 'lock' as 'lock' | 'unlock', word: '', again: '', seen: false });
 /** 가린 쪽을 그림으로 바꿀 때의 선명도 */
 const COVER_DPI = 200;
@@ -965,13 +966,13 @@ export class Organizer {
       signal.throwIfAborted();
       if (made && untouched && isHwp(made.format)) {
         step('글과 표를 옮기는 중…');
-        return { ...(await hwpToWord(data, made.format === 'hwpx', signal)), kind, tool: 'word' };
+        return { ...(await hwpToWord(data, made.format === 'hwpx', kind, signal)), kind, tool: 'word' };
       }
       const { loadPdf } = await import('../engines/pdf.ts');
       const task = loadPdf(data, true);
       task.onPassword = (answer: (password: string) => void) => (password ? answer(password) : void task.destroy());
       try {
-        return { ...(await pdfToWord(await task.promise, chosen, scans, signal, step)), kind, tool: 'word' };
+        return { ...(await pdfToWord(await task.promise, chosen, scans || kind === 'md', kind, signal, step)), kind, tool: 'word' };
       } finally {
         void task.destroy();
       }
@@ -1079,13 +1080,19 @@ export class Organizer {
         break;
       case 'word': {
         const { office } = this;
-        const word = office.kind === 'docx';
+        const what: Record<OfficeKind, string> = {
+          docx: '글과 표를 고칠 수 있는 Word 파일을 문서마다 하나씩 만듭니다.',
+          pptx: '쪽마다 그림 한 장을 넣은 PPT를 만듭니다. 모양은 똑같지만 글은 고칠 수 없습니다.',
+          md: '제목, 목록, 표를 기호로 적은 글 파일을 만듭니다. 메모장에서도 열리고, 메모 프로그램이나 AI에 넣기 좋습니다. 그림은 넣지 않고 자리만 표시합니다.',
+        };
         parts.push(
           heading('무엇으로'),
-          pills<'docx' | 'pptx'>('무엇으로', [['Word', 'docx'], ['PPT', 'pptx']], office.kind, (value) => (this.resetNotes(), (office.kind = value))),
-          note(word ? '글과 표를 고칠 수 있는 Word 파일을 문서마다 하나씩 만듭니다.' : '쪽마다 그림 한 장을 넣은 PPT를 만듭니다. 모양은 똑같지만 글은 고칠 수 없습니다.'),
+          pills<OfficeKind>('무엇으로', [['Word', 'docx'], ['PPT', 'pptx'], ['Markdown', 'md']], office.kind, (value) => (this.resetNotes(), (office.kind = value))),
+          note(what[office.kind]),
         );
-        if (word) {
+        if (office.kind === 'md') {
+          parts.push(note('한글 문서는 글과 표, 각주를 문서에 적힌 대로 옮깁니다. PDF는 글자의 자리만 들어 있어 제목, 문단, 표를 짐작합니다. 스캔한 쪽은 글자를 읽어 넣고, 한 쪽에 몇 초씩 걸립니다. 중요한 문서는 원본과 견주어 보세요.'));
+        } else if (office.kind === 'docx') {
           parts.push(
             note('한글 문서는 글, 표, 그림, 각주를 그대로 옮깁니다. PDF는 글자의 자리만 들어 있어 문단과 표를 짐작해 다시 짭니다. 중요한 문서는 원본과 견주어 보세요.'),
             heading('스캔한 쪽'),

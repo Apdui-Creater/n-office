@@ -18,24 +18,27 @@ export interface Turned {
 type Step = (text: string) => void;
 type Made = { data: ArrayBuffer; notes: string[] };
 
+/** 고칠 수 있는 글로 만드는 형식 */
+export type Editable = 'docx' | 'md';
+
 /** 다른 일꾼에서 만들어, 큰 문서도 화면을 멈추지 않는다. */
 function work(job: WordJob, signal: AbortSignal, transfer: Transferable[] = []): Promise<Made> {
   const worker = new Worker(new URL('./word.worker.ts', import.meta.url), { type: 'module' });
   return new Promise<Made>((resolve, reject) => {
     signal.throwIfAborted();
     signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-    const fail = () => reject(new DocumentError('Word로 바꾸지 못함', ''));
+    const fail = () => reject(new DocumentError('바꾸지 못함', ''));
     worker.onmessage = ({ data }: MessageEvent<WordReply>) => ('failed' in data ? fail() : resolve(data));
     worker.onerror = (event) => (console.error(event.message), fail());
     worker.postMessage(job, transfer);
   }).finally(() => worker.terminate());
 }
 
-/** 한글 문서에 적힌 글, 표, 그림을 그대로 Word 로 옮긴다. */
-export const hwpToWord = (data: ArrayBuffer, zipped: boolean, signal: AbortSignal): Promise<Made> => work({ data, zipped }, signal, [data]);
+/** 한글 문서에 적힌 글, 표, 그림을 그대로 옮긴다. */
+export const hwpToWord = (data: ArrayBuffer, zipped: boolean, as: Editable, signal: AbortSignal): Promise<Made> => work({ data, zipped, as }, signal, [data]);
 
 /** PDF 는 글자의 자리만 알므로 문단과 표를 어림해 다시 짠다. scans 면 스캔한 쪽의 글자도 읽는다. doc 은 글꼴 이름을 남겨 연 것이어야 한다. */
-export async function pdfToWord(doc: PDFDocumentProxy, pages: Turned[], scans: boolean, signal: AbortSignal, step: Step): Promise<Made> {
+export async function pdfToWord(doc: PDFDocumentProxy, pages: Turned[], scans: boolean, as: Editable, signal: AbortSignal, step: Step): Promise<Made> {
   const painter = new Painter(browser);
   const reader = new Reader(signal);
   let read = false;
@@ -59,11 +62,11 @@ export async function pdfToWord(doc: PDFDocumentProxy, pages: Turned[], scans: b
       return leaf;
     });
     signal.throwIfAborted();
-    if (missed.length) writing.notes.unshift(missedNote(missed, '그 자리는 그림으로 남김'));
+    if (missed.length) writing.notes.unshift(missedNote(missed, as === 'md' ? '원본에서 확인해 주세요' : '그 자리는 그림으로 남김'));
     if (poor.length) writing.notes.unshift(poorNote(poor));
     if (read) writing.notes.unshift('스캔에서 읽은 글자는 틀릴 수 있음');
-    step('Word 파일을 만드는 중…');
-    return await work({ writing }, signal);
+    step(as === 'md' ? 'Markdown 파일을 만드는 중…' : 'Word 파일을 만드는 중…');
+    return await work({ writing, as }, signal);
   } finally {
     reader.close();
     painter.close();

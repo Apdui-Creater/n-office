@@ -502,7 +502,7 @@ pub fn save_image(window: WebviewWindow, benches: State<Benches>, request: Reque
         (_, _, Ok(page)) => format!("{}_{}", suffix(header("tool")).ok_or("모르는 도구")?, pages(page, page)),
         _ => suffix(header("tool")).ok_or("모르는 도구")?.to_owned(),
     };
-    let kind = ["jpg", "png", "webp", "pdf", "docx", "pptx"].into_iter().find(|kind| *kind == header("kind")).ok_or("모르는 형식")?;
+    let kind = ["jpg", "png", "webp", "pdf", "docx", "pptx", "md"].into_iter().find(|kind| *kind == header("kind")).ok_or("모르는 형식")?;
     let source = benches.file(window.label(), id).ok_or(NO_DOCUMENT)?;
     let output = benches.0.lock().unwrap().get(window.label()).and_then(|bench| bench.batch.as_ref().map(|Batch(folder)| folder.clone()).or(bench.output.clone()));
     let folder = output.as_deref().or(source.parent()).ok_or("저장할 폴더가 없음")?;

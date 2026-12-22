@@ -362,6 +362,14 @@ async function bundle(start: Target, folder: string): Promise<void> {
       cpSync(file, join('smoke-out', `${name}.${kind}`));
     }
   }
+  await press(start, 'Markdown');
+  await evaluate(start, `document.querySelector('#pdf-tools .tool-result').textContent = ''; document.querySelector('#pdf-tools .tool-save').click()`);
+  await saved('Markdown으로 저장');
+  await shoot(start, 'to-md');
+  for (const name of ['한글', '발표', '워드']) {
+    const text = readFileSync(join(folder, `${name}.md`), 'utf8');
+    check(text.includes('시험') && (name === '발표' || text.includes('| --- |')), 'Markdown으로 바꾸기', name, `${text.length}자`);
+  }
   await evaluate(start, `document.querySelector('#pdf-tools .tool-back').click()`);
 
   // 발표.pptx 는 다른 창에 먼저 열어, 노트를 두 곳에서 고치지 못하는지 본다.

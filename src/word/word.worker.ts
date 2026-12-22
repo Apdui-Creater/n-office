@@ -2,10 +2,11 @@ import init, { HwpDocument } from '@rhwp/core';
 import wasmUrl from '@rhwp/core/rhwp_bg.wasm?url';
 import { writeDocx } from './docx.ts';
 import { readHwpx } from './hwpx.ts';
+import { writeMarkdown } from './markdown.ts';
 import type { Writing } from './model.ts';
 
 /** 한글 문서, 또는 PDF 에서 이미 꺼낸 글 */
-export type WordJob = { data: ArrayBuffer; zipped: boolean } | { writing: Writing };
+export type WordJob = ({ data: ArrayBuffer; zipped: boolean } | { writing: Writing }) & { as: 'docx' | 'md' };
 export type WordReply = { data: ArrayBuffer; notes: string[] } | { failed: string };
 
 declare const self: Worker;
@@ -39,8 +40,9 @@ self.onmessage = async ({ data: job }: MessageEvent<WordJob>) => {
       lost = made.lost;
       writing = await readHwpx(made.data);
     }
-    const { buffer } = (await writeDocx(writing)) as Uint8Array<ArrayBuffer>;
-    const notes = [...writing.notes, ...(lost ? ['일부 내용은 옮기지 못함'] : [])];
+    const made = job.as === 'md' ? writeMarkdown(writing) : { data: await writeDocx(writing), notes: writing.notes };
+    const { buffer } = ('text' in made ? new TextEncoder().encode(made.text) : made.data) as Uint8Array<ArrayBuffer>;
+    const notes = [...made.notes, ...(lost ? ['일부 내용은 옮기지 못함'] : [])];
     self.postMessage({ data: buffer, notes } satisfies WordReply, [buffer]);
   } catch (error) {
     console.error(error);

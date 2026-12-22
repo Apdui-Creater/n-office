@@ -6,9 +6,10 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { writeDocx } from '../src/word/docx.ts';
 import { equation } from '../src/word/equation.ts';
 import { readHwpx } from '../src/word/hwpx.ts';
+import { writeMarkdown } from '../src/word/markdown.ts';
 import { layOut } from '../src/word/layout.ts';
 import type { Leaf, Rule, Word } from '../src/word/leaf.ts';
-import type { Block, Table, Writing } from '../src/word/model.ts';
+import type { Block, Look, Para, Table, Writing } from '../src/word/model.ts';
 import type { Painter } from '../src/word/painter.ts';
 import { readLeaf } from '../src/word/pdf.ts';
 import { writeSlides } from '../src/word/slides.ts';
@@ -218,4 +219,61 @@ test('쪽마다 그림 한 장인 PPT 를 만든다', async () => {
   const picture = all(wide, 'pic')[0];
   const [ext] = all(picture, 'ext').filter(({ attrs }) => attrs.cx);
   assert.ok(Math.abs(Number(ext.attrs.cx) / Number(ext.attrs.cy) - 842 / 595) < 0.001);
+});
+
+const para = (text: string, more: Partial<Para['para']> = {}, look: Look = {}): Para => ({ kind: 'para', style: 0, para: more, look: {}, inside: [{ kind: 'text', text, look }] });
+const paper = (blocks: Block[], lists: Writing['lists'] = []): Writing => ({
+  styles: [{ name: '', para: {}, look: { size: 10 } }],
+  lists,
+  notes: [],
+  sections: [{ width: 595, height: 842, margin: { top: 0, right: 0, bottom: 0, left: 0, header: 0, footer: 0, gutter: 0 }, columns: { count: 1, gap: 0, line: false }, joined: false, header: { main: [] }, footer: { main: [] }, blocks }],
+});
+const markdown = (blocks: Block[], lists?: Writing['lists']) => writeMarkdown(paper(blocks, lists)).text.trimEnd();
+const cell = (text: string, more: Partial<Table['rows'][0]['cells'][0]> = {}) => ({ span: 1, borders: {}, blocks: [para(text)], ...more });
+const grid = (...rows: ReturnType<typeof cell>[][]): Table => ({ kind: 'table', columns: [], margin: { top: 0, right: 0, bottom: 0, left: 0 }, rows: rows.map((cells) => ({ height: 10, cells })) });
+
+test('한글 문서의 글을 빠짐없이 Markdown 으로 옮긴다', async () => {
+  const writing = await readHwpx(new Uint8Array(readFileSync('tests/fixtures/elements.hwpx')));
+  const { text, notes } = writeMarkdown(writing);
+  const bare = text.replace(/\s|\\/g, '');
+  for (const each of textIn(writing.sections.flatMap(({ blocks }) => blocks))) assert.ok(bare.includes(each.replace(/\s/g, '')), each);
+  assert.match(text, /^# 1\. 제1장 표와 그림$/m);
+  assert.match(text, /\| 2행 1열 \| 2행 2열 \| 2행 3열 \| 2행 4열 \|/);
+  assert.match(text, /각주가 달린 문장입니다\.\[\^1\]/);
+  assert.match(text, /^\[\^1\]: 각주 내용/m);
+  assert.ok(text.includes('$x=\\frac{-b±\\sqrt{{b}^{2}-4ac}}{2a}$'));
+  assert.ok(notes.includes('그림 1개는 넣지 않고 자리만 표시함'));
+});
+
+test('Markdown 의 제목은 개요, 장과 절, 글자 크기로 정한다', () => {
+  assert.equal(
+    markdown([para('시험 규정', { align: 'center' }), para('제1장 총칙'), para('제1장에서 정한 것은 다음과 같다.'), para('큰 제목', {}, { size: 20 }), para('작은 제목', {}, { size: 14 }), para('개요', { outline: 2 }), para('이 글은 개요를 쓴 본문이다', { outline: 0 }), para('본문입니다. '.repeat(20))]),
+    ['# 시험 규정', '## 제1장 총칙', '제1장에서 정한 것은 다음과 같다.', '# 큰 제목', '## 작은 제목', '### 개요', '이 글은 개요를 쓴 본문이다', '본문입니다. '.repeat(20).trim()].join('\n\n'),
+  );
+});
+
+test('Markdown 의 번호는 한글에서 보이는 대로 세고, 안쪽 목록은 들여 쓴다', () => {
+  const lists = [[{ format: 'decimal', text: '%1.', start: 1 }, { format: 'bullet', text: '•', start: 1 }], [{ format: 'ganada', text: '%1.', start: 1 }, { format: 'decimal', text: '%1-%2)', start: 3 }]];
+  const at = (id: number, level: number) => ({ list: { id, level } });
+  assert.equal(markdown([para('하나', at(0, 0)), para('안', at(0, 1)), para('둘', at(0, 0))], lists), '1. 하나\n   - 안\n2. 둘');
+  assert.equal(markdown([para('목적', at(1, 0)), para('안', at(1, 1)), para('범위', at(1, 0)), para('안', at(1, 1))], lists), '가. 목적\n\n가-3) 안\n\n나. 범위\n\n나-3) 안');
+});
+
+test('글에 든 기호가 Markdown 표시가 되지 않는다', () => {
+  assert.equal(markdown([para('1~3, 5~7 *별표* a_b _밑줄_ <b> <개정 2020> $5')]), '1\\~3, 5\\~7 \\*별표\\* a_b \\_밑줄\\_ \\<b> <개정 2020> \\$5');
+  assert.equal(markdown([para('# 번호'), para('> 화살표'), para('2026. 12. 23.'), para('1. 2. 두 번'), para('• 점')]), '\\# 번호\n\n\\> 화살표\n\n2026\\. 12. 23.\n\n1\\. 2. 두 번\n\n- 점');
+  assert.equal(markdown([para('[별표](서식)과 [별표 1]')]), '\\[별표](서식)과 [별표 1]');
+});
+
+test('굵은 글이 글자와 맞닿아 별표가 드러날 자리는 꾸미지 않는다', () => {
+  const words = (...parts: [string, Look?][]): Para => ({ ...para(''), inside: parts.map(([text, look = {}]) => ({ kind: 'text', text, look })) });
+  assert.equal(markdown([words(['매우 '], ['굵게 ', { bold: true }], ['씀'])]), '매우 **굵게** 씀');
+  assert.equal(markdown([words(['회사', { bold: true }], ['는 '], ['(주)', { bold: true }], ['는'])]), '**회사**는 (주)는');
+  assert.equal(markdown([words(['10m'], ['2', { raise: 'superscript' }])]), '10m<sup>2</sup>');
+});
+
+test('Markdown 표는 합친 칸을 비우고, 네모 하나는 인용으로 적는다', () => {
+  const table = grid([cell('구분', { span: 2 }), cell('a|b')], [cell('위', { merge: 'start' }), cell('1'), cell('2')], [cell('', { merge: 'more' }), cell('3'), { ...cell(''), blocks: [para('첫 줄'), para('둘째 줄')] }]);
+  assert.equal(markdown([table]), '| 구분 |  | a\\|b |\n| --- | --- | --- |\n| 위 | 1 | 2 |\n|  | 3 | 첫 줄<br>둘째 줄 |');
+  assert.equal(markdown([grid([{ ...cell(''), blocks: [para('가'), para('나')] }])]), '> 가\n>\n> 나');
 });
