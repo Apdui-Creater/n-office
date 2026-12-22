@@ -7,39 +7,48 @@
   </head>
   <body>
     <header id="toolbar">
-      <button id="open" type="button">열기</button>
-      <span id="page-box" hidden>
-        <input id="page" type="text" inputmode="numeric" aria-label="쪽 번호" /> / <span id="page-count"></span>
-      </span>
-      <span id="zoom-box" hidden>
-        <button id="zoom-out" type="button" aria-label="축소">−</button>
-        <span id="zoom"></span>
-        <button id="zoom-in" type="button" aria-label="확대">+</button>
-        <button id="fit-width" type="button">폭 맞춤</button>
-        <button id="fit-page" type="button">쪽 맞춤</button>
-      </span>
-      <span id="tool-box" hidden>
-        <button id="side-toggle" type="button">탐색</button>
-        <button id="search-open" type="button" title="문서 안 검색 (Ctrl+F)">검색</button>
-        <button id="notes-toggle" type="button" title="쪽마다 발표노트를 씁니다">노트</button>
-        <button id="show-start" type="button" title="발표 시작 (F5 처음부터, Shift+F5 지금 쪽부터, Alt+F5 발표자 화면)">발표</button>
-        <button id="library-open" type="button" title="열었던 문서 전체에서 찾기 (Ctrl+Shift+F)">전체 검색</button>
-        <button id="copy" type="button" title="지금 보는 쪽의 글을 복사합니다">글 복사</button>
-      </span>
-      <span>
-        <button id="settings" type="button">설정</button>
-        <button id="help" type="button" title="단축키와 지원 형식 (F1)">도움말</button>
-      </span>
-      <span id="status" role="status"></span>
+      <div class="tools">
+        <button id="open" type="button" data-icon="open" title="문서 열기 (Ctrl+O)"><span>열기</span></button>
+        <button id="side-toggle" type="button" data-icon="side" title="목차, 쪽 미리보기, 검색, 요약" hidden><span>탐색</span></button>
+      </div>
+      <img id="brand" src="/src/logo.png" alt="" /><b id="brand-name">N-office</b>
+      <div class="reading">
+        <span id="page-box" class="pill" hidden>
+          <button id="page-previous" type="button" data-icon="previous" aria-label="이전 쪽" title="이전 쪽 (Page Up)"></button>
+          <input id="page" type="text" inputmode="numeric" aria-label="쪽 번호" /><span class="of">/ <span id="page-count"></span></span>
+          <button id="page-next" type="button" data-icon="next" aria-label="다음 쪽" title="다음 쪽 (Page Down)"></button>
+        </span>
+        <span id="zoom-box" class="pill" hidden>
+          <button id="zoom-out" type="button" data-icon="out" aria-label="축소" title="축소"></button>
+          <span id="zoom"></span>
+          <button id="zoom-in" type="button" data-icon="in" aria-label="확대" title="확대"></button>
+          <button id="fit-width" type="button" data-icon="width" aria-label="폭 맞춤" title="폭 맞춤"></button>
+          <button id="fit-page" type="button" data-icon="page" aria-label="쪽 맞춤" title="쪽 맞춤"></button>
+        </span>
+      </div>
+      <div class="tools">
+        <span id="tool-box" hidden>
+          <button id="search-open" type="button" data-icon="search" title="문서 안 검색 (Ctrl+F)"><span>검색</span></button>
+          <button id="library-open" type="button" data-icon="library" title="열었던 문서 전체에서 찾기 (Ctrl+Shift+F)"><span>전체 검색</span></button>
+          <button id="notes-toggle" type="button" data-icon="notes" title="쪽마다 발표노트를 씁니다"><span>노트</span></button>
+          <button id="copy" type="button" data-icon="copy" title="지금 보는 쪽의 글을 복사합니다"><span id="copy-label">글 복사</span></button>
+        </span>
+        <button id="settings" type="button" data-icon="settings" title="환경 설정"><span>설정</span></button>
+        <button id="help" type="button" data-icon="help" title="단축키와 지원 형식 (F1)"><span>도움말</span></button>
+        <button id="show-start" class="primary" type="button" data-icon="show" title="발표 시작 (F5 처음부터, Shift+F5 지금 쪽부터, Alt+F5 발표자 화면)" hidden>발표</button>
+      </div>
     </header>
     <div id="body">
     <aside id="side" aria-label="탐색" hidden></aside>
     <main id="view" tabindex="0">
       <section id="start" hidden>
-        <h1>N-office</h1>
-        <button id="open-big" type="button">문서 열기</button>
-        <p>파일을 이 창에 끌어다 놓아도 열립니다.</p>
-        <p class="formats">HWP · HWPX · PPTX · PDF · DOCX</p>
+        <h1>어떤 문서든 바로 열어 보세요</h1>
+        <p class="lead">한글, PowerPoint, PDF, Word 문서를 한곳에서 보고, 찾고, 발표합니다.</p>
+        <div class="drop">
+          <div id="formats"></div>
+          <button id="open-big" class="primary" type="button" data-icon="open">문서 열기</button>
+          <p>또는 파일을 이 창에 끌어다 놓으세요</p>
+        </div>
         <div id="library" hidden></div>
         <div id="recent" hidden></div>
       </section>
@@ -48,6 +57,7 @@
     </main>
     <aside id="notes" aria-label="발표노트" hidden></aside>
     </div>
+    <footer id="status" role="status"></footer>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

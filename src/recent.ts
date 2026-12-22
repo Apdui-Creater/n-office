@@ -1,4 +1,5 @@
 import { button, element } from './dom.ts';
+import { fileIcon } from './icons.ts';
 import {
   clearRecent,
   openRecent,
@@ -23,18 +24,25 @@ export async function showRecent(host: HTMLElement): Promise<void> {
 function row(entry: RecentDocument, redraw: () => void): HTMLLIElement {
   const open = button('', () => void tryOpen(), { className: 'recent-open', title: entry.path });
   open.append(
-    element('span', { className: 'recent-name' }, entry.name),
-    element('span', { className: 'recent-place' }, `${entry.page + 1}쪽까지 봄 · ${entry.folder}`),
+    fileIcon(entry.name),
+    element(
+      'span',
+      { className: 'recent-text' },
+      element('span', { className: 'recent-name' }, entry.name),
+      element('span', { className: 'recent-place' }, `${entry.page + 1}쪽까지 봄 · ${entry.folder}`),
+    ),
   );
-  const remove = button('목록에서 제거', () => void removeRecent(entry.path).then(redraw), {
-    title: '목록에서만 빼고 파일은 지우지 않습니다',
+  const remove = button('×', () => void removeRecent(entry.path).then(redraw), {
+    className: 'recent-remove',
+    ariaLabel: '목록에서 제거',
+    title: '목록에서 제거 (파일은 지우지 않습니다)',
   });
   const item = element('li', {}, open, remove);
 
   const tryOpen = async () => {
     if (await openRecent(entry.path)) return;
     open.disabled = true;
-    open.lastElementChild!.textContent = '파일을 찾을 수 없습니다. 옮겼다면 위치를 다시 지정해 주세요.';
+    open.querySelector('.recent-place')!.textContent = '파일을 찾을 수 없습니다. 옮겼다면 위치를 다시 지정해 주세요.';
     if (item.children.length === 2) {
       remove.before(button('위치 다시 지정', () => void relocateRecent(entry.path)));
     }

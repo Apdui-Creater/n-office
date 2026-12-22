@@ -6,6 +6,7 @@ import type { Limit } from './engines/types.ts';
 import { DocumentError } from './errors.ts';
 import { fingerprint } from './fingerprint.ts';
 import { showHelp } from './help.ts';
+import { drawIcons, fileIcon } from './icons.ts';
 import { Indexer } from './indexer.ts';
 import { Library } from './library.ts';
 import { NotesPane } from './notes-pane.ts';
@@ -61,7 +62,8 @@ function jump({ page, query }: Jump): void {
 
 function showPart(part: 'start' | 'message' | 'pages'): void {
   for (const id of ['start', 'message', 'pages']) $(id).hidden = id !== part;
-  $('page-box').hidden = $('zoom-box').hidden = $('tool-box').hidden = part !== 'pages';
+  $('page-box').hidden = $('zoom-box').hidden = $('tool-box').hidden = $('side-toggle').hidden = $('show-start').hidden = part !== 'pages';
+  document.body.dataset.part = part;
   if (part === 'start') {
     void showRecent($('recent'));
     void library.refresh();
@@ -308,8 +310,8 @@ async function copyPage(): Promise<void> {
       (error) => (console.error(error), '복사 실패'),
     );
   }
-  $('copy').textContent = label;
-  setTimeout(() => ($('copy').textContent = '글 복사'), 1500);
+  $('copy-label').textContent = label;
+  setTimeout(() => ($('copy-label').textContent = '글 복사'), 1500);
 }
 
 /** 기록을 지웠을 수 있으므로 닫은 뒤 시작 화면을 고친다. */
@@ -319,6 +321,8 @@ async function openSettings(): Promise<void> {
 }
 
 $('open').onclick = $('open-big').onclick = () => void pickFiles();
+$('page-previous').onclick = () => view?.goTo(view.current - 1);
+$('page-next').onclick = () => view?.goTo(view.current + 1);
 $('zoom-in').onclick = () => view?.setScale(view.scale * 1.1);
 $('zoom-out').onclick = () => view?.setScale(view.scale / 1.1);
 $('fit-width').onclick = () => view?.setFit('width');
@@ -416,6 +420,8 @@ onCleared(() => {
   });
 });
 onCloseAsked(() => void show?.askClose());
+drawIcons(document);
+$('formats').append(...['hwp', 'hwpx', 'pptx', 'pdf', 'docx'].map((kind) => fileIcon(`.${kind}`)));
 applyListSize();
 void load();
 

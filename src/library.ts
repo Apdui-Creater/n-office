@@ -1,6 +1,7 @@
 import { pageList } from './content.ts';
 import { ask } from './dialog.ts';
 import { button, element } from './dom.ts';
+import { fileIcon } from './icons.ts';
 import {
   clearIndex,
   enableIndex,
@@ -165,7 +166,7 @@ export class Library {
       element(
         'section',
         { className: 'found-document' },
-        element('header', {}, element('b', {}, name), place, ...(source === 'missing' ? [this.removal(id)] : [])),
+        element('header', {}, fileIcon(name), element('b', {}, name), place, ...(source === 'missing' ? [this.removal(id)] : [])),
         ...matches.slice(0, SHOWN_PAGES).map(row),
         ...(rest.length ? [more] : []),
       ),
