@@ -7,9 +7,10 @@ type Matrix = number[];
 /** 선으로 볼 네모의 굵기 */
 const THIN = 2.5;
 
-export async function readLeaf(doc: PDFDocumentProxy, index: number, painter: Painter): Promise<Leaf> {
+export async function readLeaf(doc: PDFDocumentProxy, index: number, turns: number, painter: Painter): Promise<Leaf> {
   const page = await doc.getPage(index + 1);
-  const view = page.getViewport({ scale: 1 });
+  const rotation = (page.rotate + turns * 90) % 360;
+  const view = page.getViewport({ scale: 1, rotation });
   // 글꼴 이름은 그리는 차례를 읽은 뒤에야 알 수 있다.
   const list = await page.getOperatorList();
   const fonts = new Map<string, Font>();
@@ -19,7 +20,7 @@ export async function readLeaf(doc: PDFDocumentProxy, index: number, painter: Pa
     return font;
   });
   const nameless = words.filter((word) => word.nameless);
-  if (nameless.length) for (const [i, ink] of (await painter.weigh(page, nameless)).entries()) nameless[i].nameless!.ink = ink;
+  if (nameless.length) for (const [i, ink] of (await painter.weigh(page, rotation, nameless)).entries()) nameless[i].nameless!.ink = ink;
   const images: Image[] = [];
   for (const { box, seen, source } of pictures) {
     let made;
@@ -27,11 +28,11 @@ export async function readLeaf(doc: PDFDocumentProxy, index: number, painter: Pa
       const object = typeof source === 'string' ? await new Promise((done) => (source.startsWith('g_') ? page.commonObjs : page.objs).get(source, done)) : source;
       made = await painter.encode(object, box);
     }
-    images.push(made ? { ...box, ...made } : { ...seen, ...(await painter.shoot(page, seen)) });
+    images.push(made ? { ...box, ...made } : { ...seen, ...(await painter.shoot(page, rotation, seen)) });
   }
   painter.close();
   page.cleanup();
-  return { width: view.width, height: view.height, words, rules, fills, art, images, shoot: (box) => painter.shoot(page, box) };
+  return { width: view.width, height: view.height, words, rules, fills, art, images, shoot: (box) => painter.shoot(page, rotation, box) };
 }
 
 interface Font {

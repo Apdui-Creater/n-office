@@ -1,0 +1,66 @@
+import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { DocumentError } from '../errors.ts';
+import { pictureOf } from '../pdf/export.ts';
+import { layOut } from './layout.ts';
+import { browser, Painter } from './painter.ts';
+import { readLeaf } from './pdf.ts';
+import { writeSlides, type Slide } from './slides.ts';
+import type { WordJob, WordReply } from './word.worker.ts';
+
+export interface Turned {
+  /** 0부터 */
+  index: number;
+  turns: number;
+}
+
+type Step = (text: string) => void;
+type Made = { data: ArrayBuffer; notes: string[] };
+
+/** 다른 일꾼에서 만들어, 큰 문서도 화면을 멈추지 않는다. */
+function work(job: WordJob, signal: AbortSignal, transfer: Transferable[] = []): Promise<Made> {
+  const worker = new Worker(new URL('./word.worker.ts', import.meta.url), { type: 'module' });
+  return new Promise<Made>((resolve, reject) => {
+    signal.throwIfAborted();
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    const fail = () => reject(new DocumentError('Word로 바꾸지 못함', ''));
+    worker.onmessage = ({ data }: MessageEvent<WordReply>) => ('failed' in data ? fail() : resolve(data));
+    worker.onerror = (event) => (console.error(event.message), fail());
+    worker.postMessage(job, transfer);
+  }).finally(() => worker.terminate());
+}
+
+/** 한글 문서에 적힌 글, 표, 그림을 그대로 Word 로 옮긴다. */
+export const hwpToWord = (data: ArrayBuffer, zipped: boolean, signal: AbortSignal): Promise<Made> => work({ data, zipped }, signal, [data]);
+
+/** PDF 는 글자의 자리만 알므로 문단과 표를 어림해 다시 짠다. doc 은 글꼴 이름을 남겨 연 것이어야 한다. */
+export async function pdfToWord(doc: PDFDocumentProxy, pages: Turned[], signal: AbortSignal, step: Step): Promise<Made> {
+  const painter = new Painter(browser);
+  try {
+    const writing = await layOut(pages.length, async (i) => {
+      signal.throwIfAborted();
+      step(`글과 표를 찾는 중… ${i + 1} / ${pages.length}쪽`);
+      return await readLeaf(doc, pages[i].index, pages[i].turns, painter);
+    });
+    signal.throwIfAborted();
+    step('Word 파일을 만드는 중…');
+    return await work({ writing }, signal);
+  } finally {
+    painter.close();
+  }
+}
+
+/** 쪽마다 그림 한 장인 PPT 로 만든다. */
+export async function toSlides(doc: PDFDocumentProxy, pages: Turned[], dpi: number, signal: AbortSignal, step: Step): Promise<Made> {
+  const slides: Slide[] = [];
+  for (const [i, { index, turns }] of pages.entries()) {
+    signal.throwIfAborted();
+    step(`쪽을 그리는 중… ${i + 1} / ${pages.length}쪽`);
+    const page = await doc.getPage(index + 1);
+    const { width, height } = page.getViewport({ scale: 1, rotation: (page.rotate + turns * 90) % 360 });
+    const { items } = await page.getTextContent();
+    const text = items.map((item) => ('str' in item ? item.str + (item.hasEOL ? ' ' : '') : '')).join('').replace(/\s+/g, ' ').trim();
+    slides.push({ data: await pictureOf(doc, index, turns, 'jpg', dpi, signal), width, height, text });
+  }
+  step('PPT 파일을 만드는 중…');
+  return { data: await writeSlides(slides, signal), notes: [] };
+}

@@ -1,5 +1,5 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import { detectFormat, detectImage, isMoving, type ImageKind } from '../detect.ts';
+import { detectFormat, detectImage, isMoving, type Format, type ImageKind } from '../detect.ts';
 import { ask, askSecret, dialogOpen } from '../dialog.ts';
 import { button, element } from '../dom.ts';
 import { DocumentError } from '../errors.ts';
@@ -44,13 +44,14 @@ import type { PhotoPage } from './photos.ts';
 import { formPages } from './sheet.ts';
 import { decorate, drawPage, drawPhoto, Thumbs, type Look } from './thumbs.ts';
 
-export type PdfTool = 'merge' | 'arrange' | 'split' | 'document' | 'album' | 'image' | Decor | 'steps' | 'write' | 'form' | 'hide' | 'secret';
+export type PdfTool = 'merge' | 'arrange' | 'split' | 'document' | 'word' | 'album' | 'image' | Decor | 'steps' | 'write' | 'form' | 'hide' | 'secret';
 
 export const PDF_TOOLS: { tool: PdfTool; name: string; what: string }[] = [
   { tool: 'merge', name: '합치기', what: '여러 PDF를 하나로 만듭니다' },
   { tool: 'arrange', name: '쪽 정리', what: '쪽을 옮기고, 돌리고, 지웁니다' },
   { tool: 'split', name: '나누기', what: '여러 파일로 나눕니다' },
   { tool: 'document', name: '문서를 PDF로', what: '한글, Word, PPT를 PDF로 바꿉니다' },
+  { tool: 'word', name: 'Word·PPT로', what: 'PDF와 한글을 Word나 PPT 파일로 바꿉니다' },
   { tool: 'album', name: '사진을 PDF로', what: '사진 여러 장을 한 PDF로 묶습니다' },
   { tool: 'image', name: '그림으로 저장', what: '쪽마다 JPG나 PNG로 저장합니다' },
   { tool: 'compress', name: '압축', what: '문서 안의 사진을 줄여 용량을 낮춥니다' },
@@ -86,7 +87,7 @@ interface Entry {
   forms: Set<number>;
   answers: Answers;
   /** 한글, Word, PPT 를 바꾼 PDF. doc 은 이것을 연 것이다. */
-  made?: { data: Blob; headings: Heading[]; pages: number };
+  made?: { data: Blob; format: Format; headings: Heading[]; pages: number };
   /** 원래 크기와 화면에 보여 줄 작은 그림. 여러 쪽인 TIFF 는 여러 장이다. */
   photo?: { kind: ImageKind; pages: Small[] };
 }
@@ -104,6 +105,7 @@ type State = { entries: Entry[]; pages: Page[]; marks: readonly Mark[] };
 type SplitBy = 'ranges' | 'every' | 'chosen';
 
 const startPicture = () => ({ kind: 'jpg' as Picture, dpi: 150, chosen: false });
+const startOffice = () => ({ kind: 'docx' as 'docx' | 'pptx', dpi: 150 });
 const startSecret = () => ({ by: 'lock' as 'lock' | 'unlock', word: '', again: '', seen: false });
 /** 가린 쪽을 그림으로 바꿀 때의 선명도 */
 const COVER_DPI = 200;
@@ -125,6 +127,8 @@ export class Organizer {
   private decor = startDecor();
   /** '여러 단계'에서 고른 것 */
   private steps = new Set<string>();
+  /** Word 나 PPT 로 바꿀 때 고른 것 */
+  private office = startOffice();
   private secret = startSecret();
   private easel = new Easel();
   /** 표시에서 마지막으로 고른 것 */
@@ -241,6 +245,7 @@ export class Organizer {
     this.by = 'ranges';
     this.paper = startPaper();
     this.picture = startPicture();
+    this.office = startOffice();
     this.decor = startDecor();
     this.secret = startSecret();
     this.keepUnsaved((unsaved) => unsaved.clear());
@@ -373,10 +378,11 @@ export class Organizer {
   }
 
   private async asPdf(entry: Entry, data: ArrayBuffer): Promise<ArrayBuffer> {
-    if (detectFormat(new Uint8Array(data)) === 'pdf') return data;
+    const format = detectFormat(new Uint8Array(data))!;
+    if (format === 'pdf') return data;
     entry.note.textContent = 'PDF로 바꾸는 중…';
     const { data: made, headings, pages, notes } = await convert(data, this.opening.signal, (text) => (entry.note.textContent = text));
-    entry.made = { data: new Blob([made]), headings, pages };
+    entry.made = { data: new Blob([made]), format, headings, pages };
     entry.warnings = notes;
     return made;
   }
@@ -529,7 +535,7 @@ export class Organizer {
       const from = several ? page.entry.count === 1 ? page.entry.file.name : `${page.entry.file.name} ${page.index + 1}쪽` : page.index === i ? '' : `원래 ${page.index + 1}쪽`;
       label.replaceChildren(element('b', {}, String(i + 1)), element('small', { title: from }, from));
       const card = this.sheets.card(page)!;
-      card.classList.toggle('unused', this.tool === 'document' ? !page.entry.made : !!page.entry.photo && (this.each || this.tool === 'image'));
+      card.classList.toggle('unused', this.tool === 'document' ? !page.entry.made : this.tool === 'word' ? !this.changes(page.entry) : !!page.entry.photo && (this.each || this.tool === 'image'));
       this.showThumb(card, this.thumbs, page, this.each ? this.lookOf(page, this.pages.filter(({ entry }) => entry === page.entry)) : undefined);
     }
     this.drawPanel();
@@ -635,9 +641,14 @@ export class Organizer {
     return this.pages.some((page) => page.entry === entry && this.marksOn(page).length > 0);
   }
 
+  /** Word 를 다시 Word 로, PPT 를 다시 PPT 로 바꾸지는 않는다. */
+  private changes(entry: Entry): boolean {
+    return !!entry.doc && entry.made?.format !== this.office.kind;
+  }
+
   /** 파일마다 새 파일을 하나씩 만드는 도구인가 */
   private get each(): boolean {
-    return this.tool === 'document' || this.tool === 'steps' || this.tool === 'secret' || this.wide || DECORS.some((decor) => decor === this.tool);
+    return this.tool === 'document' || this.tool === 'word' || this.tool === 'steps' || this.tool === 'secret' || this.wide || DECORS.some((decor) => decor === this.tool);
   }
 
   private decorTrouble(): string {
@@ -719,9 +730,10 @@ export class Organizer {
       const trouble = this.decorTrouble();
       if (trouble) return trouble;
       const changing = this.tool === 'document';
-      const made = this.entries.filter((entry) => (changing ? entry.made : this.wide || this.tool === 'secret' ? this.touched(entry) : entry.doc)).map((entry) => ({ at: [...this.pages.keys()].filter((i) => this.pages[i].entry === entry) }));
+      const made = this.entries.filter((entry) => (changing ? entry.made : this.tool === 'word' ? this.changes(entry) : this.wide || this.tool === 'secret' ? this.touched(entry) : entry.doc)).map((entry) => ({ at: [...this.pages.keys()].filter((i) => this.pages[i].entry === entry) }));
       const kept = made.filter(({ at }) => at.length);
       if (kept.length) return kept;
+      if (this.tool === 'word') return this.entries.some(({ doc }) => doc) ? `이미 ${this.office.kind === 'docx' ? 'Word' : 'PPT'} 파일입니다.` : 'PDF나 한글 문서를 추가하세요.';
       if (this.entries.some(({ doc }) => doc)) {
         if (this.tool === 'write') return '도구를 고르고 쪽 위에 얹어 보세요.';
         if (this.tool === 'hide') return '가릴 곳을 끌어서 칠하세요.';
@@ -862,18 +874,18 @@ export class Organizer {
       this.result.textContent = groups.length > 1 ? `${groups.length}개 중 ${n + 1}번째를 만드는 중…` : '새 파일을 만드는 중…';
       const own = at.map((i) => this.pages[i]);
       const [{ entry }] = own;
-      const make = this.assembling(signal, losses);
+      const make = this.tool === 'word' ? this.converting(signal) : this.assembling(signal, losses);
       try {
-        const { data } = await make(own, await this.finishOf(own, own, signal));
+        const { data, kind, notes = [] } = await make(own, this.tool === 'word' ? undefined : await this.finishOf(own, own, signal));
         signal.throwIfAborted();
         // 거의 줄지 않은 새 파일은 남길 까닭이 없다.
         if (this.tool === 'compress' && data.byteLength > entry.file.size * 0.97) throw new DocumentError('이미 충분히 작아 저장하지 않음', '');
-        const name = await saveImage(entry.file.id, this.tool === 'secret' ? this.secret.by : this.tool, 'pdf', data).catch((error) => {
+        const name = await saveImage(entry.file.id, this.tool === 'secret' ? this.secret.by : this.tool, kind, data).catch((error) => {
           console.error(error);
           throw new DocumentError('이 폴더에 저장할 수 없음', '');
         });
         names.push(name);
-        entry.note.textContent = `${bytes(entry.file.size)} → ${bytes(data.byteLength)}`;
+        entry.note.textContent = [`${bytes(entry.file.size)} → ${bytes(data.byteLength)}`, ...notes].join(' · ');
         entry.note.classList.add('done');
       } catch (error) {
         if (signal.aborted) throw error;
@@ -904,6 +916,34 @@ export class Organizer {
     });
   }
 
+  /** 한글은 문서에 적힌 대로, 나머지는 PDF 의 쪽을 읽어 Word 로 옮긴다. */
+  private converting(signal: AbortSignal): Maker {
+    const { kind, dpi } = this.office;
+    const make = async (chosen: Page[]) => {
+      const { entry } = chosen[0];
+      const { hwpToWord, pdfToWord, toSlides } = await import('../word/convert.ts');
+      const step = (text: string) => (entry.note.textContent = text);
+      if (kind === 'pptx') return { ...(await toSlides(entry.doc!, chosen, dpi, signal, step)), kind, tool: 'word' };
+      const { made, password } = entry;
+      const untouched = chosen.length === entry.count && chosen.every(({ index, turns }, i) => index === i && !turns);
+      const data = made && !(untouched && isHwp(made.format)) ? await made.data.arrayBuffer() : await unchanged(entry.file);
+      signal.throwIfAborted();
+      if (made && untouched && isHwp(made.format)) {
+        step('글과 표를 옮기는 중…');
+        return { ...(await hwpToWord(data, made.format === 'hwpx', signal)), kind, tool: 'word' };
+      }
+      const { loadPdf } = await import('../engines/pdf.ts');
+      const task = loadPdf(data, true);
+      task.onPassword = (answer: (password: string) => void) => (password ? answer(password) : void task.destroy());
+      try {
+        return { ...(await pdfToWord(await task.promise, chosen, signal, step)), kind, tool: 'word' };
+      } finally {
+        void task.destroy();
+      }
+    };
+    return Object.assign(make, { end: () => undefined });
+  }
+
   /** 고른 쪽을 새 PDF 하나로 모은다. 원본은 처음 쓸 때 한 번만 읽는다. */
   private assembling(signal: AbortSignal, losses: Set<Loss>): Maker {
     const builder = new Builder(signal);
@@ -913,9 +953,7 @@ export class Organizer {
       for (const { entry } of chosen) {
         if (opened.has(entry)) continue;
         const { file, password, count, photo } = entry;
-        const read = await readImage(file.id, true).catch((error) => {
-          throw new Error(`${file.name}: ${error === CHANGED ? '목록에 담은 뒤 내용이 바뀌었습니다. 파일을 빼고 다시 추가해 확인해 주세요' : '파일이 옮겨졌거나 읽을 수 없습니다'}`);
-        });
+        const read = await unchanged(file);
         signal.throwIfAborted();
         const { made } = entry;
         const data = photo ? await this.photoPages(entry, read, signal) : made ? await made.data.arrayBuffer() : read;
@@ -1004,6 +1042,22 @@ export class Organizer {
           note('여러 문서를 한 PDF로 묶으려면 위의 [합치기]를 누르세요.'),
         );
         break;
+      case 'word': {
+        const { office } = this;
+        const word = office.kind === 'docx';
+        parts.push(
+          heading('무엇으로'),
+          pills<'docx' | 'pptx'>('무엇으로', [['Word', 'docx'], ['PPT', 'pptx']], office.kind, (value) => (this.resetNotes(), (office.kind = value))),
+          note(word ? '글과 표를 고칠 수 있는 Word 파일을 문서마다 하나씩 만듭니다.' : '쪽마다 그림 한 장을 넣은 PPT를 만듭니다. 모양은 똑같지만 글은 고칠 수 없습니다.'),
+        );
+        if (word) {
+          parts.push(
+            note('한글 문서는 글, 표, 그림, 각주를 그대로 옮깁니다. PDF는 글자의 자리만 들어 있어 문단과 표를 짐작해 다시 짭니다. 중요한 문서는 원본과 견주어 보세요.'),
+            note('스캔한 PDF는 글자가 없어 그림으로만 옮겨집니다.'),
+          );
+        } else parts.push(heading('선명도'), pills('선명도', [['화면용', 96], ['보통', 150], ['인쇄용', 300]], office.dpi, (value) => (office.dpi = value)));
+        break;
+      }
       case 'arrange': {
         const some = picked.length > 0;
         parts.push(
@@ -1281,7 +1335,15 @@ async function covered({ entry, index, turns }: Page, marks: Mark[], signal: Abo
 
 const thumbOf = (card: HTMLElement) => card.querySelector<HTMLElement>('.card-thumb')!;
 
-type Maker = ((chosen: Page[], finish?: Finish) => Promise<{ data: ArrayBuffer; kind: string; tool: string }>) & { end: () => void };
+const isHwp = (format: Format): boolean => format === 'hwp' || format === 'hwpx';
+
+/** 원본을 다시 읽는다. 목록에 담은 뒤 바뀌었으면 다루지 않는다. */
+const unchanged = (file: ImageFile): Promise<ArrayBuffer> =>
+  readImage(file.id, true).catch((error) => {
+    throw new Error(`${file.name}: ${error === CHANGED ? '목록에 담은 뒤 내용이 바뀌었습니다. 파일을 빼고 다시 추가해 확인해 주세요' : '파일이 옮겨졌거나 읽을 수 없습니다'}`);
+  });
+
+type Maker = ((chosen: Page[], finish?: Finish) => Promise<{ data: ArrayBuffer; kind: string; tool: string; notes?: string[] }>) & { end: () => void };
 
 const readFile = ({ file }: Entry): Promise<ArrayBuffer> =>
   readImage(file.id).catch((error) => {

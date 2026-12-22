@@ -6,13 +6,14 @@ import type { Engine, OpenOptions, PageSize } from './types.ts';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
-/** 한글 PDF 에 필요한 글자표와 글꼴은 프로그램 안에서 찾는다. */
-export const loadPdf = (data: ArrayBuffer): pdfjs.PDFDocumentLoadingTask =>
+/** 한글 PDF 에 필요한 글자표와 글꼴은 프로그램 안에서 찾는다. named 면 글꼴 이름까지 남긴다. */
+export const loadPdf = (data: ArrayBuffer, named = false): pdfjs.PDFDocumentLoadingTask =>
   pdfjs.getDocument({
     data,
     cMapUrl: '/pdfjs/cmaps/',
     standardFontDataUrl: '/pdfjs/standard_fonts/',
     wasmUrl: '/pdfjs/wasm/',
+    fontExtraProperties: named,
   });
 
 export const wrongPassword = (reason: number): boolean => reason === pdfjs.PasswordResponses.INCORRECT_PASSWORD;

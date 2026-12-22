@@ -635,6 +635,7 @@ async function load(): Promise<void> {
     if (to && saved) saved.page = 0;
     $('pdf-edit').hidden = format !== 'pdf';
     $('to-pdf').hidden = format === 'pdf';
+    $('to-word').hidden = format === 'docx' || format === 'pptx';
     const words = new Content(engine);
     const notebook = new Notebook(engine, words, name, hash);
     showDocument(engine, { name, words, saved, notes: notebook, books: [notebook], content: { file, password }, started, onLoaded: () => indexer.opened(words, hash, password !== '') });
@@ -716,6 +717,7 @@ $('photo-edit').onclick = () => openTools('resize');
 $('photo-pdf').onclick = () => openPdfTools('album');
 $('bundle-edit').onclick = () => void backToEditor();
 $('to-pdf').onclick = () => openPdfTools('document');
+$('to-word').onclick = () => openPdfTools('word');
 $('pdf-edit').onclick = () => openPdfTools('arrange');
 $('present-big').onclick = () => void pickToPresent().catch(console.error);
 $('photo-full').onclick = () => void fillWithPhoto(!filled);

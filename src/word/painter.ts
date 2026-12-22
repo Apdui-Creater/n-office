@@ -38,7 +38,7 @@ const SHOT = 2.5;
 const LIMIT = 24_000_000;
 
 export class Painter {
-  private shown?: { page: PDFPageProxy; scale: number; canvas: Promise<HTMLCanvasElement> };
+  private shown?: { page: PDFPageProxy; rotation: number; scale: number; canvas: Promise<HTMLCanvasElement> };
 
   private readonly studio: Studio;
 
@@ -77,8 +77,8 @@ export class Painter {
     return { data, type };
   }
 
-  async shoot(page: PDFPageProxy, box: Box): Promise<Made> {
-    const { canvas, scale } = await this.whole(page);
+  async shoot(page: PDFPageProxy, rotation: number, box: Box): Promise<Made> {
+    const { canvas, scale } = await this.whole(page, rotation);
     const part = this.studio.canvas(Math.max(1, Math.round(box.w * scale)), Math.max(1, Math.round(box.h * scale)));
     const pen = part.getContext('2d')!;
     pen.fillStyle = '#fff';
@@ -88,8 +88,8 @@ export class Painter {
     return { data: await this.studio.save(part, type), type };
   }
 
-  async weigh(page: PDFPageProxy, words: Word[]): Promise<number[]> {
-    const { canvas, scale } = await this.whole(page);
+  async weigh(page: PDFPageProxy, rotation: number, words: Word[]): Promise<number[]> {
+    const { canvas, scale } = await this.whole(page, rotation);
     const pen = canvas.getContext('2d', { willReadFrequently: true })!;
     const { data } = pen.getImageData(0, 0, canvas.width, canvas.height);
     return words.map(({ x, y, w, size }) => {
@@ -116,18 +116,18 @@ export class Painter {
     void shown?.canvas.then((canvas) => (canvas.width = canvas.height = 0), () => {});
   }
 
-  private async whole(page: PDFPageProxy): Promise<{ canvas: HTMLCanvasElement; scale: number }> {
-    if (this.shown?.page !== page) {
+  private async whole(page: PDFPageProxy, rotation: number): Promise<{ canvas: HTMLCanvasElement; scale: number }> {
+    if (this.shown?.page !== page || this.shown.rotation !== rotation) {
       this.close();
-      const view = page.getViewport({ scale: 1 });
+      const view = page.getViewport({ scale: 1, rotation });
       const scale = Math.min(SHOT, Math.sqrt(LIMIT / (view.width * view.height)));
       const draw = async () => {
-        const viewport = page.getViewport({ scale });
+        const viewport = page.getViewport({ scale, rotation });
         const canvas = this.studio.canvas(Math.ceil(viewport.width), Math.ceil(viewport.height));
         await page.render({ canvas, canvasContext: canvas.getContext('2d', { willReadFrequently: true })!, viewport }).promise;
         return canvas;
       };
-      this.shown = { page, scale, canvas: draw() };
+      this.shown = { page, rotation, scale, canvas: draw() };
     }
     const { canvas, scale } = this.shown;
     return { canvas: await canvas, scale };

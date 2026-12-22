@@ -133,7 +133,7 @@ class Reader {
 
   finish(): Writing {
     const notes = [...this.lost].map(([what, count]) => `${what}${count > 1 ? ` ${count}개` : ''}`);
-    return { styles: this.styles, lists: this.lists, sections: this.sections, notes };
+    return { styles: this.styles, lists: this.lists, sections: this.sections, notes: notes.length ? [`옮기지 못한 것: ${notes.join(', ')}`] : [] };
   }
 
   private lose(what: string): void {
