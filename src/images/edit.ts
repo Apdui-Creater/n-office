@@ -1,6 +1,6 @@
 /** 사진 도구가 하는 일을 적은 것. 그리는 일은 worker 가 하고, 여기서는 크기와 자리만 셈한다. */
 
-export type Tool = 'resize' | 'compress' | 'convert' | 'crop' | 'turn' | 'mark' | 'tone' | 'hide';
+export type Tool = 'resize' | 'compress' | 'convert' | 'crop' | 'turn' | 'mark' | 'tone' | 'hide' | 'pad' | 'join' | 'steps';
 export type Kind = 'jpg' | 'png' | 'webp';
 
 /** 사진 크기에 대한 비율(0~1). 사진마다 크기가 달라도 같은 자리를 가리킨다. */
@@ -36,12 +36,30 @@ export interface Edit {
   turns?: number;
   flipX?: boolean;
   flipY?: boolean;
-  crop?: Rect;
+  /** 남길 자리. 수를 적으면 그 비율(가로÷세로)로 가운데를 가장 크게 남긴다. */
+  crop?: Rect | number;
   resize?: Resize;
   /** 100 이 원래대로 */
   tone?: { brightness: number; contrast: number; saturation: number };
   hide?: { areas: Rect[]; how: 'blur' | 'fill' };
+  pad?: Pad;
   mark?: Mark;
+}
+
+/** 사진 둘레에 넣는 여백 */
+export interface Pad {
+  /** 짧은 변에 대한 비율(%) */
+  percent: number;
+  color: string;
+  /** 정사각형이 되게 짧은 쪽을 더 채운다. */
+  square: boolean;
+}
+
+/** 이어 붙이는 방법. gap 은 사진 너비에 대한 비율(%) */
+export interface Join {
+  way: 'down' | 'across' | 'grid';
+  gap: number;
+  color: string;
 }
 
 export interface Output {
@@ -109,7 +127,8 @@ export function markSpots(place: number | 'tile', canvas: Size, mark: Size): { x
     return [{ x: along(place % 3, canvas.width, mark.width), y: along(Math.floor(place / 3), canvas.height, mark.height) }];
   }
   const stepX = mark.width * 1.6;
-  const stepY = Math.max(mark.height * 3, mark.width * 0.6);
+  // 기울여 네모에 가까워진 글은 너무 성기지 않게 한다.
+  const stepY = Math.max(Math.min(mark.height * 3, mark.height + mark.width * 0.6), mark.width * 0.6);
   const spots = [];
   for (let row = 0, y = stepY / 3; y < canvas.height; row++, y += stepY) {
     for (let x = row % 2 ? -stepX / 2 : 0; x < canvas.width; x += stepX) spots.push({ x, y });
@@ -123,4 +142,51 @@ export const kindFor = (source: string, wanted: Kind | undefined): Kind =>
 export function bytes(size: number): string {
   if (size < 1000 * 1024) return `${Math.max(1, Math.round(size / 1024))}KB`;
   return `${(size / 1024 / 1024).toFixed(size < 100 * 1024 * 1024 ? 1 : 0)}MB`;
+}
+
+/** 여백을 넣은 뒤의 크기와 사진이 놓일 자리 */
+export function padded({ width, height }: Size, { percent, square }: Pick<Pad, 'percent' | 'square'>): Size & { x: number; y: number } {
+  const gap = Math.round((Math.min(width, height) * percent) / 100);
+  const own = { width: width + gap * 2, height: height + gap * 2 };
+  const side = Math.max(own.width, own.height);
+  const whole = square ? { width: side, height: side } : own;
+  return { ...whole, x: Math.floor((whole.width - width) / 2), y: Math.floor((whole.height - height) / 2) };
+}
+
+/** 이어 붙인 그림에 허락하는 넓이. 이보다 크면 전체를 줄인다. */
+const JOINED_AREA = 100_000_000;
+
+/** 이어 붙인 그림의 크기와 사진마다의 자리. 가장 큰 사진에 맞추고, 너무 크면 통째로 줄인다. */
+export function joined(sizes: Size[], { way, gap }: Pick<Join, 'way' | 'gap'>, side = MAX_SIDE): Size & { spots: Rect[] } {
+  const wide = Math.max(...sizes.map(({ width }) => width));
+  const tall = Math.max(...sizes.map(({ height }) => height));
+  const between = ((way === 'across' ? tall : wide) * gap) / 100;
+  const spots: Rect[] = [];
+  let [width, height] = [0, 0];
+  if (way === 'grid') {
+    const columns = Math.ceil(Math.sqrt(sizes.length));
+    for (const [i, size] of sizes.entries()) {
+      const scale = Math.min(wide / size.width, tall / size.height);
+      const [w, h] = [size.width * scale, size.height * scale];
+      spots.push({ x: (i % columns) * (wide + between) + (wide - w) / 2, y: Math.floor(i / columns) * (tall + between) + (tall - h) / 2, w, h });
+    }
+    const rows = Math.ceil(sizes.length / columns);
+    [width, height] = [columns * wide + (columns - 1) * between, rows * tall + (rows - 1) * between];
+  } else {
+    let at = 0;
+    for (const size of sizes) {
+      const scale = way === 'down' ? wide / size.width : tall / size.height;
+      const [w, h] = [size.width * scale, size.height * scale];
+      spots.push(way === 'down' ? { x: 0, y: at, w, h } : { x: at, y: 0, w, h });
+      at += (way === 'down' ? h : w) + between;
+    }
+    [width, height] = way === 'down' ? [wide, at - between] : [at - between, tall];
+  }
+  const scale = Math.min(1, side / Math.max(width, height), Math.sqrt(JOINED_AREA / (width * height)));
+  // 이웃한 사진 사이에 실금이 생기지 않게 양 끝을 따로 맞춘다.
+  const fit = ({ x, y, w, h }: Rect): Rect => {
+    const [left, top] = [Math.round(x * scale), Math.round(y * scale)];
+    return { x: left, y: top, w: Math.max(1, Math.round((x + w) * scale) - left), h: Math.max(1, Math.round((y + h) * scale) - top) };
+  };
+  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)), spots: spots.map(fit) };
 }

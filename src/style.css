@@ -286,6 +286,7 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 .tool-stage img { display: block; max-width: 100cqw; max-height: 100cqh; background: repeating-conic-gradient(#e4eae8 0 25%, #fff 0 50%) 0 0 / 16px 16px; box-shadow: var(--shadow); }
 .tool-frame { position: relative; }
 .tool-caption { flex: none; margin: 12px 0 0; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tool-before { flex: none; align-self: center; margin-top: 8px; }
 .tool-empty { width: 100%; padding: 60px 20px; border: 2px dashed #b4dbd2; border-radius: 18px; background: #fff; text-align: center; }
 .tool-empty p { margin: 0 0 16px; }
 .areas { position: absolute; inset: 0; overflow: hidden; cursor: crosshair; touch-action: none; }
@@ -349,6 +350,24 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 .card-tool .icon { width: 16px; height: 16px; }
 .dragging .card-tools { display: none; }
 .drop-line { position: absolute; width: 4px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+.card.unused { opacity: 0.4; }
+.compare { width: min(940px, 94vw); height: 92vh; padding: 0; border: 0; border-radius: 14px; }
+.compare[open] { display: flex; flex-direction: column; }
+.compare header { flex: none; display: flex; align-items: center; gap: 14px; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+.compare h2 { flex: 1; min-width: 0; margin: 0; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compare-stage { flex: 1; min-height: 0; overflow: auto; padding: 20px; background: var(--back); }
+.compare-stage canvas { display: block; margin: 0 auto; box-shadow: var(--shadow); }
+.compare-stage p { text-align: center; }
+.steps, .tasks { margin: 8px 0; padding: 0; list-style: none; }
+.steps li, .tasks li { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.steps label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; }
+.steps :is(b, small) { display: block; overflow-wrap: anywhere; }
+.steps small { margin-top: 2px; color: var(--muted); }
+.steps small.failed { color: #a02020; }
+.steps button { flex: none; padding: 4px 9px; font-size: 13px; }
+.tasks .task-use { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-save { display: flex; gap: 6px; margin: 10px 0 0; }
+.task-save input { flex: 1; min-width: 0; font: inherit; padding: 6px 9px; }
 .grouped .card { opacity: 0.4; }
 .grouped .card[data-group] { opacity: 1; border-top: 5px solid var(--accent); }
 .grouped .card[data-group='1'] { border-top-color: #e58a1f; }

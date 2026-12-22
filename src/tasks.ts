@@ -37,7 +37,7 @@ export async function saveTask(kind: Task['kind'], name: string, steps: string[]
 
 /** 저장해 둔 값을 지금 쓰는 값 위에 덮는다. 새 판에서 늘어난 값은 처음 값이 된다. */
 export function restore<T extends object>(start: T, saved: Record<string, unknown>): T {
-  const made: Record<string, unknown> = { ...start };
+  const made = { ...start } as Record<string, unknown>;
   for (const [key, value] of Object.entries(saved)) {
     if (!(key in made)) continue;
     const now = made[key];
@@ -91,12 +91,16 @@ interface Hooks {
 export function stepsPanel({ kind, steps, chosen, options, changed, edit, use }: Hooks): Node[] {
   const rows = steps.map(({ key, name, what, problem }) => {
     const box = element('input', { type: 'checkbox', checked: chosen.has(key) });
+    const small = element('small', {}, problem || what);
+    const warn = () => small.classList.toggle('failed', box.checked && !!problem);
+    warn();
     box.onchange = () => {
       if (box.checked) chosen.add(key);
       else chosen.delete(key);
+      warn();
       changed();
     };
-    const label = element('label', {}, box, element('span', {}, element('b', {}, name), element('small', { className: chosen.has(key) && problem ? 'failed' : '' }, problem || what)));
+    const label = element('label', {}, box, element('span', {}, element('b', {}, name), small));
     return element('li', {}, label, button('고치기', () => edit(key), { ariaLabel: `${name} 고치기` }));
   });
   const saved = tasksOf(kind).map((task) =>
@@ -110,13 +114,13 @@ export function stepsPanel({ kind, steps, chosen, options, changed, edit, use }:
   const name = element('input', { type: 'text', placeholder: '예: 메일 첨부용', maxLength: 30, ariaLabel: '작업 이름' });
   const said = element('p', { className: 'side-note', role: 'status' });
   const form = element('form', { className: 'task-save' }, name, element('button', { type: 'submit' }, '저장'));
-  const ready = chosen.size > 0 && steps.every(({ key, problem }) => !chosen.has(key) || !problem);
+  const ready = () => chosen.size > 0 && steps.every(({ key, problem }) => !chosen.has(key) || !problem);
   form.onsubmit = (event) => {
     event.preventDefault();
     if (!name.value.trim()) return name.focus();
-    if (!ready) return void (said.textContent = '할 단계를 먼저 고르고 값을 정해 주세요.');
+    if (!ready()) return void (said.textContent = '할 단계를 먼저 고르고 값을 정해 주세요.');
     const order = steps.map(({ key }) => key).filter((key) => chosen.has(key));
-    saveTask(kind, name.value.trim(), order, options).then(changed, (error) => {
+    saveTask(kind, name.value.trim(), order, options).then(() => (name.blur(), changed()), (error) => {
       console.error(error);
       said.textContent = error instanceof DOMException ? '저장할 공간이 모자랍니다.' : `${(error as Error).message}.`;
     });

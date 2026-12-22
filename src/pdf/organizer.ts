@@ -4,7 +4,8 @@ import { askSecret, dialogOpen } from '../dialog.ts';
 import { button, element } from '../dom.ts';
 import { DocumentError } from '../errors.ts';
 import { drawIcons } from '../icons.ts';
-import type { Size } from '../images/edit.ts';
+import { heading, note, pills as pillRow } from '../fields.ts';
+import { bytes, type Rect, type Size } from '../images/edit.ts';
 import { Editor } from '../images/worker.ts';
 import {
   chooseOutput,
@@ -21,16 +22,20 @@ import {
   startBatch,
   type ImageFile,
 } from '../platform.ts';
+import { restore, stepsPanel, type Task } from '../tasks.ts';
 import type { Loss } from './assemble.ts';
 import { Builder } from './builder.ts';
+import { compare } from './compare.ts';
+import { DECORS, decorPanel, decorProblem, decorSummary, markImage, numbersFor, stampOf, startDecor, trimFor, type Decor, type MarkImage } from './decor.ts';
+import type { Finish } from './finish.ts';
 import { Grid } from './grid.ts';
 import { pictureOf, type Picture } from './export.ts';
 import { every, ranges, type Group } from './order.ts';
 import type { Paper } from './paper.ts';
 import type { PhotoPage } from './photos.ts';
-import { drawPage, drawPhoto, Thumbs } from './thumbs.ts';
+import { decorate, drawPage, drawPhoto, Thumbs, type Look } from './thumbs.ts';
 
-export type PdfTool = 'merge' | 'arrange' | 'split' | 'album' | 'image';
+export type PdfTool = 'merge' | 'arrange' | 'split' | 'album' | 'image' | Decor | 'steps';
 
 export const PDF_TOOLS: { tool: PdfTool; name: string; what: string }[] = [
   { tool: 'merge', name: '합치기', what: '여러 PDF를 하나로 만듭니다' },
@@ -38,6 +43,11 @@ export const PDF_TOOLS: { tool: PdfTool; name: string; what: string }[] = [
   { tool: 'split', name: '나누기', what: '여러 파일로 나눕니다' },
   { tool: 'album', name: '사진을 PDF로', what: '사진 여러 장을 한 PDF로 묶습니다' },
   { tool: 'image', name: '그림으로 저장', what: '쪽마다 JPG나 PNG로 저장합니다' },
+  { tool: 'compress', name: '압축', what: '문서 안의 사진을 줄여 용량을 낮춥니다' },
+  { tool: 'number', name: '쪽 번호', what: '쪽마다 번호를 적습니다' },
+  { tool: 'mark', name: '워터마크', what: '모든 쪽에 글이나 그림을 넣습니다' },
+  { tool: 'trim', name: '여백 자르기', what: '쪽 둘레의 여백을 잘라 냅니다' },
+  { tool: 'steps', name: '여러 단계', what: '여러 가지를 한 번에 하고, 자주 쓰는 작업으로 저장합니다' },
 ];
 
 const LOST: Record<Loss, string> = {
@@ -50,6 +60,8 @@ interface Entry {
   file: ImageFile;
   row: HTMLElement;
   note: HTMLElement;
+  /** 목록에 적는 쪽 수. 저장하고 나면 뒤에 결과가 붙는다. */
+  what: string;
   password: string;
   /** 쪽 수 */
   count?: number;
@@ -86,6 +98,12 @@ export class Organizer {
   private output = '';
   private paper = startPaper();
   private picture = startPicture();
+  private decor = startDecor();
+  /** '여러 단계'에서 고른 것 */
+  private steps = new Set<string>();
+  private stamp: { key: string; image?: Blob; made: Promise<MarkImage> } | undefined;
+  private trims = new WeakMap<Page, { key: string; made: Promise<Rect> }>();
+  private timer: number | undefined;
   /** 사진을 읽어 작은 그림을 만들고, 저장할 때 넣을 그림으로 바꾼다. */
   private editor = new Editor();
   private job: AbortController | undefined;
@@ -158,7 +176,7 @@ export class Organizer {
   }
 
   /** `own` 이면 이 창에서 보던 PDF 부터 담는다. 그 문서를 연 암호를 다시 묻지 않는다. */
-  async show(tool: PdfTool, own: boolean, password = ''): Promise<void> {
+  async show(tool: PdfTool, own: boolean, password = '', task?: Task): Promise<void> {
     this.host.hidden = false;
     this.turn++;
     this.entries = [];
@@ -169,16 +187,26 @@ export class Organizer {
     this.by = 'ranges';
     this.paper = startPaper();
     this.picture = startPicture();
+    this.decor = startDecor();
+    this.steps.clear();
     this.adding = Promise.resolve();
     this.loading = 0;
     this.list.replaceChildren();
     this.result.replaceChildren();
+    if (task) this.use(task);
     this.choose(tool);
     this.add(await openBench('pdf', own), password);
   }
 
+  /** 저장해 둔 작업의 단계와 값을 불러온다. */
+  private use(task: Task): void {
+    this.decor = restore(startDecor(), task.options);
+    this.steps = new Set(task.steps);
+  }
+
   async close(): Promise<void> {
     this.turn++;
+    clearTimeout(this.timer);
     this.stop();
     this.files.show([]);
     this.sheets.show([]);
@@ -204,7 +232,7 @@ export class Organizer {
     const { turn } = this;
     for (const file of files) {
       const note = element('span', { className: 'recent-place' }, '여는 중…');
-      const entry: Entry = { file, note, password, row: element('li') };
+      const entry: Entry = { file, note, password, what: '', row: element('li') };
       const name = element('div', { className: 'tool-name', title: `${file.folder}\\${file.name}` }, element('b', {}, file.name), note);
       entry.row.append(name, button('×', () => this.remove(entry), { className: 'tool-remove', ariaLabel: `${file.name} 빼기`, title: '목록에서 빼기' }));
       this.entries.push(entry);
@@ -232,7 +260,7 @@ export class Organizer {
       const count = (entry.count = entry.doc?.numPages ?? entry.photo!.pages.length);
       const many = count > 1 ? ` ${count}쪽` : '';
       const moving = kind && isMoving(new Uint8Array(data), kind) ? ' · 첫 장면만' : '';
-      entry.note.textContent = kind ? `사진${many}${moving}` : `${count}쪽${entry.password ? ' · 암호' : ''}`;
+      entry.note.textContent = entry.what = kind ? `사진${many}${moving}` : `${count}쪽${entry.password ? ' · 암호' : ''}`;
       const added = Array.from({ length: count }, (_, index): Page => ({ entry, index, turns: 0 }));
       this.pages = [...this.pages, ...added];
       this.past = [];
@@ -396,7 +424,9 @@ export class Organizer {
       const label = this.sheets.card(page)!.querySelector('.card-label')!;
       const from = several ? page.entry.count === 1 ? page.entry.file.name : `${page.entry.file.name} ${page.index + 1}쪽` : page.index === i ? '' : `원래 ${page.index + 1}쪽`;
       label.replaceChildren(element('b', {}, String(i + 1)), element('small', { title: from }, from));
-      this.showThumb(this.sheets.card(page)!, this.thumbs, page);
+      const card = this.sheets.card(page)!;
+      card.classList.toggle('unused', !!page.entry.photo && (this.each || this.tool === 'image'));
+      this.showThumb(card, this.thumbs, page, this.each ? this.lookOf(page, this.pages.filter(({ entry }) => entry === page.entry)) : undefined);
     }
     this.drawPanel();
     this.refresh();
@@ -448,16 +478,82 @@ export class Organizer {
   }
 
   /** 보여 주던 것과 같으면 다시 그리지 않는다. */
-  private showThumb(card: HTMLElement, thumbs: Thumbs, page: Page | undefined): void {
+  private showThumb(card: HTMLElement, thumbs: Thumbs, page: Page | undefined, look?: Look): void {
     const paper = { ...this.paper };
-    const key = page ? [page.index, page.turns, ...(page.entry.photo ? Object.values(paper) : [])].join('/') : '';
+    const own = page ? [page.index, page.turns, ...(page.entry.photo ? Object.values(paper) : [])].join('/') : '';
+    const key = look ? `${own} ${look.key}` : own;
     if (card.dataset.shown === key) return;
-    card.dataset.shown = key;
     const host = thumbOf(card);
-    host.replaceChildren();
+    // 꾸미는 값만 바뀌었으면 새로 그릴 때까지 보여 주던 것을 둔다.
+    if (card.dataset.page !== own) host.replaceChildren();
+    card.dataset.shown = key;
+    card.dataset.page = own;
     if (!page) return thumbs.forget(host);
     const { entry, index, turns } = page;
-    thumbs.show(host, () => (entry.photo ? drawPhoto(entry.photo.pages[index], paper, turns) : drawPage(entry.doc!, index, turns)));
+    thumbs.show(host, () => (entry.photo ? drawPhoto(entry.photo.pages[index], paper, turns) : drawPage(entry.doc!, index, turns, look && ((pen, size) => decorate(pen, size, look)))));
+  }
+
+  /** 지금 도구가 쪽에 하는 일. 하는 차례대로 */
+  private get decors(): Decor[] {
+    if (this.tool === 'steps') return DECORS.filter((decor) => this.steps.has(decor));
+    return DECORS.filter((decor) => decor === this.tool);
+  }
+
+  /** 파일마다 새 파일을 하나씩 만드는 도구인가 */
+  private get each(): boolean {
+    return this.tool === 'steps' || DECORS.some((decor) => decor === this.tool);
+  }
+
+  private decorTrouble(): string {
+    if (this.tool === 'steps' && !this.steps.size) return '할 단계를 고르세요.';
+    return this.decors.map((decor) => decorProblem(decor, this.decor)).find(Boolean) ?? '';
+  }
+
+  /** 작은 그림마다 다시 만들지 않는다. */
+  private markMade(): Promise<MarkImage> {
+    const { mark } = this.decor;
+    const key = JSON.stringify(mark);
+    if (this.stamp?.key !== key || this.stamp.image !== mark.image) this.stamp = { key, image: mark.image, made: markImage(mark) };
+    return this.stamp.made;
+  }
+
+  private trimOf(page: Page): Promise<Rect> {
+    const key = JSON.stringify(this.decor.trim);
+    let known = this.trims.get(page);
+    if (known?.key !== key) this.trims.set(page, (known = { key, made: trimFor(page.entry.doc!, page.index, page.turns, this.decor.trim) }));
+    return known.made;
+  }
+
+  /** 작은 그림에 미리 보여 줄 것. own 은 그 파일의 쪽들이다. */
+  private lookOf(page: Page, own: Page[]): Look | undefined {
+    const does = this.decors.filter((decor) => decor !== 'compress' && !decorProblem(decor, this.decor));
+    if (!does.length || !page.entry.doc) return undefined;
+    const { trim, mark, number } = this.decor;
+    const text = does.includes('number') ? numbersFor(number, own.length)[own.indexOf(page)] : '';
+    return {
+      key: JSON.stringify([does, does.includes('trim') && trim, does.includes('mark') && [mark, mark.image?.size], text, number.place, number.size]),
+      trim: does.includes('trim') ? () => this.trimOf(page) : undefined,
+      mark: does.includes('mark') ? this.markMade() : undefined,
+      number: text ? { text, place: number.place, size: number.size } : undefined,
+    };
+  }
+
+  /** 새 PDF 에 할 일. own 은 그 파일의 모든 쪽, chosen 은 그 가운데 만들 쪽이다. */
+  private async finishOf(chosen: Page[], own: Page[]): Promise<Finish> {
+    const does = new Set(this.decors);
+    const { number, compress } = this.decor;
+    const finish: Finish = {};
+    if (does.has('compress')) finish.compress = compress.level;
+    if (does.has('trim')) {
+      finish.trims = [];
+      for (const page of chosen) finish.trims.push(await this.trimOf(page));
+    }
+    if (does.has('mark')) finish.stamp = await stampOf(await this.markMade());
+    if (does.has('number')) {
+      const texts = numbersFor(number, own.length);
+      finish.numbers = { texts: chosen.map((page) => texts[own.indexOf(page)]), place: number.place, size: number.size };
+    }
+    return finish;
   }
 
   /** 그림으로 저장할 쪽. 사진은 이미 그림이므로 뺀다. */
@@ -471,6 +567,13 @@ export class Organizer {
     if (this.tool === 'image') {
       const at = this.pictured;
       return at.length ? at.map((i) => ({ at: [i], range: [this.pages[i].index + 1, this.pages[i].index + 1] })) : this.picture.chosen ? '저장할 쪽을 눌러 고르세요.' : 'PDF를 추가하세요. 사진은 [사진 도구]에서 바꿀 수 있습니다.';
+    }
+    if (this.each) {
+      const trouble = this.decorTrouble();
+      if (trouble) return trouble;
+      const made = this.entries.filter(({ doc }) => doc).map((entry) => ({ at: [...this.pages.keys()].filter((i) => this.pages[i].entry === entry) }));
+      const kept = made.filter(({ at }) => at.length);
+      return kept.length ? kept : 'PDF를 추가하세요. 사진은 [사진 도구]에서 고칠 수 있습니다.';
     }
     if (this.tool !== 'split') return total ? [{ at: [...this.pages.keys()] }] : '남은 쪽이 없습니다.';
     if (this.by === 'ranges') return ranges(this.rangeText, total);
@@ -507,11 +610,11 @@ export class Organizer {
     const groups = typeof made === 'string' ? [] : made;
     if (this.job) this.save.textContent = '그만하기';
     else if (this.tool === 'image') this.save.textContent = `그림 ${groups.length}장 저장`;
-    else if (this.tool === 'split') this.save.textContent = groups.length > 1 ? `파일 ${groups.length}개로 저장` : '저장';
+    else if (this.tool === 'split' || this.each) this.save.textContent = groups.length > 1 ? `파일 ${groups.length}개로 저장` : '저장';
     else this.save.textContent = '한 PDF로 저장';
     this.save.disabled = !this.job && !groups.length;
-    const pages = this.tool === 'split' || this.tool === 'image' ? groups.reduce((sum, { at }) => sum + at.length, 0) : this.pages.length;
-    const folder = groups.length > MANY ? ' 새 폴더에' : '';
+    const pages = this.tool === 'split' || this.tool === 'image' || this.each ? groups.reduce((sum, { at }) => sum + at.length, 0) : this.pages.length;
+    const folder = groups.length > MANY && !this.each ? ' 새 폴더에' : '';
     this.caption.textContent = problem || (groups.length ? `${pages}쪽${groups.length > 1 ? `을${folder} 파일 ${groups.length}개로` : ''} 저장합니다.` : '');
     // 나눌 때는 어느 쪽이 어느 파일로 가는지 색 띠로 보여 준다.
     for (const page of this.pages) delete this.sheets.card(page)!.dataset.group;
@@ -544,9 +647,11 @@ export class Organizer {
     // 나눌 때의 쪽 번호는 화면의 순서로 세므로, 이름은 맨 앞에 놓인 파일 것 하나만 쓴다. 그림은 제 파일의 이름과 쪽 번호를 쓴다.
     const { id } = pages[groups[0].at[0]].entry.file;
     const make = this.tool === 'image' ? this.picturing(signal) : this.assembling(signal, losses);
+    let skipped = 0;
     try {
-      if (groups.length > MANY) folder = await startBatch(id, this.tool);
-      for (const [n, { at, range }] of groups.entries()) {
+      if (this.each) skipped = await this.saveEach(groups, signal, losses, names);
+      else if (groups.length > MANY) folder = await startBatch(id, this.tool);
+      for (const [n, { at, range }] of this.each ? [] : groups.entries()) {
         signal.throwIfAborted(); // 닫고 다시 연 화면에 글을 남기지 않는다
         this.result.textContent = groups.length > 1 ? `${groups.length}개 중 ${n + 1}번째를 만드는 중…` : '새 파일을 만드는 중…';
         const { data, kind, tool } = await make(at.map((i) => pages[i]));
@@ -569,6 +674,7 @@ export class Organizer {
     this.stop();
     this.choose(this.tool);
     const parts = [names.length > 1 ? `${folder ? `새 폴더 ${folder}에 ` : ''}파일 ${names.length}개를 저장했습니다.` : names.length ? `${names[0]}로 저장했습니다.` : '저장하지 않았습니다.'];
+    if (skipped) parts.push(`${skipped}개는 저장하지 않았습니다. 까닭은 목록에 적었습니다.`);
     if (failure) parts.push(`${failure}.`);
     if (stopped && names.length) parts.push('나머지는 그만두었습니다.');
     for (const loss of losses) parts.push(LOST[loss]);
@@ -577,12 +683,62 @@ export class Organizer {
     if (names.length) this.result.append(' ', button('폴더에서 보기', () => void showSaved().catch(console.error)));
   }
 
+  /** 파일마다 따로 만든다. 하나가 실패해도 나머지는 이어서 하고, 까닭은 목록에 적는다. */
+  private async saveEach(groups: Group[], signal: AbortSignal, losses: Set<Loss>, names: string[]): Promise<number> {
+    let skipped = 0;
+    for (const { note, what, count } of this.entries) if (count) [note.textContent, note.className] = [what, 'recent-place'];
+    for (const [n, { at }] of groups.entries()) {
+      signal.throwIfAborted();
+      this.result.textContent = groups.length > 1 ? `${groups.length}개 중 ${n + 1}번째를 만드는 중…` : '새 파일을 만드는 중…';
+      const own = at.map((i) => this.pages[i]);
+      const [{ entry }] = own;
+      const make = this.assembling(signal, losses);
+      try {
+        const { data } = await make(own, await this.finishOf(own, own));
+        signal.throwIfAborted();
+        if (this.tool === 'compress' && data.byteLength >= entry.file.size) throw new DocumentError('이미 충분히 작아 저장하지 않음', '');
+        const name = await saveImage(entry.file.id, this.tool, 'pdf', data).catch((error) => {
+          console.error(error);
+          throw new DocumentError('이 폴더에 저장할 수 없음', '');
+        });
+        names.push(name);
+        entry.note.textContent = `${bytes(entry.file.size)} → ${bytes(data.byteLength)}`;
+        entry.note.classList.add('done');
+      } catch (error) {
+        if (signal.aborted) throw error;
+        if (!(error instanceof DocumentError)) console.error(error);
+        entry.note.textContent = error instanceof DocumentError ? error.title : (error as Error).message;
+        entry.note.classList.add('failed');
+        skipped++;
+      } finally {
+        make.end();
+      }
+    }
+    return skipped;
+  }
+
+  /** 고른 쪽 하나만 실제로 만들어 처리 전과 나란히 견준다. */
+  private preview(): void {
+    const page = this.picked.find(({ entry }) => entry.doc) ?? this.pages.find(({ entry }) => entry.doc);
+    if (!page || this.decorTrouble()) return;
+    const { entry, index, turns } = page;
+    const own = this.pages.filter((each) => each.entry === entry);
+    void compare(`${entry.file.name} ${index + 1}쪽`, entry.doc!, index, turns, async (signal) => {
+      const make = this.assembling(signal, new Set());
+      try {
+        return (await make([page], await this.finishOf([page], own))).data;
+      } finally {
+        make.end();
+      }
+    });
+  }
+
   /** 고른 쪽을 새 PDF 하나로 모은다. 원본은 처음 쓸 때 한 번만 읽는다. */
   private assembling(signal: AbortSignal, losses: Set<Loss>): Maker {
     const builder = new Builder(signal);
     const opened = new Map<Entry, number>();
     const paper = { ...this.paper };
-    const make = async (chosen: Page[]) => {
+    const make = async (chosen: Page[], finish?: Finish) => {
       for (const { entry } of chosen) {
         if (opened.has(entry)) continue;
         const { file, password, count, photo } = entry;
@@ -594,7 +750,7 @@ export class Organizer {
         await builder.open({ id: opened.size, name: file.name, password, pages: count!, data, paper });
         opened.set(entry, opened.size);
       }
-      const made = await builder.make(chosen.map(({ entry, index, turns }) => ({ source: opened.get(entry)!, index, turns })));
+      const made = await builder.make(chosen.map(({ entry, index, turns }) => ({ source: opened.get(entry)!, index, turns })), finish);
       for (const loss of made.losses) losses.add(loss);
       const several = new Set(chosen.map(({ entry }) => entry)).size > 1;
       const tool = this.tool === 'split' ? 'pick' : chosen.every(({ entry }) => entry.photo) ? (several ? 'album' : 'convert') : several ? 'merge' : 'arrange';
@@ -630,18 +786,13 @@ export class Organizer {
   private drawPanel(): void {
     // 숫자를 적는 동안 다시 그리면 커서가 사라진다.
     if (this.panel.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement) return;
+    const redraw = () => (this.result.replaceChildren(), this.draw());
     const { name, what } = PDF_TOOLS.find(({ tool }) => tool === this.tool)!;
-    const note = (text: string) => element('p', { className: 'side-note' }, text);
     const row = (...inside: Node[]) => element('div', { className: 'tool-pills' }, ...inside);
     const act = (label: string, run: () => void, enabled = true) => button(label, run, { disabled: !enabled });
     const undo = act('되돌리기', () => this.undo(), this.past.length > 0);
     undo.title = 'Ctrl+Z';
-    const pills = <T>(name: string, items: [string, T][], now: T, set: (value: T) => void) =>
-      element(
-        'div',
-        { className: 'tool-pills', role: 'group', ariaLabel: name },
-        ...items.map(([text, value]) => button(text, () => (set(value), this.result.replaceChildren(), this.draw()), { ariaPressed: String(value === now) })),
-      );
+    const pills = <T>(name: string, items: [string, T][], now: T, set: (value: T) => void) => pillRow(name, items, now, (value) => (set(value), redraw()));
     const { picked, paper, picture } = this;
     const parts: Node[] = [];
     switch (this.tool) {
@@ -655,10 +806,10 @@ export class Organizer {
         );
         if (this.tool === 'merge' && !this.entries.some(({ photo }) => photo)) break;
         parts.push(
-          element('h3', {}, '사진을 올릴 용지'),
+          heading('사진을 올릴 용지'),
           pills<Paper['size']>('용지', [['A4', 'a4'], ['사진 크기대로', 'photo']], paper.size, (value) => (paper.size = value)),
           ...(paper.size === 'a4' ? [pills<Paper['way']>('방향', [['사진에 맞게', 'auto'], ['세로', 'tall'], ['가로', 'wide']], paper.way, (value) => (paper.way = value))] : []),
-          element('h3', {}, '여백'),
+          heading('여백'),
           pills('여백', [['없음', 0], ['보통', 10], ['넓게', 20]], paper.margin, (value) => (paper.margin = value)),
         );
         break;
@@ -667,7 +818,7 @@ export class Organizer {
         const some = picked.length > 0;
         parts.push(
           note('쪽을 끌어 옮기세요. 여러 쪽을 눌러 고르면 함께 움직입니다. Shift를 누르고 누르면 그 사이가 모두 골라집니다.'),
-          element('h3', {}, some ? `고른 쪽 ${picked.length}개` : '고른 쪽 없음'),
+          heading(some ? `고른 쪽 ${picked.length}개` : '고른 쪽 없음'),
           row(act('왼쪽으로 돌리기', () => this.rotate(picked, 3), some), act('오른쪽으로 돌리기', () => this.rotate(picked, 1), some)),
           row(act('앞으로', () => this.step(-1), some), act('뒤로', () => this.step(1), some), act('지우기', () => this.erase(picked), some)),
           row(act('모두 고르기', () => this.sheets.choose(this.pages), this.pages.length > 0), act('고른 것 풀기', () => this.sheets.choose([]), some), undo),
@@ -676,15 +827,43 @@ export class Organizer {
       }
       case 'image':
         parts.push(
-          element('h3', {}, '형식'),
+          heading('형식'),
           pills<Picture>('형식', [['JPG', 'jpg'], ['PNG', 'png']], picture.kind, (value) => (picture.kind = value)),
           note(picture.kind === 'jpg' ? '용량이 작고 어디서나 열립니다.' : '글씨가 또렷하지만 용량이 큽니다.'),
-          element('h3', {}, '선명도'),
+          heading('선명도'),
           pills('선명도', [['화면용', 96], ['보통', 150], ['인쇄용', 300]], picture.dpi, (value) => (picture.dpi = value)),
-          element('h3', {}, '저장할 쪽'),
+          heading('저장할 쪽'),
           pills('저장할 쪽', [['모든 쪽', false], ['고른 쪽만', true]], picture.chosen, (value) => (picture.chosen = value)),
         );
         break;
+      case 'steps':
+        parts.push(
+          ...stepsPanel({
+            kind: 'pdf',
+            steps: DECORS.map((key) => {
+              const problem = decorProblem(key, this.decor);
+              return { key, name: PDF_TOOLS.find(({ tool }) => tool === key)!.name, problem, what: problem ? '' : decorSummary(key, this.decor) };
+            }),
+            chosen: this.steps,
+            options: this.decor,
+            changed: redraw,
+            edit: (key) => this.choose(key as Decor),
+            use: (task) => (this.use(task), redraw()),
+          }),
+        );
+        break;
+      case 'compress':
+      case 'number':
+      case 'mark':
+      case 'trim': {
+        const later = () => {
+          this.result.replaceChildren();
+          clearTimeout(this.timer);
+          this.timer = window.setTimeout(() => this.draw(), 150);
+        };
+        parts.push(...decorPanel(this.tool, this.decor, later, redraw));
+        break;
+      }
       case 'split': {
         const ways: [string, SplitBy][] = [['범위로', 'ranges'], ['몇 쪽씩', 'every'], ['고른 쪽만', 'chosen']];
         parts.push(
@@ -726,6 +905,7 @@ export class Organizer {
         break;
       }
     }
+    if (this.each) parts.push(heading('처리 전후 비교'), row(act('한 쪽 크게 보기', () => this.preview(), this.pages.some(({ entry }) => entry.doc))), note('쪽을 눌러 고르면 그 쪽을 보여 줍니다.'));
     this.panel.replaceChildren(element('h2', {}, name), note(`${what}. 원본은 그대로 두고 새 파일을 만듭니다.`), ...parts);
   }
 
@@ -753,7 +933,7 @@ export class Organizer {
 
 const thumbOf = (card: HTMLElement) => card.querySelector<HTMLElement>('.card-thumb')!;
 
-type Maker = ((chosen: Page[]) => Promise<{ data: ArrayBuffer; kind: string; tool: string }>) & { end: () => void };
+type Maker = ((chosen: Page[], finish?: Finish) => Promise<{ data: ArrayBuffer; kind: string; tool: string }>) & { end: () => void };
 
 const readFile = ({ file }: Entry): Promise<ArrayBuffer> =>
   readImage(file.id).catch((error) => {

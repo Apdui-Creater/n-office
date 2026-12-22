@@ -1,5 +1,7 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import type { Size } from '../images/edit.ts';
+import type { Rect, Size } from '../images/edit.ts';
+import type { MarkImage } from './decor.ts';
+import { numberSpot, stampSpots } from './finish.ts';
 import { place, type Paper } from './paper.ts';
 
 export type Draw = () => Promise<HTMLCanvasElement>;
@@ -69,12 +71,73 @@ function sheet(width: number, height: number): [HTMLCanvasElement, number] {
   return [canvas, scale];
 }
 
-export async function drawPage(doc: PDFDocumentProxy, index: number, turns: number): Promise<HTMLCanvasElement> {
+type Over = (pen: CanvasRenderingContext2D, size: Size) => Promise<void>;
+
+/** `over` 는 다 그린 쪽 위에 pt 단위로 덧그린다. */
+export async function drawPage(doc: PDFDocumentProxy, index: number, turns: number, over?: Over): Promise<HTMLCanvasElement> {
   const page = await doc.getPage(index + 1);
   const rotation = (page.rotate + turns * 90) % 360;
   const { width, height } = page.getViewport({ scale: 1, rotation });
   const [canvas, scale] = sheet(width, height);
   await page.render({ canvas, viewport: page.getViewport({ scale, rotation }) }).promise;
+  page.cleanup();
+  if (over) {
+    const pen = canvas.getContext('2d')!;
+    pen.setTransform(scale, 0, 0, scale, 0, 0);
+    await over(pen, { width, height });
+  }
+  return canvas;
+}
+
+/** 작은 그림에 미리 보여 줄 꾸밈. key 가 같으면 모습도 같다. */
+export interface Look {
+  key: string;
+  trim?: () => Promise<Rect>;
+  mark?: Promise<MarkImage>;
+  number?: { text: string; place: number; size: number };
+}
+
+/** 새 PDF 와 같은 셈으로 자리를 잡는다. 잘릴 곳은 어둡게 덮는다. */
+export async function decorate(pen: CanvasRenderingContext2D, size: Size, { trim, mark, number }: Look): Promise<void> {
+  const { x, y, w, h } = trim ? await trim() : { x: 0, y: 0, w: 1, h: 1 };
+  const room = { width: w * size.width, height: h * size.height };
+  const stamp = await mark;
+  pen.save();
+  pen.beginPath();
+  pen.rect(x * size.width, y * size.height, room.width, room.height);
+  pen.clip();
+  pen.translate(x * size.width, y * size.height);
+  if (stamp) {
+    pen.globalAlpha = stamp.opacity;
+    for (const spot of stampSpots(stamp, room)) pen.drawImage(stamp.canvas, spot.x, spot.y, spot.w, spot.h);
+    pen.globalAlpha = 1;
+  }
+  if (number) {
+    pen.font = `${number.size}px Helvetica, Arial, sans-serif`;
+    pen.fillStyle = '#333';
+    const spot = numberSpot(number.place, room, { width: pen.measureText(number.text).width, height: number.size });
+    pen.fillText(number.text, spot.x, spot.y + number.size * 0.8);
+  }
+  pen.restore();
+  if (!trim) return;
+  pen.beginPath();
+  pen.rect(0, 0, size.width, size.height);
+  pen.rect(x * size.width, y * size.height, room.width, room.height);
+  pen.fillStyle = 'rgb(28 43 41 / 45%)';
+  pen.fill('evenodd');
+}
+
+/** 크게 볼 쪽. width 는 화면에서의 너비다. */
+export async function drawSheet(doc: PDFDocumentProxy, index: number, turns: number, width: number): Promise<HTMLCanvasElement> {
+  const page = await doc.getPage(index + 1);
+  const rotation = (page.rotate + turns * 90) % 360;
+  const scale = (width / page.getViewport({ scale: 1, rotation }).width) * DENSITY;
+  const viewport = page.getViewport({ scale, rotation });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(viewport.width);
+  canvas.height = Math.round(viewport.height);
+  canvas.style.width = `${width}px`;
+  await page.render({ canvas, viewport }).promise;
   page.cleanup();
   return canvas;
 }

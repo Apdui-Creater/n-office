@@ -1,7 +1,7 @@
 import {
   ArrowLeftRight, BookOpen, ChevronLeft, ChevronRight, CircleQuestionMark, Copy, FolderOpen, Library, Maximize, Minus,
   FileImage, Files, Images, LayoutGrid, TextCursorInput, NotebookPen, Split, Trash2, PanelLeft, Plus, Presentation, Search, Settings, createElement,
-  Crop, Expand, EyeOff, Minimize2, Pencil, RefreshCcw, RotateCw, Scaling, Stamp, SunMedium, type IconNode,
+  Crop, Expand, EyeOff, Minimize2, Pencil, RefreshCcw, RotateCw, Scaling, Stamp, SunMedium, FileDigit, FoldVertical, Frame, GalleryVertical, ListChecks, type IconNode,
 } from 'lucide';
 import { element } from './dom.ts';
 
@@ -39,6 +39,11 @@ const ICONS: Record<string, IconNode> = {
   album: FileImage,
   image: Images,
   rename: TextCursorInput,
+  number: FileDigit,
+  trim: FoldVertical,
+  pad: Frame,
+  join: GalleryVertical,
+  steps: ListChecks,
 };
 
 /** HTML 에 data-icon 으로 적어 둔 자리에 그림을 넣는다. */

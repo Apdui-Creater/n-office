@@ -1,5 +1,5 @@
 import UPNG from 'upng-js';
-import { canDraw, kindFor, markSpots, pixels, resized, turned, type Edit, type Kind, type Mark, type Output, type Rect, type Size } from './edit.ts';
+import { canDraw, centered, kindFor, markSpots, padded, pixels, resized, turned, type Edit, type Kind, type Mark, type Output, type Pad, type Rect, type Size } from './edit.ts';
 import { Tiff } from './tiff.ts';
 
 export interface Job {
@@ -10,6 +10,15 @@ export interface Job {
   /** 여러 쪽인 TIFF 에서 쓸 쪽. 0부터 */
   page?: number;
   edit: Edit;
+  output: Output;
+}
+
+/** 여러 장을 한 그림에 놓는다. 자리는 화면 쪽에서 셈한다. */
+export interface JoinJob {
+  parts: { source: Blob | ImageBitmap; from: string }[];
+  spots: Rect[];
+  size: Size;
+  color: string;
   output: Output;
 }
 
@@ -29,7 +38,7 @@ function canvasOf(width: number, height: number): [OffscreenCanvas, OffscreenCan
 }
 
 /** 휴대폰 사진은 돌려 찍은 방향이 파일에 따로 적혀 있다. 화면에 보이는 방향으로 푼다. */
-async function decode({ source, from, page = 0 }: Job): Promise<[image: ImageBitmap, pages: number]> {
+async function decode({ source, from, page = 0 }: Pick<Job, 'source' | 'from' | 'page'>): Promise<[image: ImageBitmap, pages: number]> {
   if (source instanceof ImageBitmap) return [source, 1];
   if (from !== 'tiff') return [await createImageBitmap(source, { imageOrientation: 'from-image' }), 1];
   const tiff = new Tiff(await source.arrayBuffer());
@@ -38,7 +47,7 @@ async function decode({ source, from, page = 0 }: Job): Promise<[image: ImageBit
 
 function layOut(image: ImageBitmap, { turns = 0, flipX, flipY, crop, resize, tone }: Edit): [OffscreenCanvas, OffscreenCanvasRenderingContext2D] {
   const upright = turned(image, turns);
-  const area = crop ? pixels(crop, upright) : { x: 0, y: 0, w: upright.width, h: upright.height };
+  const area = crop ? pixels(typeof crop === 'number' ? centered(crop, upright) : crop, upright) : { x: 0, y: 0, w: upright.width, h: upright.height };
   const size = resized({ width: area.w, height: area.h }, resize);
   const [canvas, pen] = canvasOf(size.width, size.height);
   if (tone) pen.filter = `brightness(${tone.brightness}%) contrast(${tone.contrast}%) saturate(${tone.saturation}%)`;
@@ -69,6 +78,17 @@ function hide(canvas: OffscreenCanvas, pen: OffscreenCanvasRenderingContext2D, a
     pen.clearRect(x, y, w, h);
     pen.drawImage(small, x, y, w, h);
   }
+}
+
+function pad(from: OffscreenCanvas, how: Pad): [OffscreenCanvas, OffscreenCanvasRenderingContext2D] {
+  const { width, height, x, y } = padded(from, how);
+  const [canvas, pen] = canvasOf(width, height);
+  pen.fillStyle = how.color;
+  pen.fillRect(0, 0, width, height);
+  // 투명한 사진의 바탕까지 칠하지는 않는다.
+  pen.clearRect(x, y, from.width, from.height);
+  pen.drawImage(from, x, y);
+  return [canvas, pen];
 }
 
 async function mark(canvas: OffscreenCanvas, pen: OffscreenCanvasRenderingContext2D, { text, image, size, color, opacity, place }: Mark): Promise<void> {
@@ -148,12 +168,16 @@ async function run(job: Job): Promise<Answer> {
   const [image, pages] = await decode(job).catch(() => {
     throw new Problem('사진을 읽을 수 없습니다');
   });
-  const [canvas, pen] = layOut(image, edit);
+  let [canvas, pen] = layOut(image, edit);
   const natural = { width: image.width, height: image.height };
   image.close();
   if (edit.hide) hide(canvas, pen, edit.hide.areas, edit.hide.how);
+  if (edit.pad) [canvas, pen] = pad(canvas, edit.pad);
   if (edit.mark) await mark(canvas, pen, edit.mark);
-  const kind = kindFor(from, output.kind);
+  return finish(canvas, pen, kindFor(from, output.kind), output, natural, pages);
+}
+
+async function finish(canvas: OffscreenCanvas, pen: OffscreenCanvasRenderingContext2D, kind: Kind, output: Output, natural: Size, pages: number): Promise<Answer> {
   if (kind === 'jpg') whiten(canvas, pen);
   const [blob, made] = output.maxBytes
     ? await fit(canvas, kind, output.maxBytes)
@@ -161,8 +185,24 @@ async function run(job: Job): Promise<Answer> {
   return { blob, kind, width: made.width, height: made.height, natural, pages };
 }
 
-self.onmessage = async ({ data }: MessageEvent<Job>) => {
-  const answer = await run(data).catch((error): Answer => {
+/** 한 장씩 풀어 그리고 바로 버린다. */
+async function join({ parts, spots, size, color, output }: JoinJob): Promise<Answer> {
+  const [canvas, pen] = canvasOf(size.width, size.height);
+  pen.fillStyle = color;
+  pen.fillRect(0, 0, size.width, size.height);
+  for (const [i, part] of parts.entries()) {
+    const [image] = await decode(part).catch(() => {
+      throw new Problem(`${i + 1}번째 사진을 읽을 수 없습니다`);
+    });
+    const { x, y, w, h } = spots[i];
+    pen.drawImage(image, x, y, w, h);
+    image.close();
+  }
+  return finish(canvas, pen, kindFor(parts[0].from, output.kind), output, size, 1);
+}
+
+self.onmessage = async ({ data }: MessageEvent<Job | JoinJob>) => {
+  const answer = await ('parts' in data ? join(data) : run(data)).catch((error): Answer => {
     if (!(error instanceof Problem)) console.error(error);
     return { problem: error instanceof Problem ? error.message : '처리하지 못했습니다' };
   });

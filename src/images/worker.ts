@@ -1,6 +1,6 @@
 import type { ImageKind } from '../detect.ts';
 import type { Edit, Output } from './edit.ts';
-import type { Answer, Job } from './edit.worker.ts';
+import type { Answer, Job, JoinJob } from './edit.worker.ts';
 
 /** 사진 처리를 맡은 일꾼. 한 번에 하나씩 하고, 그만두면 하던 일도 바로 멈춘다. */
 export class Editor {
@@ -9,12 +9,24 @@ export class Editor {
   private stopped = new AbortController();
 
   run(file: Blob, from: ImageKind, edit: Edit, output: Output, page = 0): Promise<Answer> {
+    return this.queue(async () => ({ source: await ready(file, from), from, page, edit, output }));
+  }
+
+  join(parts: { blob: Blob; kind: ImageKind }[], job: Omit<JoinJob, 'parts'>): Promise<Answer> {
+    return this.queue(async () => {
+      const made: JoinJob['parts'] = [];
+      for (const { blob, kind } of parts) made.push({ source: await ready(blob, kind), from: kind });
+      return { ...job, parts: made };
+    });
+  }
+
+  private queue(prepare: () => Promise<Job | JoinJob>): Promise<Answer> {
     const { signal } = this.stopped;
     const next = this.last.then(async () => {
       signal.throwIfAborted();
-      const source = from === 'svg' ? await drawSvg(file) : file;
+      const job = await prepare();
       signal.throwIfAborted();
-      return this.ask({ source, from, page, edit, output }, signal);
+      return this.ask(job, signal);
     });
     this.last = next.catch(() => undefined);
     return next;
@@ -28,7 +40,7 @@ export class Editor {
     this.worker = undefined;
   }
 
-  private ask(job: Job, signal: AbortSignal): Promise<Answer> {
+  private ask(job: Job | JoinJob, signal: AbortSignal): Promise<Answer> {
     const worker = (this.worker ??= new Worker(new URL('./edit.worker.ts', import.meta.url), { type: 'module' }));
     return new Promise((resolve, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
@@ -39,10 +51,13 @@ export class Editor {
         this.worker = undefined;
         reject(new Error(event.message));
       };
-      worker.postMessage(job, job.source instanceof ImageBitmap ? [job.source] : []);
+      const sources = 'parts' in job ? job.parts.map(({ source }) => source) : [job.source];
+      worker.postMessage(job, sources.filter((source) => source instanceof ImageBitmap));
     });
   }
 }
+
+const ready = async (file: Blob, from: ImageKind): Promise<Blob | ImageBitmap> => (from === 'svg' ? drawSvg(file) : file);
 
 /** 일꾼은 SVG 를 그리지 못한다. <img> 로 읽으면 안에 든 스크립트는 돌지 않는다. */
 async function drawSvg(file: Blob): Promise<ImageBitmap> {

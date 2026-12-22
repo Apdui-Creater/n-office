@@ -17,8 +17,10 @@ import {
   startBatch,
   type ImageFile,
 } from '../platform.ts';
+import { check, heading, imagePick, labelled, note, pills as pillRow, places, slider as slide, textField } from '../fields.ts';
+import { restore, stepsPanel, type Task } from '../tasks.ts';
 import { Areas } from './areas.ts';
-import { bytes, centered, kindFor, type Edit, type Kind, type Output, type Rect, type Size, type Tool } from './edit.ts';
+import { bytes, centered, joined, kindFor, type Edit, type Join, type Kind, type Output, type Rect, type Size, type Tool } from './edit.ts';
 import type { Answer } from './edit.worker.ts';
 import { Tiff } from './tiff.ts';
 import { Editor } from './worker.ts';
@@ -32,6 +34,9 @@ export const TOOLS: { tool: Tool; name: string; what: string }[] = [
   { tool: 'mark', name: '워터마크', what: '글이나 그림을 넣습니다' },
   { tool: 'tone', name: '사진 보정', what: '밝기와 색을 고칩니다' },
   { tool: 'hide', name: '가리기', what: '얼굴이나 번호를 가립니다' },
+  { tool: 'pad', name: '여백 넣기', what: '둘레에 여백을 넣거나 정사각형으로 맞춥니다' },
+  { tool: 'join', name: '이어 붙이기', what: '여러 장을 한 장으로 잇습니다' },
+  { tool: 'steps', name: '여러 단계', what: '여러 가지를 한 번에 하고, 자주 쓰는 작업으로 저장합니다' },
 ];
 
 const RATIOS: [name: string, ratio: number | undefined][] = [
@@ -42,7 +47,6 @@ const RATIOS: [name: string, ratio: number | undefined][] = [
   ['16:9', 16 / 9],
   ['9:16', 9 / 16],
 ];
-const PLACES = ['왼쪽 위', '위', '오른쪽 위', '왼쪽', '가운데', '오른쪽', '왼쪽 아래', '아래', '오른쪽 아래'];
 const LEVELS: [name: string, quality: number][] = [
   ['화질 우선', 0.85],
   ['보통', 0.7],
@@ -74,7 +78,19 @@ const start = () => ({
   contrast: 100,
   saturation: 100,
   how: 'blur' as 'blur' | 'fill',
+  pad: 5,
+  padColor: '#ffffff',
+  square: false,
+  way: 'down' as Join['way'],
+  gap: 0,
+  gapColor: '#ffffff',
 });
+
+/** 여러 단계로 할 수 있는 것. 하는 차례대로 적는다. 사진마다 자리를 그려야 하는 가리기는 뺀다. */
+const STEPS = ['turn', 'crop', 'resize', 'tone', 'pad', 'mark', 'convert', 'compress'] as const satisfies Tool[];
+const KIND_NAMES: Record<Kind, string> = { jpg: 'JPG', png: 'PNG', webp: 'WebP' };
+/** 한 장으로 이을 수 있는 사진 수 */
+const MOST = 100;
 
 interface Entry {
   file: ImageFile;
@@ -88,6 +104,8 @@ interface Entry {
   pages?: number;
   /** 자를 자리를 정하는 데 쓴다. 한 번이라도 보여 준 사진에만 있다. */
   size?: Size;
+  /** 이어 붙인 모습을 보여 줄 작은 그림과 원래 크기 */
+  small?: Promise<{ blob: Blob; size: Size }>;
 }
 
 /** 여러 쪽인 사진을 앞의 몇 쪽만 저장하고 끝났다. */
@@ -102,11 +120,14 @@ export class Tools {
   private host: HTMLElement;
   private tool: Tool = 'resize';
   private options = start();
+  /** '여러 단계'에서 고른 것 */
+  private steps = new Set<string>();
   private entries: Entry[] = [];
   private chosen: Entry | undefined;
   /** 미리보기와 저장은 일꾼을 따로 둔다. 값을 바꿀 때마다 앞 미리보기는 그만둔다. */
   private preview = new Editor();
   private saver = new Editor();
+  private shrinker = new Editor();
   /** 하고 있는 저장. 그만두거나 도구를 닫으면 끊는다. */
   private job: AbortController | undefined;
   /** 새 미리보기를 시작할 때마다 는다. 앞서 시작한 것은 버린다. */
@@ -121,6 +142,7 @@ export class Tools {
   private list = element('ul', { className: 'tool-files' });
   private stage = element('div', { className: 'tool-stage' });
   private caption = element('p', { className: 'tool-caption', role: 'status' });
+  private before = button('처리 전 보기', () => undefined, { className: 'tool-before', hidden: true });
   private panel = element('div', { className: 'tool-options' });
   private result = element('p', { className: 'tool-result', role: 'status' });
   private save = button('', () => void this.saveAll(), { className: 'primary tool-save' });
@@ -138,7 +160,7 @@ export class Tools {
         'div',
         { className: 'tool-body' },
         element('section', { ariaLabel: '사진 목록' }, element('div', { className: 'buttons' }, add('사진 추가', false), add('폴더 추가', true)), this.list),
-        element('section', { className: 'tool-middle', ariaLabel: '미리보기' }, this.stage, this.caption),
+        element('section', { className: 'tool-middle', ariaLabel: '미리보기' }, this.stage, this.caption, this.before),
         element(
           'section',
           { ariaLabel: '고르기' },
@@ -165,22 +187,31 @@ export class Tools {
     return !this.host.hidden;
   }
 
-  async show(tool: Tool, own: boolean): Promise<void> {
+  async show(tool: Tool, own: boolean, task?: Task): Promise<void> {
     this.host.hidden = false;
     this.entries = [];
     this.chosen = undefined;
     this.output = '';
     this.options = start();
+    this.steps.clear();
+    if (task) this.use(task);
     this.list.replaceChildren();
     this.result.replaceChildren();
     this.choose(tool);
     this.add(await openBench('photo', own));
   }
 
+  /** 저장해 둔 작업의 단계와 값을 불러온다. */
+  private use(task: Task): void {
+    this.options = restore(start(), task.options);
+    this.steps = new Set(task.steps);
+  }
+
   async close(): Promise<void> {
     clearTimeout(this.timer);
     this.turn++;
     this.preview.stop();
+    this.shrinker.stop();
     this.stopSaving();
     this.clearStage();
     this.host.hidden = true;
@@ -266,6 +297,7 @@ export class Tools {
       empty.append(button('사진 추가', () => void pickImages(false).catch(console.error), { className: 'primary' }));
       this.stage.append(empty);
       this.caption.textContent = '';
+      this.before.hidden = true;
       return;
     }
     this.timer = window.setTimeout(() => void this.drawPreview(this.chosen!), 200);
@@ -274,6 +306,7 @@ export class Tools {
   /** 원본 형식으로 저장할 수 없는 사진은 무엇으로 저장되는지 목록에서 미리 알려 준다. */
   private noteFor(entry: Entry): string {
     const { file } = entry;
+    if (this.tool === 'join') return [bytes(file.size), entry.moving ? '첫 장면만' : (entry.pages ?? 1) > 1 ? '첫 쪽만' : ''].filter(Boolean).join(' · ');
     const own = file.name.split('.').pop()!.toLowerCase().replace(/^(jpeg|jfif)$/, 'jpg');
     const made = kindFor(own, this.outputFor().kind);
     return [bytes(file.size), own === made ? '' : `${made === 'webp' ? 'WebP' : made.toUpperCase()}로 저장`, this.partNote(entry)].filter(Boolean).join(' · ');
@@ -287,7 +320,7 @@ export class Tools {
   }
 
   private pagesOf(pages = 1): number {
-    return this.tool === 'crop' || this.tool === 'hide' ? 1 : pages;
+    return this.tool === 'hide' || this.tool === 'join' || (this.tool === 'crop' && !this.options.ratio) ? 1 : pages;
   }
 
   private labelNotes(): void {
@@ -299,7 +332,7 @@ export class Tools {
 
   private labelSave(): void {
     const { length } = this.ready;
-    this.save.textContent = this.saving ? '그만하기' : length > 1 ? `사진 ${length}장 저장` : '저장';
+    this.save.textContent = this.saving ? '그만하기' : this.tool === 'join' ? '한 장으로 저장' : length > 1 ? `사진 ${length}장 저장` : '저장';
     this.save.disabled = !this.saving && (!length || !!this.problem());
   }
 
@@ -312,18 +345,64 @@ export class Tools {
 
   /** 저장할 수 없는 까닭. 없으면 빈 글 */
   private problem(): string {
+    if (this.tool === 'join') return this.entries.length < 2 ? '이을 사진을 두 장 이상 추가하세요.' : this.entries.length > MOST ? `한 번에 ${MOST}장까지 이을 수 있습니다.` : '';
+    if (this.tool !== 'steps') return this.troubleOf(this.tool);
+    return this.doing.length ? (this.doing.map((tool) => this.troubleOf(tool)).find(Boolean) ?? '') : '할 단계를 고르세요.';
+  }
+
+  private troubleOf(tool: Tool): string {
     const o = this.options;
-    if (this.tool === 'resize' && o.by === 'box' && !Number(o.width) && !Number(o.height)) return '가로나 세로를 적어 주세요.';
-    if (this.tool === 'turn' && !o.turns && !o.flipX && !o.flipY) return '돌리거나 뒤집을 방향을 고르세요.';
-    if (this.tool === 'mark' && !o.text.trim() && !o.image) return '넣을 글을 적거나 그림을 고르세요.';
-    if (this.tool === 'tone' && o.brightness === 100 && o.contrast === 100 && o.saturation === 100) return '밝기나 색을 바꿔 보세요.';
+    if (tool === 'resize' && o.by === 'box' && !Number(o.width) && !Number(o.height)) return '가로나 세로를 적어 주세요.';
+    if (tool === 'turn' && !o.turns && !o.flipX && !o.flipY) return '돌리거나 뒤집을 방향을 고르세요.';
+    if (tool === 'mark' && !o.text.trim() && !o.image) return '넣을 글을 적거나 그림을 고르세요.';
+    if (tool === 'tone' && o.brightness === 100 && o.contrast === 100 && o.saturation === 100) return '밝기나 색을 바꿔 보세요.';
+    if (tool === 'pad' && !o.pad && !o.square) return '여백을 넣거나 정사각형으로 맞춰 보세요.';
+    if (tool === 'crop' && this.tool === 'steps' && !o.ratio) return '자를 비율을 고르세요.';
     return '';
+  }
+
+  /** 여러 단계 칸에 적을 짧은 설명 */
+  private summaryOf(tool: (typeof STEPS)[number]): string {
+    const o = this.options;
+    switch (tool) {
+      case 'turn':
+        return [o.turns && `오른쪽으로 ${o.turns * 90}도`, o.flipX && '좌우 뒤집기', o.flipY && '위아래 뒤집기'].filter(Boolean).join(', ');
+      case 'crop':
+        return `가운데를 ${RATIOS.find(([, ratio]) => ratio === o.ratio)?.[0]}로`;
+      case 'resize':
+        return o.by === 'percent' ? `${o.percent}%로` : [o.width && `가로 ${o.width}px`, o.height && `세로 ${o.height}px`].filter(Boolean).join(', ');
+      case 'tone':
+        return `밝기 ${o.brightness}%, 대비 ${o.contrast}%, 색 ${o.saturation}%`;
+      case 'pad':
+        return [o.pad && `둘레 ${o.pad}%`, o.square && '정사각형'].filter(Boolean).join(', ');
+      case 'mark':
+        return o.image ? '고른 그림' : `"${o.text.trim()}"`;
+      case 'convert':
+        return `${KIND_NAMES[o.convert]}로`;
+      case 'compress':
+        return [LEVELS.find(([, level]) => level === o.level)?.[0], Number(o.maxKb) && `${o.maxKb}KB까지`].filter(Boolean).join(', ');
+    }
+  }
+
+  /** 지금 도구가 사진에 하는 일. 하는 차례대로 */
+  private get doing(): Tool[] {
+    return this.tool === 'steps' ? STEPS.filter((step) => this.steps.has(step)) : [this.tool];
   }
 
   /** 사진마다 다르게 정한 자리까지 더한 할 일. 할 것이 없으면 까닭을 돌려준다. */
   private editFor(entry: Entry): Edit | string {
+    const edit: Edit = {};
+    for (const tool of this.doing) {
+      const part = this.partFor(tool, entry);
+      if (typeof part === 'string') return part;
+      Object.assign(edit, part);
+    }
+    return edit;
+  }
+
+  private partFor(tool: Tool, entry: Entry): Edit | string {
     const o = this.options;
-    switch (this.tool) {
+    switch (tool) {
       case 'resize':
         return {
           resize:
@@ -332,7 +411,8 @@ export class Tools {
               : { by: 'box', width: Number(o.width) || undefined, height: Number(o.height) || undefined, keep: o.keep },
         };
       case 'crop': {
-        const crop = entry.crop ?? (o.ratio && entry.size ? centered(o.ratio, entry.size) : undefined);
+        // 손으로 그린 자리는 돌리기 전의 사진에 맞춘 것이라 여러 단계에서는 쓰지 않는다.
+        const crop = (this.tool === 'crop' && entry.crop) || o.ratio;
         return crop ? { crop } : '자를 곳을 정하지 않음';
       }
       case 'turn':
@@ -341,6 +421,8 @@ export class Tools {
         return { mark: { text: o.text.trim(), image: o.image, size: o.size, color: o.color, opacity: o.opacity / 100, place: o.place } };
       case 'tone':
         return { tone: { brightness: o.brightness, contrast: o.contrast, saturation: o.saturation } };
+      case 'pad':
+        return { pad: { percent: o.pad, color: o.padColor, square: o.square } };
       case 'hide':
         return entry.hidden.length ? { hide: { areas: entry.hidden, how: o.how } } : '가릴 곳을 정하지 않음';
       default:
@@ -350,9 +432,9 @@ export class Tools {
 
   private outputFor(): Output {
     const o = this.options;
-    if (this.tool === 'convert') return { kind: o.convert, quality: 0.92 };
-    const kind = o.kind || undefined;
-    if (this.tool !== 'compress') return { kind, quality: 0.92 };
+    const { doing } = this;
+    const kind = doing.includes('convert') ? o.convert : o.kind || undefined;
+    if (!doing.includes('compress')) return { kind, quality: 0.92 };
     const kb = Number(o.maxKb);
     return { kind, quality: o.level, squeeze: true, maxBytes: kb > 0 ? kb * 1024 : undefined };
   }
@@ -382,10 +464,62 @@ export class Tools {
     return element('img', { src: url, alt: '', draggable: false });
   }
 
+  /** 이어 붙일 사진의 작은 그림. 고르는 값이 바뀌어도 다시 만들지 않는다. */
+  private smallOf(entry: Entry): Promise<{ blob: Blob; size: Size }> {
+    return (entry.small ??= (async () => {
+      const { blob, kind } = await this.load(entry);
+      const made = await this.shrinker.run(blob, kind, { resize: { by: 'box', width: 700, height: 700, keep: true } }, { kind: 'webp', quality: 0.85 });
+      if ('problem' in made) throw new DocumentError(`${entry.file.name}: ${made.problem}`, '');
+      if (entry.note.className === 'recent-place') entry.note.textContent = this.noteFor(entry);
+      return { blob: made.blob, size: made.natural };
+    })().catch((error) => {
+      entry.small = undefined;
+      throw error;
+    }));
+  }
+
+  /** 이어 붙인 한 장. side 를 주면 작은 그림으로 빨리 만든다. */
+  private async joinAll(editor: Editor, entries: Entry[], signal?: AbortSignal, side?: number): Promise<Extract<Answer, { blob: Blob }>> {
+    const smalls: { blob: Blob; size: Size }[] = [];
+    for (const entry of entries) smalls.push(await this.smallOf(entry));
+    const { way, gap, gapColor } = this.options;
+    const { spots, ...size } = joined(smalls.map((small) => small.size), { way, gap }, side);
+    const parts: { blob: Blob; kind: ImageKind }[] = [];
+    for (const [i, entry] of entries.entries()) {
+      signal?.throwIfAborted();
+      parts.push(side ? { blob: smalls[i].blob, kind: 'webp' } : await this.load(entry));
+    }
+    const made = await editor.join(parts, { spots, size, color: gapColor, output: side ? { kind: 'webp', quality: 0.9 } : this.outputFor() });
+    if ('problem' in made) throw new DocumentError(made.problem, '');
+    return made;
+  }
+
+  private async drawJoined(turn: number): Promise<void> {
+    const problem = this.problem();
+    if (problem) {
+      this.clearStage();
+      this.caption.textContent = problem;
+      return;
+    }
+    const entries = [...this.entries];
+    const made = await this.joinAll(this.preview, entries, undefined, 1600);
+    const sizes = await Promise.all(entries.map((entry) => this.smallOf(entry)));
+    const { width, height } = joined(sizes.map(({ size }) => size), this.options);
+    if (turn !== this.turn) return;
+    const image = this.picture(made.blob);
+    await image.decode();
+    if (turn !== this.turn) return URL.revokeObjectURL(image.src);
+    this.clearStageBut(image);
+    this.stage.replaceChildren(image);
+    this.caption.textContent = `${entries.length}장 · ${width} × ${height}`;
+  }
+
   private async drawPreview(entry: Entry): Promise<void> {
     const { tool, turn } = this;
     this.caption.textContent = '미리보기를 만드는 중…';
+    this.before.hidden = true;
     try {
+      if (tool === 'join') return await this.drawJoined(turn);
       const { blob, kind } = await this.load(entry);
       if (turn !== this.turn) return;
       if (entry.note.className === 'recent-place') entry.note.textContent = this.noteFor(entry);
@@ -409,6 +543,7 @@ export class Tools {
       } else {
         this.stage.replaceChildren(image);
         this.caption.textContent = problem || this.describe(entry, made);
+        if (!problem) this.offerBefore(blob, kind, image, turn);
       }
     } catch (error) {
       if (turn !== this.turn) return;
@@ -418,6 +553,25 @@ export class Tools {
     }
   }
 
+  /** 단추를 눌러 처리하기 전의 사진과 번갈아 본다. */
+  private offerBefore(blob: Blob, kind: ImageKind, after: HTMLImageElement, turn: number): void {
+    let original: HTMLImageElement | undefined;
+    this.before.hidden = false;
+    this.before.ariaPressed = 'false';
+    this.before.onclick = async () => {
+      const on = this.before.ariaPressed !== 'true';
+      this.before.ariaPressed = String(on);
+      if (on && !original) {
+        // 브라우저가 바로 그리지 못하는 TIFF 만 바꿔서 보여 준다.
+        const made = kind === 'tiff' ? await this.preview.run(blob, kind, {}, { kind: 'webp', quality: 0.9 }).catch(() => undefined) : { blob: kind === 'svg' ? new Blob([blob], { type: 'image/svg+xml' }) : blob };
+        if (turn !== this.turn || !made || 'problem' in made) return;
+        original = this.picture(made.blob);
+        await original.decode().catch(console.error);
+      }
+      if (turn === this.turn) this.stage.replaceChildren(this.before.ariaPressed === 'true' ? original! : after);
+    };
+  }
+
   private clearStageBut(image: HTMLImageElement): void {
     for (const url of this.urls) if (url !== image.src) URL.revokeObjectURL(url);
     this.urls = [image.src];
@@ -425,7 +579,7 @@ export class Tools {
 
   private describe(entry: Entry, made: Extract<Answer, { blob: Blob }>): string {
     const { size } = entry.file;
-    const less = this.tool === 'compress' ? (made.blob.size < size ? ` (${Math.round((1 - made.blob.size / size) * 100)}% 줄어듦)` : ' (더 줄지 않음)') : '';
+    const less = this.doing.includes('compress') ? (made.blob.size < size ? ` (${Math.round((1 - made.blob.size / size) * 100)}% 줄어듦)` : ' (더 줄지 않음)') : '';
     return `${made.width} × ${made.height} · ${made.kind.toUpperCase()} · ${bytes(size)} → ${bytes(made.blob.size)}${less}${this.partNote(entry) && ` · ${this.partNote(entry)}`}`;
   }
 
@@ -473,6 +627,7 @@ export class Tools {
     this.panel.inert = true;
     this.choose(this.tool);
     const output = this.outputFor();
+    if (this.tool === 'join') return this.saveJoined(job);
     let saved = 0;
     let partly = 0;
     let skipped = 0;
@@ -512,18 +667,47 @@ export class Tools {
     if (saved || partly) this.result.append(' ', button('폴더에서 보기', () => void showSaved().catch(console.error)));
   }
 
+  private async saveJoined(job: AbortController): Promise<void> {
+    const { signal } = job;
+    const entries = [...this.entries];
+    this.result.textContent = `${entries.length}장을 잇는 중…`;
+    let text = '저장하지 않았습니다.';
+    let name = '';
+    try {
+      const made = await this.joinAll(this.saver, entries, signal);
+      name = await this.write(entries[0], made, signal);
+      const firstOnly = entries.filter(({ moving, pages = 1 }) => moving || pages > 1).length;
+      text = `${name}로 저장했습니다. ${made.width} × ${made.height}, ${bytes(made.blob.size)}.${firstOnly ? ` 움직이거나 여러 쪽인 사진 ${firstOnly}장은 첫 장면이나 첫 쪽만 넣었습니다.` : ''}`;
+    } catch (error) {
+      if (!signal.aborted) {
+        if (!(error instanceof DocumentError)) console.error(error);
+        text += ` ${error instanceof DocumentError ? error.title : '사진이 너무 많거나 커서 잇지 못했습니다'}.`;
+      }
+    }
+    if (this.job !== job) return;
+    this.stopSaving();
+    this.choose(this.tool);
+    this.result.replaceChildren(text);
+    if (name) this.result.append(' ', button('폴더에서 보기', () => void showSaved().catch(console.error)));
+  }
+
+  /** 고른 사진을 이을 차례에서 한 자리 옮긴다. */
+  private shift(by: -1 | 1): void {
+    const from = this.entries.indexOf(this.chosen!);
+    const to = from + by;
+    if (from < 0 || !this.entries[to]) return;
+    [this.entries[from], this.entries[to]] = [this.entries[to], this.entries[from]];
+    this.list.append(...this.entries.map(({ row }) => row));
+    this.result.replaceChildren();
+    this.refresh();
+  }
+
   private async saveOne(entry: Entry, output: Output, signal: AbortSignal): Promise<string> {
     const { blob, kind } = await this.load(entry);
     signal.throwIfAborted();
-    if (this.tool === 'crop' && !entry.crop && this.options.ratio && !entry.size) {
-      // 한 번도 보여 주지 않은 사진은 크기를 모른다.
-      const seen = await this.saver.run(blob, kind, {}, { kind: 'jpg', quality: 0.3 });
-      if ('width' in seen) entry.size = seen;
-      signal.throwIfAborted();
-    }
     const edit = this.editFor(entry);
     if (typeof edit === 'string') throw new DocumentError(edit, '');
-    const count = this.pagesOf(entry.pages);
+    const count = this.tool === 'crop' && entry.crop ? 1 : this.pagesOf(entry.pages);
     if (count > 1) return this.savePages(entry, blob, kind, edit, output, count, signal);
     const made = await this.saver.run(blob, kind, edit, output);
     if ('problem' in made) throw new DocumentError(made.problem, '');
@@ -568,36 +752,18 @@ export class Tools {
   private drawPanel(): void {
     const o = this.options;
     const parts: Node[] = [];
-    const redraw = () => (this.drawPanel(), change());
     const change = () => (this.labelNotes(), this.refresh());
-
-    const label = (text: string, ...inside: Node[]) => element('label', { className: 'tool-field' }, element('span', {}, text), ...inside);
-    const slider = (text: string, key: 'percent' | 'size' | 'opacity' | 'brightness' | 'contrast' | 'saturation', min: number, max: number) => {
-      const shown = element('output', {}, `${o[key]}%`);
-      const input = element('input', { type: 'range', min: String(min), max: String(max), value: String(o[key]) });
-      input.oninput = () => {
-        o[key] = Number(input.value);
-        shown.textContent = `${input.value}%`;
-        change();
-      };
-      return element('label', { className: 'tool-field slider' }, element('span', {}, text, shown), input);
+    const redraw = () => (this.drawPanel(), change());
+    const slider = (text: string, key: 'percent' | 'size' | 'opacity' | 'brightness' | 'contrast' | 'saturation' | 'pad' | 'gap', min: number, max: number) =>
+      slide(text, o[key], min, max, (value) => ((o[key] = value), change()));
+    const number = (text: string, key: 'width' | 'height' | 'maxKb', unit: string) =>
+      textField(text, o[key], (value) => ((o[key] = value.replace(/\D/g, '').slice(0, 6)), change(), o[key]), { unit, placeholder: key === 'maxKb' ? '정하지 않음' : '자동' });
+    const color = (text: string, key: 'color' | 'padColor' | 'gapColor') => {
+      const input = element('input', { type: 'color', value: o[key] });
+      input.oninput = () => ((o[key] = input.value), change());
+      return labelled(text, input);
     };
-    const number = (text: string, key: 'width' | 'height' | 'maxKb', unit: string) => {
-      const input = element('input', { type: 'text', inputMode: 'numeric', value: o[key], placeholder: key === 'maxKb' ? '정하지 않음' : '자동' });
-      input.oninput = () => {
-        input.value = o[key] = input.value.replace(/\D/g, '').slice(0, 6);
-        change();
-      };
-      return label(text, input, element('small', {}, unit));
-    };
-    const pills = <T>(name: string, items: [string, T][], now: T, set: (value: T) => void) =>
-      element(
-        'div',
-        { className: 'tool-pills', role: 'group', ariaLabel: name },
-        ...items.map(([text, value]) => button(text, () => (set(value), redraw()), { ariaPressed: String(value === now) })),
-      );
-    const heading = (text: string) => element('h3', {}, text);
-    const note = (text: string) => element('p', { className: 'side-note' }, text);
+    const pills = <T>(name: string, items: readonly (readonly [string, T])[], now: T, set: (value: T) => void) => pillRow(name, items, now, (value) => (set(value), redraw()));
 
     switch (this.tool) {
       case 'resize':
@@ -605,12 +771,10 @@ export class Tools {
         if (o.by === 'percent') {
           parts.push(slider('크기', 'percent', 5, 200));
         } else {
-          const keep = element('input', { type: 'checkbox', checked: o.keep });
-          keep.onchange = () => ((o.keep = keep.checked), change());
           parts.push(
             number('가로', 'width', 'px'),
             number('세로', 'height', 'px'),
-            element('label', { className: 'setting check' }, keep, '가로세로 비율 지키기'),
+            check('가로세로 비율 지키기', o.keep, (value) => ((o.keep = value), redraw())),
             note(o.keep ? '하나만 적어도 됩니다. 둘 다 적으면 그 안에 들어가게 맞춥니다.' : '비율이 다르면 사진이 찌그러집니다.'),
           );
         }
@@ -654,29 +818,22 @@ export class Tools {
         );
         break;
       }
-      case 'mark': {
-        const text = element('input', { type: 'text', value: o.text, placeholder: '예: 대외비', maxLength: 60 });
-        text.oninput = () => ((o.text = text.value), change());
-        const color = element('input', { type: 'color', value: o.color });
-        color.oninput = () => ((o.color = color.value), change());
-        const image = element('input', { type: 'file', accept: 'image/*', hidden: true });
-        image.onchange = () => ((o.image = image.files?.[0]), redraw());
+      case 'mark':
         parts.push(
           ...(o.image
             ? [button('그림 빼고 글 넣기', () => ((o.image = undefined), redraw()))]
-            : [label('넣을 글', text), label('글자 색', color), image, button('글 대신 그림 넣기', () => image.click())]),
+            : [
+                textField('넣을 글', o.text, (value) => ((o.text = value), change(), value), { placeholder: '예: 대외비', maxLength: 60 }),
+                color('글자 색', 'color'),
+                ...imagePick('글 대신 그림 넣기', (image) => ((o.image = image), redraw())),
+              ]),
           slider('크기', 'size', 2, 40),
           slider('진하기', 'opacity', 5, 100),
           heading('자리'),
-          element(
-            'div',
-            { className: 'tool-places', role: 'group', ariaLabel: '자리' },
-            ...PLACES.map((name, i) => button('', () => ((o.place = i), redraw()), { ariaLabel: name, title: name, ariaPressed: String(o.place === i) })),
-          ),
-          pills('되풀이', [['전체에 되풀이', 'tile' as const]], o.place, () => (o.place = 'tile')),
+          places(o.place, (place) => ((o.place = place), redraw())),
+          pills<number | 'tile'>('되풀이', [['전체에 되풀이', 'tile']], o.place, () => (o.place = 'tile')),
         );
         break;
-      }
       case 'tone':
         parts.push(
           slider('밝기', 'brightness', 30, 200),
@@ -691,11 +848,40 @@ export class Tools {
           note('가린 곳은 새 파일에서 되살릴 수 없습니다. 사진마다 따로 그려 주세요.'),
         );
         break;
+      case 'pad':
+        parts.push(slider('여백', 'pad', 0, 50), color('여백 색', 'padColor'), check('정사각형으로 맞추기', o.square, (value) => ((o.square = value), change())), note('여백은 사진의 짧은 변을 기준으로 잡습니다.'));
+        break;
+      case 'join':
+        parts.push(
+          pills<Join['way']>('방향', [['세로로', 'down'], ['가로로', 'across'], ['바둑판', 'grid']], o.way, (value) => (o.way = value)),
+          slider('사이 간격', 'gap', 0, 20),
+          color('바탕 색', 'gapColor'),
+          heading('차례'),
+          element('div', { className: 'tool-pills' }, button('위로', () => this.shift(-1)), button('아래로', () => this.shift(1))),
+          note('왼쪽 목록에서 사진을 고르고 [위로], [아래로]로 옮기세요. 목록의 차례대로 잇습니다.'),
+        );
+        break;
+      case 'steps':
+        parts.push(
+          ...stepsPanel({
+            kind: 'photo',
+            steps: STEPS.map((key) => {
+              const problem = this.troubleOf(key);
+              return { key, name: TOOLS.find(({ tool }) => tool === key)!.name, problem, what: problem ? '' : this.summaryOf(key) };
+            }),
+            chosen: this.steps,
+            options: o,
+            changed: redraw,
+            edit: (key) => (this.result.replaceChildren(), this.choose(key as Tool), this.labelNotes()),
+            use: (task) => (this.use(task), redraw()),
+          }),
+        );
+        break;
     }
-    if (this.tool !== 'convert') {
+    if (!this.doing.includes('convert')) {
       parts.push(
         heading('저장할 형식'),
-        pills<Kind | ''>('저장할 형식', [['원본대로', ''], ['JPG', 'jpg'], ['PNG', 'png'], ['WebP', 'webp']], o.kind, (value) => (o.kind = value)),
+        pills<Kind | ''>('저장할 형식', [[this.tool === 'join' ? '첫 사진대로' : '원본대로', ''], ['JPG', 'jpg'], ['PNG', 'png'], ['WebP', 'webp']], o.kind, (value) => (o.kind = value)),
       );
     }
     const { name, what } = TOOLS.find(({ tool }) => tool === this.tool)!;
