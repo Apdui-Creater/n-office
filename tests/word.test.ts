@@ -118,6 +118,14 @@ test('스캔한 쪽은 읽어 둔 글이 넉넉할 때만 그림을 뺀다', asy
   const enough = await layOut(1, async () => leaf({ words: read(12), images: [scan] }));
   assert.equal(drawings(enough.sections[0].blocks).length, 0);
   assert.equal(enough.notes.length, 1);
+  // 방금 읽은 글이면 몇 줄뿐이어도 빈 종이는 빼고, 읽지 못한 자리는 그림으로 남긴다.
+  const missed = [{ x: 60, y: 300, w: 200, h: 14, data: new Uint8Array(1), type: 'png' }];
+  const last = await layOut(1, async () => leaf({ words: read(1), images: [scan], scan: { bare: true, missed } }));
+  assert.deepEqual([drawings(last.sections[0].blocks).length, textIn(last.sections[0].blocks).join('')], [1, '스캔에서 읽어 둔 글자를 적은 줄이다.']);
+  assert.ok(last.sections[0].blocks.every((block) => block.kind !== 'para' || block.inside.every((each) => each.kind !== 'drawing' || each.drawing.width < 201)));
+  const photo = await layOut(1, async () => leaf({ words: read(1), images: [scan], scan: { bare: false, missed } }));
+  assert.deepEqual([drawings(photo.sections[0].blocks).length, textIn(photo.sections[0].blocks).join('')], [1, '']);
+  assert.deepEqual(photo.notes.length, 1);
 });
 
 test('옆면에 찍은 글을 따라 스캔을 눕히지 않고, 돌려 쓴 종이는 세운다', async () => {

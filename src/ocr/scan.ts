@@ -1,6 +1,7 @@
 import { OPS, Util, type PDFDocumentProxy, type PDFPageProxy } from 'pdfjs-dist';
 import { canvasOf } from '../pdf/export.ts';
-import type { Reader } from './reader.ts';
+import type { Spot } from './read.ts';
+import type { Missed, Reader } from './reader.ts';
 import type { Stroke } from './rules.ts';
 
 /** 읽어 낸 글줄. 왼쪽 위에서부터 잰 pt 이고, y 는 글자가 놓이는 줄의 높이다. */
@@ -15,9 +16,13 @@ export interface Reading {
 /** 한 쪽에서 읽은 것. 기운 쪽은 바로 세운 뒤의 자리다. */
 export interface Layer {
   readings: Reading[];
+  /** 읽지 못한 자리. 단위는 pt 다. */
+  missed: Missed[];
   rules: Stroke[];
   /** 거의 읽지 못해 버린 쪽. 눕거나 뒤집힌 쪽일 때가 많다. */
   poor: boolean;
+  /** 글 말고는 거의 빈 종이인지 */
+  bare: boolean;
   /** 쪽 가운데를 중심으로 이만큼 오른쪽으로 돌리면 원래 자리가 된다(라디안) */
   tilt: number;
   /** 읽은 방향에서 본 쪽의 크기 */
@@ -51,15 +56,15 @@ export async function isScan(page: PDFPageProxy): Promise<boolean> {
   return area > width * height * 0.3;
 }
 
-/** 스캔한 쪽이면 글자를 읽는다. 이미 글이 있는 쪽이면 비운다. */
-export async function readScan(doc: PDFDocumentProxy, index: number, turns: number, reader: Reader, signal: AbortSignal): Promise<Layer | undefined> {
+/** 스캔한 쪽이면 글자를 읽는다. 이미 글이 있는 쪽이면 비운다. keep 이면 읽지 못한 자리를 그림으로 떠 둔다. */
+export async function readScan(doc: PDFDocumentProxy, index: number, turns: number, reader: Reader, signal: AbortSignal, keep = false): Promise<Layer | undefined> {
   const page = await doc.getPage(index + 1);
   if (!(await isScan(page))) return undefined;
   const view = page.getViewport({ scale: 1, rotation: (page.rotate + turns * 90) % 360 });
   const canvas = await canvasOf(doc, index, turns, DPI, signal);
   try {
     const scale = canvas.width / view.width;
-    const { texts, rules, tilt, poor } = await reader.read(canvas, scale * 72);
+    const { texts, missed, rules, tilt, poor, bare } = await reader.read(canvas, scale * 72, keep);
     // 쪽 번호처럼 이미 글로 적힌 것은 두 번 넣지 않는다.
     const { items } = await page.getTextContent();
     const known = items.flatMap((item) => {
@@ -67,15 +72,19 @@ export async function readScan(doc: PDFDocumentProxy, index: number, turns: numb
       const [, , c, d, e, f] = Util.transform(view.transform, item.transform);
       return [{ x: e, y: f - Math.hypot(c, d) / 2, w: item.width }];
     });
-    const lines = (poor ? [] : texts)
-      .map(({ text, x, y, w, h }) => ({ text, x: x / scale, y: y / scale, w: w / scale, h: h / scale }))
-      .filter(({ x, y, w, h }) => !known.some((each) => each.x + each.w / 2 > x && each.x + each.w / 2 < x + w && each.y > y && each.y < y + h));
+    const placed = <T extends Spot>(spots: T[]): T[] =>
+      spots
+        .map((spot) => ({ ...spot, x: spot.x / scale, y: spot.y / scale, w: spot.w / scale, h: spot.h / scale }))
+        .filter(({ x, y, w, h }) => !known.some((each) => each.x + each.w / 2 > x && each.x + each.w / 2 < x + w && each.y > y && each.y < y + h));
+    const lines = placed(poor ? [] : texts);
     const sizes = sizesOf(lines);
     return {
       readings: lines.map(({ text, x, y, w, h }, i) => ({ text, x, y: y + h / 2 + sizes[i] * 0.36, w, size: sizes[i] })),
       rules: rules.map(({ x1, y1, x2, y2, width }) => ({ x1: x1 / scale, y1: y1 / scale, x2: x2 / scale, y2: y2 / scale, width: width / scale })),
+      missed: placed(missed),
       tilt,
       poor,
+      bare,
       width: view.width,
       height: view.height,
     };
@@ -104,6 +113,14 @@ export function sizesOf(lines: { text: string; w: number; h: number }[]): number
     rest = rest.filter((i) => !own.includes(i));
   }
   return made;
+}
+
+/** 도장이나 기호일 듯한 것은 세지 않는다. */
+export const countMissed = ({ missed }: Layer): number => missed.filter(({ mark }) => !mark).length;
+
+export function missedNote(pages: { page: number; count: number }[], ending: string): string {
+  const total = pages.reduce((sum, { count }) => sum + count, 0);
+  return `${pages.slice(0, 5).map(({ page, count }) => `${page}쪽 ${count}곳`).join(', ')}${pages.length > 5 ? ` 등 모두 ${total}곳` : ''}은 흐려서 읽지 못함. ${ending}`;
 }
 
 export const poorNote = (pages: number[]): string => `${pages.slice(0, 5).join(', ')}쪽${pages.length > 5 ? ` 등 ${pages.length}쪽` : ''}은 읽지 못함. 눕거나 뒤집혔으면 [쪽 정리]에서 돌린 뒤 다시 하세요`;

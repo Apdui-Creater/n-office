@@ -14,6 +14,8 @@ export interface Leaf {
   links?: (Box & { url: string })[];
   /** 무슨 글자인지 적혀 있지 않은 글자의 수 */
   unread?: number;
+  /** 스캔에서 방금 글을 읽었으면, 글 말고는 빈 종이인지와 읽지 못한 자리의 그림 */
+  scan?: { bare: boolean; missed: Image[] };
 }
 
 export interface Box {

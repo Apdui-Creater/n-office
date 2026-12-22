@@ -3,7 +3,7 @@ import { DocumentError } from '../errors.ts';
 import { pictureOf } from '../pdf/export.ts';
 import { layOut } from './layout.ts';
 import { browser, Painter } from './painter.ts';
-import { poorNote, readScan } from '../ocr/scan.ts';
+import { countMissed, missedNote, poorNote, readScan } from '../ocr/scan.ts';
 import { Reader } from '../ocr/reader.ts';
 import { readLeaf } from './pdf.ts';
 import { writeSlides, type Slide } from './slides.ts';
@@ -40,21 +40,26 @@ export async function pdfToWord(doc: PDFDocumentProxy, pages: Turned[], scans: b
   const reader = new Reader(signal);
   let read = false;
   const poor: number[] = [];
+  const missed: { page: number; count: number }[] = [];
   try {
     const writing = await layOut(pages.length, async (i) => {
       signal.throwIfAborted();
       step(`글과 표를 찾는 중… ${i + 1} / ${pages.length}쪽`);
       const { index, turns } = pages[i];
       const leaf = await readLeaf(doc, index, turns, painter);
-      const layer = scans && (await readScan(doc, index, turns, reader, signal));
+      const layer = scans && (await readScan(doc, index, turns, reader, signal, true));
       if (layer && layer.poor) poor.push(i + 1);
       if (!layer || !layer.readings.length || layer.width !== leaf.width) return leaf;
       read = true;
+      const count = countMissed(layer);
+      if (count) missed.push({ page: i + 1, count });
+      leaf.scan = { bare: layer.bare, missed: layer.missed.flatMap(({ picture, x, y, w, h }) => (picture ? [{ x, y, w, h, data: picture, type: 'png' }] : [])) };
       leaf.words.push(...layer.readings.map((reading) => ({ ...reading, font: '', bold: false, italic: false, color: '000000', hidden: true })));
       leaf.rules.push(...layer.rules.map((rule) => ({ ...rule, color: '000000' })));
       return leaf;
     });
     signal.throwIfAborted();
+    if (missed.length) writing.notes.unshift(missedNote(missed, '그 자리는 그림으로 남김'));
     if (poor.length) writing.notes.unshift(poorNote(poor));
     if (read) writing.notes.unshift('스캔에서 읽은 글자는 틀릴 수 있음');
     step('Word 파일을 만드는 중…');

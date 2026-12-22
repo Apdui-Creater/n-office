@@ -37,7 +37,7 @@ import type { Finish } from './finish.ts';
 import { Grid } from './grid.ts';
 import { pictureOf, type Picture } from './export.ts';
 import { every, ranges, type Group } from './order.ts';
-import { poorNote } from '../ocr/scan.ts';
+import { countMissed, missedNote, poorNote } from '../ocr/scan.ts';
 import { turned, type Mark, type MarkKind, type Placed } from './marks.ts';
 import { stampImage } from './stamp.ts';
 import type { Paper } from './paper.ts';
@@ -903,6 +903,12 @@ export class Organizer {
         const { data, kind, notes = [] } = await make(own, finish);
         const poor = own.flatMap(({ index }, i) => (finish?.read?.[i]?.poor ? [index + 1] : []));
         if (poor.length) notes.push(poorNote(poor));
+        const missed = own.flatMap(({ index }, i) => {
+          const layer = finish?.read?.[i];
+          const count = layer ? countMissed(layer) : 0;
+          return count ? [{ page: index + 1, count }] : [];
+        });
+        if (missed.length) notes.push(missedNote(missed, '검색에 나오지 않음'));
         signal.throwIfAborted();
         // 거의 줄지 않은 새 파일은 남길 까닭이 없다.
         if (this.tool === 'compress' && data.byteLength > entry.file.size * 0.97) throw new DocumentError('이미 충분히 작아 저장하지 않음', '');

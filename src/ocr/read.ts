@@ -34,8 +34,12 @@ export interface Found {
 }
 
 const ON = 0.3;
-const GOOD = 0.6;
+const GOOD = 0.4;
 export const LINE = 48;
+/** 깨끗한 줄은 0.9를 넘는다. 이보다 낮으면 이름이나 숫자가 틀리기 쉽고, 뒤집힌 글은 0.62를 넘지 않는다. */
+const SURE = 0.85;
+/** 세 글자까지는 깨끗해도 점수가 낮을 때가 많다. */
+const SHORT = 0.65;
 
 /** 모델에 넣을 글줄 그림의 폭. 높이는 LINE 이다. */
 export const widthOf = ({ w, h }: Spot): number => Math.min(3200, Math.max(16, Math.round((w / h) * LINE)));
@@ -43,7 +47,7 @@ export const widthOf = ({ w, h }: Spot): number => Math.min(3200, Math.max(16, M
 /** 자신이 없는 글은 비운다. 얼룩이나 도장을 글로 읽은 것이 많다. */
 export async function readLine(photo: Photo, { recognize, letters }: Pick<Models, 'recognize' | 'letters'>): Promise<{ text: string; sure: number }> {
   const { read, at, steps, sure } = decode(await recognize(tensor(photo, [0.5, 0.5, 0.5], [0.5, 0.5, 0.5])), letters);
-  return { text: sure > 0.5 ? spaced(read, at, steps, photo).normalize('NFC').trim() : '', sure };
+  return { text: sure > (read.length > 3 ? SURE : SHORT) ? spaced(read, at, steps, photo).normalize('NFC').trim() : '', sure };
 }
 
 /** 그림의 폭과 높이는 32의 배수여야 한다. */
@@ -166,4 +170,22 @@ export function spaced(read: string[], at: number[], steps: number, { data, widt
       return close ? letter : ` ${letter}`;
     })
     .join('');
+}
+
+/** 짙은 점이 없는 빈 자리인지 */
+export function isBlank({ data }: Photo): boolean {
+  let [low, high] = [255, 0];
+  for (let i = 1; i < data.length; i += 4) [low, high] = [Math.min(low, data[i]), Math.max(high, data[i])];
+  return high - low < 40;
+}
+
+/** 정한 자리 밖에서 종이보다 짙은 점의 비율 */
+export function inkOutside({ data, width, height }: Photo, spots: Spot[]): number {
+  const bright = new Uint8Array(width * height);
+  const counts = new Uint32Array(256);
+  for (let i = 0; i < bright.length; i++) counts[(bright[i] = data[i * 4] * 0.3 + data[i * 4 + 1] * 0.59 + data[i * 4 + 2] * 0.11)]++;
+  // 가장 흔한 밝기가 종이의 색이다.
+  const paper = counts.indexOf(Math.max(...counts));
+  for (const { x, y, w, h } of spots) for (let row = Math.max(0, Math.floor(y)); row < Math.min(height, y + h); row++) bright.fill(255, row * width + Math.max(0, Math.floor(x)), row * width + Math.max(0, Math.min(width, Math.ceil(x + w))));
+  return bright.reduce((sum, each) => sum + (each < paper - 40 ? 1 : 0), 0) / bright.length;
 }

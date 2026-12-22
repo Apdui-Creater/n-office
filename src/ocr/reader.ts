@@ -1,5 +1,5 @@
 import { findRules, type Stroke } from './rules.ts';
-import { LINE, widthOf, type Found, type Photo, type Spot } from './read.ts';
+import { inkOutside, isBlank, LINE, widthOf, type Found, type Photo, type Spot } from './read.ts';
 import type { OcrJob, OcrReply } from './ocr.worker.ts';
 
 /** 읽어 낸 글줄. 단위는 그림의 점이고, 기운 쪽을 바로 세운 뒤의 자리다. */
@@ -7,11 +7,21 @@ export interface Text extends Spot {
   text: string;
 }
 
+/** 글줄은 있는데 읽지 못한 자리. picture 는 달라고 했을 때만 있다. */
+export interface Missed extends Spot {
+  picture?: Uint8Array;
+  /** 글줄이 아니라 도장이나 기호일 듯한 것 */
+  mark: boolean;
+}
+
 export interface Page {
   texts: Text[];
+  missed: Missed[];
   rules: Stroke[];
   /** 글줄은 많은데 거의 읽지 못했다. 눕거나 뒤집힌 쪽일 때가 많다. */
   poor: boolean;
+  /** 글과 선을 빼면 거의 빈 종이인지. 사진이나 그림이 있으면 아니다. */
+  bare: boolean;
   /** 바로 세우려고 그림 가운데를 중심으로 왼쪽으로 돌린 각도(라디안) */
   tilt: number;
 }
@@ -33,8 +43,8 @@ export class Reader {
     signal.addEventListener('abort', () => this.close(), { once: true });
   }
 
-  /** 넘겨받은 그림판은 손대지 않는다. dpi 는 그림의 선명도다. */
-  async read(canvas: HTMLCanvasElement, dpi: number): Promise<Page> {
+  /** 넘겨받은 그림판은 손대지 않는다. dpi 는 그림의 선명도다. keep 이면 읽지 못한 자리를 그림으로 떠 둔다. */
+  async read(canvas: HTMLCanvasElement, dpi: number, keep = false): Promise<Page> {
     let found = await this.find(canvas);
     let straight = canvas;
     let tilt = 0;
@@ -57,9 +67,14 @@ export class Reader {
     );
     const pen = straight.getContext('2d', { willReadFrequently: true })!;
     const rules = findRules(pen.getImageData(0, 0, straight.width, straight.height), dpi * 0.35, dpi / 24);
-    if (straight !== canvas) straight.width = straight.height = 0;
     const read = texts.filter(Boolean);
-    return { texts: read, rules, tilt, poor: spots.length >= 5 && read.length < spots.length * 0.5 };
+    const lost = spots.filter((spot, i) => !texts[i] && !isBlank(pick(straight, spot, widthOf(spot), LINE)));
+    const poor = read.length < spots.length * 0.5 && (spots.length >= 5 || lost.some(({ w, h }) => Math.max(w / h, h / w) > 3));
+    const missed: Missed[] = [];
+    for (const spot of poor ? [] : lost) missed.push({ ...spot, mark: spot.w < spot.h * 2, picture: keep ? await cut(straight, spot) : undefined });
+    const bare = isBare(straight, spots, rules);
+    if (straight !== canvas) straight.width = straight.height = 0;
+    return { texts: read, missed, rules, tilt, poor, bare };
   }
 
   close(): void {
@@ -115,6 +130,21 @@ function pick(canvas: HTMLCanvasElement, { x, y, w, h }: Spot, width: number, he
   pen.drawImage(canvas, x, y, w, h, 0, 0, width, height);
   const { data } = pen.getImageData(0, 0, width, height);
   return { data, width, height };
+}
+
+/** 그림의 한 부분을 그대로 떠낸다. */
+async function cut(canvas: HTMLCanvasElement, { x, y, w, h }: Spot): Promise<Uint8Array> {
+  const made = new OffscreenCanvas(Math.max(1, Math.round(w)), Math.max(1, Math.round(h)));
+  made.getContext('2d')!.drawImage(canvas, x, y, w, h, 0, 0, made.width, made.height);
+  return new Uint8Array(await (await made.convertToBlob()).arrayBuffer());
+}
+
+function isBare(canvas: HTMLCanvasElement, spots: Spot[], rules: Stroke[]): boolean {
+  const width = 400;
+  const scale = width / canvas.width;
+  const photo = pick(canvas, { x: 0, y: 0, w: canvas.width, h: canvas.height }, width, Math.max(1, Math.round(canvas.height * scale)));
+  const lines = rules.map(({ x1, y1, x2, y2 }) => ({ x: x1, y: y1, w: x2 - x1, h: y2 - y1 }));
+  return inkOutside(photo, [...spots, ...lines].map(({ x, y, w, h }) => ({ x: x * scale - 2, y: y * scale - 2, w: w * scale + 4, h: h * scale + 4 }))) < 0.03;
 }
 
 function rotated(canvas: HTMLCanvasElement, angle: number): HTMLCanvasElement {

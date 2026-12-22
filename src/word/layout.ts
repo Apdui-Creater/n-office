@@ -121,11 +121,13 @@ export async function layOut(count: number, read: (index: number) => Promise<Lea
       }
     }
     const { header, footer, start } = margins.sections(from, main);
+    // 글 사이에 낀 그림은 줄 간격을 조금 벌리므로 아래를 더 비워 둔다.
+    const cut = own.some(({ scan }) => scan?.missed.length);
     for (const [i, { gap, blocks }] of runs.filter(({ blocks }, _, { length }) => blocks.length || length === 1).entries()) {
       sections.push({
         width,
         height,
-        margin: { left, right: width - right, top: Math.max(top, header ? header.at + 14 : 0), bottom: Math.max(height - bottom, footer ? footer.at + 14 : 0) * 0.98, header: header?.at ?? 0, footer: footer?.at ?? 0, gutter: 0 },
+        margin: { left, right: width - right, top: Math.max(top, header ? header.at + 14 : 0), bottom: Math.max(height - bottom, footer ? footer.at + 14 : 0) * (cut ? 0.88 : 0.98), header: header?.at ?? 0, footer: footer?.at ?? 0, gutter: 0 },
         columns: { count: gap ? 2 : 1, gap, line: false },
         joined: i > 0,
         startPage: i ? undefined : start,
@@ -163,18 +165,20 @@ async function settle(raw: Leaf, lose: (what: string) => void): Promise<Settled>
   let backs = wide.reduce((sum, { h }) => sum + h, 0) > height * 0.85 ? wide : [];
   const scans = [...new Set([...backs, ...leaf.images.filter((image) => image.w * image.h > width * height * 0.3 && hidden.some((word) => inside(spot(word), image)))])];
   const heights = hidden.map(({ y }) => y);
-  if (scans.length && hidden.reduce((sum, { text }) => sum + text.trim().length, 0) >= ENOUGH && Math.max(...heights) - Math.min(...heights) > height / 3) {
+  const enough = hidden.reduce((sum, { text }) => sum + text.trim().length, 0) >= ENOUGH && Math.max(...heights) - Math.min(...heights) > height / 3;
+  // 계약서의 마지막 쪽처럼 글이 몇 줄뿐이어도, 나머지가 빈 종이면 그림이 없어도 된다.
+  if (scans.length && (enough || leaf.scan?.bare)) {
     lose('스캔한 그림은 빼고 읽어 둔 글자만 옮김');
-    return { ...leaf, ...dressed(leaf, leaf.words, lose), images: leaf.images.filter((image) => !scans.includes(image)), backs: [] };
+    return { ...leaf, ...dressed(leaf, leaf.words, lose), images: [...leaf.images.filter((image) => !scans.includes(image)), ...(leaf.scan?.missed ?? [])], backs: [] };
   }
-  if (hidden.length) lose('보이지 않게 넣은 글은 뺌');
+  if (hidden.length) lose(leaf.scan ? '글이 적고 다른 그림이 있어, 읽은 글은 빼고 쪽을 그림으로 옮김' : '보이지 않게 넣은 글은 뺌');
   if (!words.length && !leaf.images.length && leaf.unread) {
     const box = { x: 0, y: 0, w: width, h: height };
     lose('글자를 읽을 수 없어 그림으로만 옮김');
     return { ...leaf, words, rules: [], fills: [], art: [], backs: [{ ...box, ...(await leaf.shoot(box)) }] };
   }
   if (leaf.unread) lose('읽을 수 없는 글자는 뺌');
-  if (backs.length) lose(words.length ? '쪽 전체에 깔린 그림은 글 뒤에 둠' : '글자가 없어 그림으로만 옮김');
+  if (backs.length && !leaf.scan) lose(words.length ? '쪽 전체에 깔린 그림은 글 뒤에 둠' : '글자가 없어 그림으로만 옮김');
   return { ...leaf, ...dressed(leaf, words, lose), images: leaf.images.filter((image) => !backs.includes(image)), backs };
 }
 
@@ -372,7 +376,7 @@ function pictures(images: Image[], span: Span): Piece {
   const align = alignOf(row[0].x, Math.max(...row.map(({ x, w }) => x + w)), span, 12);
   const room = Math.min(1, (span.right - span.left) / row.reduce((sum, { w }) => sum + w, 0));
   const inline = row.map(({ w, h, data, type }): Inline => ({ kind: 'drawing', drawing: { kind: 'picture', width: w * room, height: h * room, data, type } }));
-  return { top, bottom, right: span.right, room: bottom - top, blocks: [{ kind: 'para', style: 0, para: { align }, look: { size: 10 }, inside: inline }] };
+  return { top, bottom, right: span.right, room: bottom - top, blocks: [{ kind: 'para', style: 0, para: { align }, look: { size: Math.min(10, Math.ceil((bottom - top) / 8)) }, inside: inline }] };
 }
 
 /** 한 단 안에서 표와 그림 사이사이에 글을 놓는다. */

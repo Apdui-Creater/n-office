@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PDFDocument, StandardFonts } from '@cantoo/pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { decode, findLines, spaced, type Photo } from '../src/ocr/read.ts';
+import { decode, findLines, inkOutside, isBlank, readLine, spaced, type Photo } from '../src/ocr/read.ts';
 import { findRules } from '../src/ocr/rules.ts';
 import { sizesOf } from '../src/ocr/scan.ts';
 import { drawHidden } from '../src/pdf/hidden.ts';
@@ -38,6 +38,19 @@ test('글자별 점수를 글로 바꾸고, 빠진 띄어쓰기를 그림에서 
   assert.equal(spaced(read, at, steps.length, line), '가나다 가나다');
 });
 
+test('뒤집힌 글을 억지로 읽은 것처럼 자신 없는 줄은 비운다', async () => {
+  const recognize = (score: number) => async () => ({ data: new Float32Array([0, score, 1 - score, 0]), dims: [1, 2, 2] });
+  const read = async (score: number) => (await readLine(photo(48, 48, []), { recognize: recognize(score), letters: ['', '가'] })).text;
+  assert.deepEqual([await read(0.6), await read(0.9)], ['', '가']);
+  assert.ok(isBlank(photo(48, 48, [])) && !isBlank(photo(48, 48, [[10, 10, 20, 20]])));
+});
+
+test('글 밖에 사진이 있는지 잰다', () => {
+  const line = { x: 10, y: 10, w: 80, h: 10 };
+  assert.equal(inkOutside(photo(100, 100, [[12, 12, 70, 6]]), [line]), 0);
+  assert.ok(Math.abs(inkOutside(photo(100, 100, [[12, 12, 70, 6], [20, 40, 50, 40]]), [line]) - 0.2) < 0.001);
+});
+
 test('표의 선만 찾고 짧은 획과 굵은 띠는 버린다', () => {
   const rules = findRules(photo(400, 300, [[20, 50, 360, 2], [20, 50, 2, 200], [100, 100, 30, 3], [20, 260, 360, 30]]), 70, 8);
   assert.deepEqual(rules.map(({ x1, y1, x2, y2 }) => (y1 === y2 ? 'flat' : x1 === x2 ? 'upright' : '')), ['flat', 'upright']);
@@ -53,7 +66,7 @@ test('읽은 글을 보이지 않게, 제자리에 얹는다', async () => {
   const doc = await PDFDocument.create();
   const page = doc.addPage([300, 400]);
   const font = await doc.embedFont(StandardFonts.Helvetica);
-  drawHidden(page, { readings: [{ text: 'Scanned line', x: 50, y: 100, w: 120, size: 14 }], rules: [], poor: false, tilt: 0, width: 300, height: 400 }, { font, known: new Set(font.getCharacterSet()), check: () => undefined });
+  drawHidden(page, { readings: [{ text: 'Scanned line', x: 50, y: 100, w: 120, size: 14 }], rules: [], missed: [], poor: false, bare: true, tilt: 0, width: 300, height: 400 }, { font, known: new Set(font.getCharacterSet()), check: () => undefined });
   const made = await getDocument({ data: await doc.save(), verbosity: 0, standardFontDataUrl: 'node_modules/pdfjs-dist/standard_fonts/' }).promise;
   const { items } = await (await made.getPage(1)).getTextContent();
   const [item] = items.filter((each) => 'str' in each && each.str.trim());
