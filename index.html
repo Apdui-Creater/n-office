@@ -36,6 +36,7 @@
         </span>
         <span id="photo-box" hidden>
           <button id="photo-edit" type="button" data-icon="edit" title="크기 조절, 자르기, 압축, 변환 등"><span>편집</span></button>
+          <button id="photo-pdf" type="button" data-icon="album" title="이 사진을 PDF로 만듭니다. 다른 사진을 더 묶을 수도 있습니다"><span>PDF로</span></button>
           <button id="photo-full" type="button" data-icon="full" title="전체 화면 (F5)"><span>전체 화면</span></button>
         </span>
         <button id="settings" type="button" data-icon="settings" title="환경 설정"><span>설정</span></button>
@@ -65,12 +66,12 @@
           </section>
           <section class="area-card" aria-labelledby="area-pdf">
             <h2 id="area-pdf">PDF 도구</h2>
-            <p>계약서와 별첨을 한 파일로 묶거나, 필요한 쪽만 뽑습니다.</p>
+            <p>계약서와 별첨, 사진을 한 파일로 묶거나 필요한 쪽만 뽑습니다.</p>
             <div id="pdf-cards" class="tool-grid"></div>
           </section>
           <section class="area-card" aria-labelledby="area-photo">
             <h2 id="area-photo">사진 도구</h2>
-            <p>사진 여러 장의 크기와 용량을 한꺼번에 줄입니다.</p>
+            <p>사진 여러 장의 크기, 용량, 이름을 한꺼번에 바꿉니다.</p>
             <div id="tool-cards" class="tool-grid"></div>
           </section>
         </div>
@@ -83,6 +84,7 @@
       <p id="photo-hint" hidden>← → 넘기기 · Space 저절로 넘기기 · Esc 끝내기</p>
       <section id="tools" class="bench" aria-label="사진 도구" hidden></section>
       <section id="pdf-tools" class="bench" aria-label="PDF 도구" hidden></section>
+      <section id="renamer" class="bench" aria-label="이름 한꺼번에 바꾸기" hidden></section>
     </main>
     <aside id="notes" aria-label="발표노트" hidden></aside>
     </div>

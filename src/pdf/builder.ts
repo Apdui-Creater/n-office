@@ -12,7 +12,7 @@ export class Builder {
   }
 
   async open(file: SourceFile): Promise<void> {
-    const answer = await this.ask({ open: file }, [file.data]);
+    const answer = await this.ask({ open: file }, Array.isArray(file.data) ? file.data.map(({ data }) => data) : [file.data]);
     if ('problem' in answer) throw new Error(answer.problem);
   }
 

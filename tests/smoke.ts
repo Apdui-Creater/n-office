@@ -1,7 +1,7 @@
 // 설치된 N-Vkit 로 시험 문서를 열어 보고, 창마다 끝까지 열렸는지 확인한다. Windows 에서만 돈다.
 // 화면을 들여다보는 포트는 windows.yml 이 WebView2 정책으로 열어 둔다.
 import { execFileSync, spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -200,6 +200,11 @@ async function pdfTools(): Promise<void> {
   await evaluate(target, `const size = document.querySelector('#pdf-tools .tool-options input'); size.value = '3'; size.dispatchEvent(new Event('input'))`);
   const split = await save(['쪽 시험_1-3쪽.pdf', '쪽 시험_4-5쪽.pdf']);
   check(split.map((pages) => pages.length).join() === '3,2', 'PDF 나누기', split);
+  await press(target, '그림으로 저장');
+  await evaluate(target, `document.querySelector('#pdf-tools .tool-result').textContent = ''; document.querySelector('#pdf-tools .tool-save').click()`);
+  await until('그림 저장', async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-result').textContent`)).includes('저장했습니다') || undefined);
+  const pictures = readdirSync(folder).filter((name) => name.endsWith('.jpg'));
+  check(pictures.length === 5 && pictures.every((name) => readFileSync(join(folder, name)).length > 5000), 'PDF 쪽을 그림으로', pictures);
   check(readFileSync(file).equals(original), 'PDF 원본은 그대로임');
   await evaluate(target, `document.querySelector('#pdf-tools .tool-back').click()`);
   await sleep(500);
@@ -268,6 +273,32 @@ async function photos(): Promise<void> {
   await until('탐색기', async () =>
     execFileSync('pwsh', ['-NoProfile', '-Command', '(New-Object -ComObject Shell.Application).Windows() | ForEach-Object LocationURL']).toString().includes(basename(folder)) || undefined);
   check(true, '저장한 폴더를 탐색기로 보여 줌');
+
+  // 1200×800 사진은 96dpi 로 900×600pt 다.
+  await evaluate(first, `document.querySelector('#tools .tool-back').click()`);
+  await evaluate(first, `document.getElementById('photo-pdf').click()`);
+  await until('사진 담기', async () => (await evaluate<boolean>(first, `!!document.querySelector('#pdf-tools .card canvas')`)) || undefined);
+  await press(first, '사진 크기대로');
+  await press(first, '없음');
+  await shoot(first, 'photo-pdf');
+  await evaluate(first, `document.querySelector('#pdf-tools .tool-save').click()`);
+  await until('사진 PDF 저장', async () => (await evaluate<string>(first, `document.querySelector('#pdf-tools .tool-result').textContent`)).includes('저장했습니다') || undefined);
+  const [album] = (await PDFDocument.load(readFileSync(join(folder, '1_변환.pdf')))).getPages();
+  check(album.getWidth() === 900 && album.getHeight() === 600, '사진을 PDF로', album.getWidth(), album.getHeight());
+  await evaluate(first, `document.querySelector('#pdf-tools .tool-back').click()`);
+
+  // 파일을 고르는 창은 자동으로 누를 수 없어, 보던 사진을 담고 다음 사진으로 넘어간 뒤 이름을 바꾼다.
+  const call = <T>(command: string, args: object) => evaluate<T>(first, `window.__TAURI_INTERNALS__.invoke('${command}', ${JSON.stringify(args)})`);
+  const [{ id, name }] = await call<{ id: number; name: string }[]>('open_bench', { kind: 'any', own: true });
+  const refused = await evaluate<string>(first, `window.__TAURI_INTERNALS__.invoke('rename_files', { changes: [[${id}, '새 이름']] }).catch((error) => error)`);
+  check(refused.includes('열려 있습니다') && existsSync(join(folder, name)), '보고 있는 파일의 이름은 바꾸지 않음', refused);
+  await call('go_to_image', { index: 1 });
+  const [{ modified }] = await call<{ modified: number }[]>('file_dates', { ids: [id] });
+  check(Math.abs(modified - statSync(join(folder, name)).mtimeMs) < 2, '파일을 고친 때');
+  const renamed = await call<[number, string][]>('rename_files', { changes: [[id, '새 이름']] });
+  check(renamed[0][1] === '새 이름.jpg' && existsSync(join(folder, '새 이름.jpg')) && !existsSync(join(folder, name)), '이름 바꾸기', renamed);
+  await call('undo_rename', {});
+  check(contents() === original, '이름 되돌리기');
 }
 
 mkdirSync('smoke-out', { recursive: true });

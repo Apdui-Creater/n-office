@@ -46,8 +46,6 @@ const LEVELS: [name: string, quality: number][] = [
   ['용량 우선', 0.45],
 ];
 
-const FIRST_ONLY = '첫 장면만 저장';
-
 /** 도구마다 고른 값. 도구를 바꿔도 남아 있다. */
 const start = () => ({
   percent: 50,
@@ -81,8 +79,10 @@ interface Entry {
   note: HTMLElement;
   crop?: Rect;
   hidden: Rect[];
-  /** 여러 장면이나 여러 쪽이 들어 있어 첫 것만 저장된다. */
-  many?: boolean;
+  /** 움직이는 사진이라 첫 장면만 저장된다. */
+  moving?: boolean;
+  /** 여러 쪽인 TIFF 의 쪽 수. 읽기 전에는 모른다. */
+  pages?: number;
   /** 자를 자리를 정하는 데 쓴다. 한 번이라도 보여 준 사진에만 있다. */
   size?: Size;
 }
@@ -262,10 +262,22 @@ export class Tools {
   }
 
   /** 원본 형식으로 저장할 수 없는 사진은 무엇으로 저장되는지 목록에서 미리 알려 준다. */
-  private noteFor({ file, many }: Entry): string {
+  private noteFor(entry: Entry): string {
+    const { file } = entry;
     const own = file.name.split('.').pop()!.toLowerCase().replace(/^(jpeg|jfif)$/, 'jpg');
     const made = kindFor(own, this.outputFor().kind);
-    return [bytes(file.size), own === made ? '' : `${made === 'webp' ? 'WebP' : made.toUpperCase()}로 저장`, many ? FIRST_ONLY : ''].filter(Boolean).join(' · ');
+    return [bytes(file.size), own === made ? '' : `${made === 'webp' ? 'WebP' : made.toUpperCase()}로 저장`, this.partNote(entry)].filter(Boolean).join(' · ');
+  }
+
+  /** 여러 쪽인 사진은 쪽마다 저장한다. 자리를 정하는 도구는 첫 쪽만 보고 정하므로 첫 쪽만 저장한다. */
+  private partNote({ moving, pages = 1 }: Entry): string {
+    if (moving) return '첫 장면만 저장';
+    if (pages < 2) return '';
+    return this.pagesOf(pages) > 1 ? `${pages}쪽 모두 저장` : `${pages}쪽 중 첫 쪽만 저장`;
+  }
+
+  private pagesOf(pages = 1): number {
+    return this.tool === 'crop' || this.tool === 'hide' ? 1 : pages;
   }
 
   private labelNotes(): void {
@@ -343,7 +355,8 @@ export class Tools {
     const seen = new Uint8Array(data);
     const kind = detectImage(seen);
     if (!kind) throw new DocumentError('사진이 아닙니다', '');
-    entry.many = kind === 'tiff' ? tiffPages(data) > 1 : isMoving(seen, kind);
+    entry.moving = isMoving(seen, kind);
+    entry.pages = kind === 'tiff' ? tiffPages(data) : 1;
     return { blob: new Blob([data]), kind };
   }
 
@@ -403,7 +416,7 @@ export class Tools {
   private describe(entry: Entry, made: Extract<Answer, { blob: Blob }>): string {
     const { size } = entry.file;
     const less = this.tool === 'compress' ? (made.blob.size < size ? ` (${Math.round((1 - made.blob.size / size) * 100)}% 줄어듦)` : ' (더 줄지 않음)') : '';
-    return `${made.width} × ${made.height} · ${made.kind.toUpperCase()} · ${bytes(size)} → ${bytes(made.blob.size)}${less}${entry.many ? ` · ${FIRST_ONLY}` : ''}`;
+    return `${made.width} × ${made.height} · ${made.kind.toUpperCase()} · ${bytes(size)} → ${bytes(made.blob.size)}${less}${this.partNote(entry) && ` · ${this.partNote(entry)}`}`;
   }
 
   /** 그림과 똑같은 크기의 틀에 네모 그리는 판을 덮는다. */
@@ -463,7 +476,7 @@ export class Tools {
         entry.note.textContent = await this.saveOne(entry, output, job.signal);
         entry.note.classList.add('done');
         saved++;
-        if (entry.many) firstOnly++;
+        if (entry.moving || this.pagesOf(entry.pages) < (entry.pages ?? 1)) firstOnly++;
       } catch (error) {
         if (job.signal.aborted) break;
         if (!(error instanceof DocumentError)) console.error(error);
@@ -479,7 +492,7 @@ export class Tools {
     this.choose(this.tool);
     const parts = [saved ? `${saved}장을 새 파일로 저장했습니다.` : '저장한 사진이 없습니다.'];
     if (skipped) parts.push(`${skipped}장은 저장하지 않았습니다. 까닭은 목록에 적었습니다.`);
-    if (firstOnly) parts.push(`움직이거나 여러 쪽인 사진 ${firstOnly}장은 첫 장면만 저장했습니다.`);
+    if (firstOnly) parts.push(`움직이거나 여러 쪽인 사진 ${firstOnly}장은 첫 장면이나 첫 쪽만 저장했습니다.`);
     if (stopped) parts.push('나머지는 그만두었습니다.');
     this.result.replaceChildren(parts.join(' '));
     if (saved) this.result.append(' ', button('폴더에서 보기', () => void showSaved().catch(console.error)));
@@ -496,19 +509,36 @@ export class Tools {
     }
     const edit = this.editFor(entry);
     if (typeof edit === 'string') throw new DocumentError(edit, '');
+    const count = this.pagesOf(entry.pages);
+    if (count > 1) return this.savePages(entry, blob, kind, edit, output, count, signal);
     const made = await this.saver.run(blob, kind, edit, output);
     if ('problem' in made) throw new DocumentError(made.problem, '');
     // 압축했는데 도리어 커지면 남길 까닭이 없다.
     if (this.tool === 'compress' && made.blob.size >= entry.file.size && made.kind === kindFor(kind, undefined)) {
       throw new DocumentError('이미 충분히 작아 저장하지 않음', '');
     }
+    const name = await this.write(entry, made, signal);
+    return [name, bytes(made.blob.size), this.partNote(entry)].filter(Boolean).join(' · ');
+  }
+
+  private async savePages(entry: Entry, blob: Blob, kind: ImageKind, edit: Edit, output: Output, count: number, signal: AbortSignal): Promise<string> {
+    let first = '';
+    for (let page = 0; page < count; page++) {
+      const made = await this.saver.run(blob, kind, edit, output, page);
+      if ('problem' in made) throw new DocumentError(`${page + 1}쪽: ${made.problem}`, '');
+      const name = await this.write(entry, made, signal, page + 1);
+      first ||= name;
+    }
+    return `${first} 등 ${count}쪽`;
+  }
+
+  private async write(entry: Entry, made: Extract<Answer, { blob: Blob }>, signal: AbortSignal, page?: number): Promise<string> {
     const data = await made.blob.arrayBuffer();
     signal.throwIfAborted();
-    const name = await saveImage(entry.file.id, this.tool, made.kind, data).catch((error) => {
+    return saveImage(entry.file.id, this.tool, made.kind, data, page ? { page: String(page) } : {}).catch((error) => {
       console.error(error);
       throw new DocumentError('이 폴더에 저장할 수 없음', '');
     });
-    return `${name} · ${bytes(made.blob.size)}${entry.many ? ` · ${FIRST_ONLY}` : ''}`;
   }
 
   private drawPanel(): void {

@@ -1,3 +1,5 @@
+import type { Paper } from './paper.ts';
+import { photoPdf, type PhotoPage } from './photos.ts';
 import { assemble, openSource, type Loss, type PageRef, type Source } from './assemble.ts';
 
 export interface SourceFile {
@@ -6,7 +8,9 @@ export interface SourceFile {
   password: string;
   /** 화면에서 센 쪽 수. 다르면 그사이 파일이 바뀐 것이다. */
   pages: number;
-  data: ArrayBuffer;
+  /** PDF 의 내용, 또는 한 쪽씩 만들 사진 */
+  data: ArrayBuffer | PhotoPage[];
+  paper: Paper;
 }
 
 export type Job = { open: SourceFile } | { make: PageRef[] };
@@ -17,12 +21,12 @@ const sources: Source[] = [];
 
 async function run(job: Job): Promise<Answer> {
   if ('open' in job) {
-    const { id, name, password, pages, data } = job.open;
+    const { id, name, password, pages, data, paper } = job.open;
     try {
-      sources[id] = await openSource(data, name, password);
+      sources[id] = await openSource(Array.isArray(data) ? await photoPdf(data, paper) : data, name, password);
     } catch (error) {
       console.error(error);
-      return { problem: `${name}: 손상됐거나 지원하지 않는 방식으로 만든 PDF입니다` };
+      return { problem: `${name}: 손상됐거나 지원하지 않는 방식으로 만든 파일입니다` };
     }
     if (sources[id].doc.getPageCount() !== pages) return { problem: `${name}: 쪽 수가 맞지 않습니다. 파일을 빼고 다시 추가해 주세요` };
     return { opened: true };

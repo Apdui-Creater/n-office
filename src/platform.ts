@@ -240,7 +240,7 @@ export interface ImageFile {
 }
 
 /** 도구를 연다. `own` 이면 이 창에 떠 있는 파일을 담아 준다. */
-export const openBench = async (kind: 'photo' | 'pdf', own: boolean): Promise<ImageFile[]> => (isTauri() ? invoke('open_bench', { kind, own }) : []);
+export const openBench = async (kind: 'photo' | 'pdf' | 'any', own: boolean): Promise<ImageFile[]> => (isTauri() ? invoke('open_bench', { kind, own }) : []);
 export const closeBench = async (): Promise<void> => (isTauri() ? invoke('close_bench') : undefined);
 export const pickImages = (folder: boolean): Promise<void> => invoke('pick_images', { folder });
 export const removeImage = (id: number): Promise<void> => invoke('remove_image', { id });
@@ -248,11 +248,25 @@ export const readImage = (id: number): Promise<ArrayBuffer> => invoke('read_imag
 /** 고른 폴더. 고른 적이 없으면 null 이고 원본과 같은 폴더에 저장한다. */
 export const chooseOutput = (): Promise<string | null> => invoke('choose_output');
 /** 원본은 그대로 두고 새 파일로 저장한 뒤 그 이름을 돌려준다. */
-export const saveImage = (id: number, tool: string, kind: string, data: ArrayBuffer): Promise<string> =>
-  invoke('save_image', data, { headers: { id: String(id), tool, kind } });
-/** 나눈 PDF 는 이름 뒤에 쪽 번호가 붙는다. */
-export const savePdf = (id: number, tool: string, data: ArrayBuffer, range?: [number, number]): Promise<string> =>
-  invoke('save_image', data, { headers: { id: String(id), tool, kind: 'pdf', ...(range && { from: String(range[0]), to: String(range[1]) }) } });
+export const saveImage = (id: number, tool: string, kind: string, data: ArrayBuffer, pages: SavedPages = {}): Promise<string> =>
+  invoke('save_image', data, { headers: { id: String(id), tool, kind, ...pages } });
+/** 이름 뒤에 붙일 쪽 번호. from 과 to 는 도구 이름 대신, page 는 도구 이름 뒤에 붙는다. */
+export type SavedPages = { from: string; to: string } | { page: string } | {};
+/** 새 폴더를 만들어, 끝낼 때까지 저장하는 것을 모두 거기에 담는다. 폴더 이름을 돌려준다. */
+export const startBatch = (id: number, tool: string): Promise<string> => invoke('start_batch', { id, tool });
+export const endBatch = (): Promise<void> => invoke('end_batch');
+
+export interface FileDates {
+  id: number;
+  /** 고친 때. 1970년부터의 밀리초 */
+  modified: number | null;
+  /** 찍은 때. "2026-12-22 13:40:51" */
+  taken: string | null;
+}
+export const fileDates = (ids: number[]): Promise<FileDates[]> => invoke('file_dates', { ids });
+/** 확장자는 두고 이름만 바꾼다. 하나라도 안 되면 모두 그대로 두고 까닭을 던진다. */
+export const renameFiles = (changes: [id: number, stem: string][]): Promise<[id: number, name: string][]> => invoke('rename_files', { changes });
+export const undoRename = (): Promise<[id: number, name: string][]> => invoke('undo_rename');
 export const showSaved = (): Promise<void> => invoke('show_saved');
 
 /** 고르거나 끌어다 놓아 도구에 더해진 사진 */

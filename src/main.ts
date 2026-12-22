@@ -37,6 +37,7 @@ import {
 import { Organizer, PDF_TOOLS, type PdfTool } from './pdf/organizer.ts';
 import { applyListSize, prefs, savePrefs } from './prefs.ts';
 import { showRecent } from './recent.ts';
+import { Renamer } from './rename/renamer.ts';
 import { showSettings } from './settings.ts';
 import { Show, type Source } from './show.ts';
 import { Side } from './side.ts';
@@ -69,10 +70,10 @@ function jump({ page, query }: Jump): void {
   side.search.find(query, page);
 }
 
-type Part = 'start' | 'message' | 'pages' | 'photo' | 'tools' | 'pdf-tools';
+type Part = 'start' | 'message' | 'pages' | 'photo' | 'tools' | 'pdf-tools' | 'renamer';
 
 function showPart(part: Part): void {
-  for (const id of ['start', 'message', 'pages', 'photo', 'tools', 'pdf-tools']) $(id).hidden = id !== part;
+  for (const id of ['start', 'message', 'pages', 'photo', 'tools', 'pdf-tools', 'renamer']) $(id).hidden = id !== part;
   $('tool-box').hidden = $('side-toggle').hidden = $('show-start').hidden = $('fit-width').hidden = part !== 'pages';
   $('page-box').hidden = $('zoom-box').hidden = part !== 'pages' && part !== 'photo';
   $('photo-box').hidden = part !== 'photo';
@@ -275,20 +276,32 @@ tools.onClose = () => {
 
 const organizer = new Organizer($('pdf-tools'));
 
-/** 문서를 보다가 열었으면 닫을 때 보던 쪽과 아래 안내로 돌아간다. */
+/** 문서나 사진을 보다가 열었으면 닫을 때 보던 자리와 아래 안내로 돌아간다. */
 function openPdfTools(tool: PdfTool): void {
-  const own = document.body.dataset.part === 'pages';
+  void fillWithPhoto(false);
+  const { part } = document.body.dataset;
+  const own = part === 'pages' || part === 'photo';
   const notes = [...status.childNodes];
   status.replaceChildren();
-  if (own) view?.leave();
+  if (part === 'pages') view?.leave();
   showPart('pdf-tools');
   organizer.onClose = () => {
-    showPart(own ? 'pages' : 'start');
+    showPart(own ? part : 'start');
     if (!own) return;
     status.replaceChildren(...notes);
-    view?.comeBack();
+    if (part === 'pages') view?.comeBack();
+    else photo.fit();
   };
   void organizer.show(tool, own, own ? source?.password : '').catch(console.error);
+}
+
+const renamer = new Renamer($('renamer'));
+renamer.onClose = () => showPart('start');
+
+function openRenamer(): void {
+  status.replaceChildren();
+  showPart('renamer');
+  void renamer.show().catch(console.error);
 }
 
 /** 시작 화면에서 발표할 파일을 골랐으면, 그 문서가 열린 뒤 발표를 시작한다. */
@@ -302,6 +315,7 @@ async function pickToPresent(): Promise<void> {
 async function load(): Promise<void> {
   if (tools.open) await tools.close();
   if (organizer.open) await organizer.close();
+  if (renamer.open) await renamer.close();
   const present = presentNext;
   presentNext = false;
   const name = await documentName();
@@ -485,6 +499,7 @@ $('zoom-out').onclick = () => place ? photo.zoom(photo.scale / 1.25) : view?.set
 $('fit-width').onclick = () => view?.setFit('width');
 $('fit-page').onclick = () => place ? photo.fit() : view?.setFit('page');
 $('photo-edit').onclick = () => openTools('resize');
+$('photo-pdf').onclick = () => openPdfTools('album');
 $('pdf-edit').onclick = () => openPdfTools('arrange');
 $('present-big').onclick = () => void pickToPresent().catch(console.error);
 $('photo-full').onclick = () => void fillWithPhoto(!filled);
@@ -565,7 +580,7 @@ window.addEventListener('keydown', (event) => {
     else library.focus();
     return;
   }
-  if (tools.open || organizer.open) return;
+  if (tools.open || organizer.open || renamer.open) return;
   if (place) return photoKey(event);
   if (!view || !side) return;
   if (event.ctrlKey && event.key.toLowerCase() === 'f') {
@@ -611,7 +626,7 @@ onCleared(() => {
 onCloseAsked(() => void show?.askClose());
 drawIcons(document);
 $('formats').append(...['hwp', 'hwpx', 'pptx', 'pdf', 'docx', 'jpg'].map((kind) => fileIcon(`.${kind}`)));
-$('tool-cards').append(...toolCards(TOOLS, openTools));
+$('tool-cards').append(...toolCards(TOOLS, openTools), ...toolCards([{ tool: 'rename', name: '이름 바꾸기', what: '사진과 문서의 이름을 한꺼번에 바꿉니다' }], openRenamer));
 $('pdf-cards').append(...toolCards(PDF_TOOLS, openPdfTools));
 drawIcons($('start'));
 applyListSize();

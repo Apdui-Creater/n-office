@@ -6,6 +6,7 @@ mod index;
 mod library;
 mod notes;
 mod recent;
+mod rename;
 mod show;
 mod store;
 
@@ -410,6 +411,11 @@ fn main() {
             images::choose_output,
             images::save_image,
             images::show_saved,
+            images::start_batch,
+            images::end_batch,
+            images::file_dates,
+            images::rename_files,
+            images::undo_rename,
             show::screens,
             show::place_show,
             show::end_show,

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { degrees, PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFString, StandardFonts } from '@cantoo/pdf-lib';
+import { degrees, PDFDocument, PDFHexString, PDFInvalidObject, PDFName, PDFNumber, PDFOperator, PDFOperatorNames, PDFRawStream, PDFRef, PDFString, StandardFonts } from '@cantoo/pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { assemble, openSource, type PageRef } from '../src/pdf/assemble.ts';
 import { every, moved, ranges } from '../src/pdf/order.ts';
+import { place } from '../src/pdf/paper.ts';
+import { orientationOf, photoPdf } from '../src/pdf/photos.ts';
 
 /** 쪽마다 "이름 번호" 라고 적힌 PDF. 모든 쪽에 다음 쪽으로 가는 링크와 양식 칸이 있다. */
 async function sample(name: string, count: number, turn = 0): Promise<ArrayBuffer> {
@@ -170,4 +172,46 @@ test('고른 것은 순서를 지킨 채 함께 옮겨진다', () => {
   assert.equal(move('BE', 6), 'ACDFBE');
   assert.equal(move('BE', 3), 'ACBEDF');
   assert.equal(move('B', 1), 'ABCDEF');
+});
+
+test('규칙에 어긋난 글꼴 정보도 가리키는 번호를 고쳐 옮긴다', async () => {
+  const doc = await PDFDocument.create();
+  for (let i = 0; i < 5; i++) doc.addPage([200, 200]);
+  const page = doc.addPage([200, 200]);
+  const target = doc.context.register(PDFString.of('target'));
+  const broken = doc.context.nextRef();
+  const text = `<</Type /Font /BaseFont /A+Arial,Unicode MS /Next ${target.toString()} /Width 1.5 >>`;
+  doc.context.assign(broken, PDFInvalidObject.of(new TextEncoder().encode(text)));
+  page.node.setFontDictionary(PDFName.of('F9'), broken);
+  page.pushOperators(PDFOperator.of(PDFOperatorNames.SetFontAndSize, [PDFName.of('F9'), PDFNumber.of(12)]));
+  const made = await make([['a', (await doc.save({ useObjectStreams: false })).slice().buffer]], [[0, 5]]);
+  const out = Buffer.from(made.data).toString('latin1');
+  const [, number] = out.match(/Arial,Unicode MS \/Next (\d+) 0 R \/Width 1.5/) ?? [];
+  assert.ok(number && number !== String(target.objectNumber));
+  const found = (await PDFDocument.load(made.data)).context.lookup(PDFRef.of(Number(number)));
+  assert.ok(found instanceof PDFString && found.asString() === 'target');
+});
+
+test('사진을 용지에 놓는다', () => {
+  const photo = { width: 960, height: 480 };
+  const own = place(photo, { size: 'photo', way: 'auto', margin: 0 });
+  assert.deepEqual([own.width, own.height, own.w, own.h], [720, 360, 720, 360]);
+  const a4 = place(photo, { size: 'a4', way: 'auto', margin: 10 });
+  assert.ok(a4.width > a4.height && Math.abs(a4.x - 28.35) < 0.1 && Math.abs(a4.w / a4.h - 2) < 1e-9);
+  assert.ok(place(photo, { size: 'a4', way: 'tall', margin: 0 }).height > 800);
+  assert.ok(place({ width: 40000, height: 10 }, { size: 'photo', way: 'auto', margin: 20 }).width <= 14400);
+});
+
+test('휴대폰으로 돌려 찍은 사진을 다시 압축하지 않고 PDF 로 만든다', async () => {
+  const jpg = readFileSync('tests/fixtures/photos/2 세로.jpg');
+  const png = readFileSync('tests/fixtures/photos/10 투명.png');
+  const way = orientationOf(jpg);
+  assert.ok(way > 1);
+  const bytes = (file: Buffer) => file.buffer.slice(file.byteOffset, file.byteOffset + file.length) as ArrayBuffer;
+  const album = await photoPdf([{ data: bytes(jpg), kind: 'jpg', size: { width: 800, height: 1200 } }, { data: bytes(png), kind: 'png', size: { width: 100, height: 100 } }], { size: 'photo', way: 'auto', margin: 0 });
+  const made = await make([['album', album]], [[0, 1], [0, 0]]);
+  assert.ok(Buffer.from(made.data).includes(jpg.subarray(2)));
+  const doc = await PDFDocument.load(made.data);
+  assert.deepEqual(doc.getPages().map((page) => Math.round(page.getWidth())), [75, 600]);
+  assert.equal(orientationOf(new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0, 20, 0x45, 0x78, 0x69, 0x66])), 1);
 });

@@ -1,0 +1,29 @@
+import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { MAX_AREA, MAX_SIDE } from '../images/edit.ts';
+
+export type Picture = 'jpg' | 'png';
+
+/** 쪽 하나를 그림으로. 너무 큰 쪽은 그릴 수 있는 크기까지 줄인다. */
+export async function pictureOf(doc: PDFDocumentProxy, index: number, turns: number, kind: Picture, dpi: number, signal: AbortSignal): Promise<ArrayBuffer> {
+  const page = await doc.getPage(index + 1);
+  signal.throwIfAborted();
+  const rotation = (page.rotate + turns * 90) % 360;
+  const { width, height } = page.getViewport({ scale: 1, rotation });
+  const scale = Math.min(dpi / 72, MAX_SIDE / Math.max(width, height), Math.sqrt(MAX_AREA / (width * height)));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.floor(width * scale));
+  canvas.height = Math.max(1, Math.floor(height * scale));
+  const task = page.render({ canvas, viewport: page.getViewport({ scale, rotation }) });
+  const stop = () => task.cancel();
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    await task.promise;
+    const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, kind === 'jpg' ? 'image/jpeg' : 'image/png', 0.92));
+    if (!blob) throw new Error('쪽이 너무 커서 그림으로 만들지 못했습니다');
+    return await blob.arrayBuffer();
+  } finally {
+    signal.removeEventListener('abort', stop);
+    page.cleanup();
+    canvas.width = canvas.height = 0; // 큰 그림이 치워지기를 기다리지 않고 바로 놓는다
+  }
+}

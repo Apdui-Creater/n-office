@@ -1,5 +1,5 @@
 import {
-  decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNull, PDFNumber, PDFPageLeaf, PDFRawStream, PDFRef, PDFStream, PDFString,
+  decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFHexString, PDFInvalidObject, PDFName, PDFNull, PDFNumber, PDFPageLeaf, PDFRawStream, PDFRef, PDFStream, PDFString,
   type PDFContext, type PDFObject,
 } from '@cantoo/pdf-lib';
 
@@ -416,7 +416,18 @@ class Part {
       for (const entry of value.asArray()) if (!(entry instanceof PDFRef && this.skipped.has(entry))) made.push(this.copy(entry));
       return made;
     }
+    if (value instanceof PDFInvalidObject) return this.repoint(value);
     return value.clone();
+  }
+
+  /** 규칙에 어긋나 읽지 못한 것도 뷰어는 알아서 읽는다. 적힌 그대로 옮기되 가리키는 번호만 새 파일의 것으로 바꾼다. */
+  private repoint(value: PDFInvalidObject): PDFObject {
+    const data = new Uint8Array(value.sizeInBytes());
+    value.copyBytesInto(data, 0);
+    let text = '';
+    for (const byte of data) text += String.fromCharCode(byte);
+    text = text.replace(/(?<![\d.])(\d+)\s+(\d+)\s+R(?![A-Za-z\d])/g, (_, number, generation) => String(this.move(PDFRef.of(Number(number), Number(generation)))));
+    return PDFInvalidObject.of(Uint8Array.from(text, (letter) => letter.charCodeAt(0)));
   }
 
   /** 그림이나 글꼴이 가진 목록도 쪽처럼 쓰는 것만 옮긴다. */

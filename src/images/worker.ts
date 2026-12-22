@@ -8,13 +8,13 @@ export class Editor {
   private last: Promise<unknown> = Promise.resolve();
   private stopped = new AbortController();
 
-  run(file: Blob, from: ImageKind, edit: Edit, output: Output): Promise<Answer> {
+  run(file: Blob, from: ImageKind, edit: Edit, output: Output, page = 0): Promise<Answer> {
     const { signal } = this.stopped;
     const next = this.last.then(async () => {
       signal.throwIfAborted();
       const source = from === 'svg' ? await drawSvg(file) : file;
       signal.throwIfAborted();
-      return this.ask({ source, from, edit, output }, signal);
+      return this.ask({ source, from, page, edit, output }, signal);
     });
     this.last = next.catch(() => undefined);
     return next;

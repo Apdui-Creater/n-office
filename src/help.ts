@@ -37,6 +37,7 @@ const KEYS: [group: string, keys: [key: string, what: string][]][] = [
       ['Ctrl+Z', '되돌리기'],
     ],
   ],
+  ['이름 바꾸기', [['Ctrl+Z', '방금 바꾼 이름 되돌리기']]],
   [
     '발표',
     [

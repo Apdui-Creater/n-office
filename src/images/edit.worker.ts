@@ -1,5 +1,5 @@
 import UPNG from 'upng-js';
-import { canDraw, kindFor, markSpots, pixels, resized, turned, type Edit, type Kind, type Mark, type Output, type Rect } from './edit.ts';
+import { canDraw, kindFor, markSpots, pixels, resized, turned, type Edit, type Kind, type Mark, type Output, type Rect, type Size } from './edit.ts';
 import { Tiff } from './tiff.ts';
 
 export interface Job {
@@ -7,11 +7,13 @@ export interface Job {
   source: Blob | ImageBitmap;
   /** 원본 형식 */
   from: string;
+  /** 여러 쪽인 TIFF 에서 쓸 쪽. 0부터 */
+  page?: number;
   edit: Edit;
   output: Output;
 }
 
-export type Answer = { blob: Blob; kind: Kind; width: number; height: number } | { problem: string };
+export type Answer = { blob: Blob; kind: Kind; width: number; height: number; natural: Size; pages: number } | { problem: string };
 
 /** 사용자에게 그대로 보여 줄 수 있는 실패 */
 class Problem extends Error {}
@@ -27,10 +29,11 @@ function canvasOf(width: number, height: number): [OffscreenCanvas, OffscreenCan
 }
 
 /** 휴대폰 사진은 돌려 찍은 방향이 파일에 따로 적혀 있다. 화면에 보이는 방향으로 푼다. */
-async function decode({ source, from }: Job): Promise<ImageBitmap> {
-  if (source instanceof ImageBitmap) return source;
-  if (from === 'tiff') return new Tiff(await source.arrayBuffer()).decode(0);
-  return createImageBitmap(source, { imageOrientation: 'from-image' });
+async function decode({ source, from, page = 0 }: Job): Promise<[image: ImageBitmap, pages: number]> {
+  if (source instanceof ImageBitmap) return [source, 1];
+  if (from !== 'tiff') return [await createImageBitmap(source, { imageOrientation: 'from-image' }), 1];
+  const tiff = new Tiff(await source.arrayBuffer());
+  return [await tiff.decode(page), tiff.count];
 }
 
 function layOut(image: ImageBitmap, { turns = 0, flipX, flipY, crop, resize, tone }: Edit): [OffscreenCanvas, OffscreenCanvasRenderingContext2D] {
@@ -142,10 +145,11 @@ async function fit(canvas: OffscreenCanvas, kind: Kind, maxBytes: number): Promi
 
 async function run(job: Job): Promise<Answer> {
   const { edit, output, from } = job;
-  const image = await decode(job).catch(() => {
+  const [image, pages] = await decode(job).catch(() => {
     throw new Problem('사진을 읽을 수 없습니다');
   });
   const [canvas, pen] = layOut(image, edit);
+  const natural = { width: image.width, height: image.height };
   image.close();
   if (edit.hide) hide(canvas, pen, edit.hide.areas, edit.hide.how);
   if (edit.mark) await mark(canvas, pen, edit.mark);
@@ -154,7 +158,7 @@ async function run(job: Job): Promise<Answer> {
   const [blob, made] = output.maxBytes
     ? await fit(canvas, kind, output.maxBytes)
     : [await write(canvas, kind, output.quality, output.squeeze), canvas];
-  return { blob, kind, width: made.width, height: made.height };
+  return { blob, kind, width: made.width, height: made.height, natural, pages };
 }
 
 self.onmessage = async ({ data }: MessageEvent<Job>) => {
