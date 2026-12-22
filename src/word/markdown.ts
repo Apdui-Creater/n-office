@@ -3,6 +3,8 @@ import { texOf } from './tex.ts';
 
 /** 제목 단계가 없는 문서에서 제목으로 볼 만한 길이 */
 const TITLE = 50;
+/** 목록이 되는 번호 */
+const ITEM = /^\d{1,9}[.)](?=\s|$)/;
 const LINK = /^(?:https?|mailto):/i;
 
 export function writeMarkdown(writing: Writing): { text: string; notes: string[] } {
@@ -12,8 +14,8 @@ export function writeMarkdown(writing: Writing): { text: string; notes: string[]
 class Writer {
   private writing: Writing;
   private counts = new Map<number, number[]>();
-  /** 이어지는 번호 목록의 바깥쪽 단계들. 안쪽 단계는 바깥 번호의 폭만큼 들여 쓴다. */
-  private nest: { level: number; width: number }[] = [];
+  /** 지금 이어지고 있는 목록의 바깥쪽부터 안쪽까지, 단계마다 마지막 항목. 안쪽은 바깥 표시의 폭만큼 들여 쓴다. */
+  private nest: { level: number; mark: string }[] = [];
   private footnotes: string[] = [];
   private pictures = 0;
   private merged = 0;
@@ -61,54 +63,88 @@ class Writer {
         parts.push(this.table(block));
         continue;
       }
-      const { text, list, apart } = this.para(block);
+      const { text, tight } = this.para(block);
       if (text) {
-        if (list && listed) parts.push(`${parts.pop()}\n${text}`);
+        if (tight && listed) parts.push(`${parts.pop()}\n${text}`);
         else parts.push(text);
-        listed = list;
+        listed = tight !== undefined;
       }
-      if (apart.length) {
-        parts.push(...apart);
+      for (const inner of boxesIn(block.inside)) {
+        parts.push(...this.boxed(inner));
         listed = false;
       }
     }
     return parts.filter(Boolean);
   }
 
-  private para(para: Para): { text: string; list: boolean; apart: string[] } {
+  /** 글상자나 네모 안의 글. 바깥의 목록과 이어지지 않는다. */
+  private boxed(blocks: Block[]): string[] {
+    this.nest = [];
+    const parts = this.blocks(blocks);
+    this.nest = [];
+    return parts;
+  }
+
+  /** tight 는 자동 번호가 붙은 문단에만 있고, 앞 항목에 빈 줄 없이 붙여도 되는지를 뜻한다. */
+  private para(para: Para): { text: string; tight?: boolean } {
     const { inside, para: look } = para;
-    const apart = boxesIn(inside).flatMap((blocks) => this.blocks(blocks));
     const words = plain([para]);
     const label = look.list && words ? this.number(look.list) : undefined;
     const rank = words ? this.rank(para, words) : 0;
     if (rank) {
       this.nest = [];
-      const text = this.inline(inside, true).replace(/\s*\n\s*/g, ' ').trim();
-      return { text: `${'#'.repeat(rank)} ${label && !label.bullet ? `${escape(label.text)} ` : ''}${text}`, list: false, apart };
+      const text = this.inline(inside, true).replace(/\s*\n\s*/g, ' ').trim().replace(/(^|\s)(#+)$/, '$1\\$2');
+      return { text: `${'#'.repeat(rank)} ${label && !label.bullet ? `${escape(label.text)} ` : ''}${text}` };
     }
-    const text = this.inline(inside).trim();
-    if (!text) return { text: '', list: false, apart };
-    const mark = label && (label.bullet ? '-' : /^\d{1,9}[.)]$/.test(label.text) ? label.text : '');
+    const [first, ...rest] = this.inline(inside).split('\n').map((each) => each.trim()).filter(Boolean);
+    if (!first) return { text: '' };
+    const lines = (start: string, indent = '') => [start, ...rest.map((each) => indent + guard(each))].join('\\\n');
+    if (label && (label.bullet || ITEM.test(`${label.text} `))) {
+      const mark = label.bullet ? '-' : label.text;
+      const { indent, fits, opens } = this.enter(mark, look.list!.level);
+      if (fits) return { text: lines(`${indent}${mark} ${guard(first)}`, indent + ' '.repeat(mark.length + 1)), tight: !(opens && indent && !/^(?:-|1.)$/.test(mark)) };
+      return { text: lines(`${guard(`${mark} `)}${first}`) };
+    }
+    if (label) {
+      this.nest = [];
+      return { text: lines(`${escape(label.text)} ${first}`) };
+    }
+    // 번호를 글로 쓴 문단도 Markdown 에서는 목록이 된다.
+    const start = opening(first);
+    const mark = /^-(?= )/.exec(start)?.[0] ?? ITEM.exec(start)?.[0];
     if (!mark) {
       this.nest = [];
-      return { text: `${label ? `${escape(label.text)} ` : ''}${label ? text : opening(text)}`.replace(/\n/g, '\\\n'), list: false, apart };
+      return { text: lines(start) };
     }
-    const { level } = look.list!;
-    while (this.nest.length && this.nest.at(-1)!.level >= level) this.nest.pop();
-    const indent = ' '.repeat(this.nest.reduce((sum, { width }) => sum + width, 0));
-    this.nest.push({ level, width: mark.length + 1 });
-    return { text: `${indent}${mark} ${text.replace(/\n/g, `\\\n${indent}${' '.repeat(mark.length + 1)}`)}`, list: true, apart };
+    return this.enter(mark, 0).fits ? { text: lines(start, ' '.repeat(mark.length + 1)) } : { text: lines(guard(start)) };
+  }
+
+  /**
+   * 목록에 한 줄을 더한다. Markdown 은 한 목록의 첫 번호만 쓰고 나머지는 하나씩 늘려 보여 주므로,
+   * 앞 번호에 이어지지 않는 번호(fits 가 아님)는 목록이 아니라 글로 적어야 한다.
+   */
+  private enter(mark: string, level: number): { indent: string; fits: boolean; opens: boolean } {
+    let before: (typeof this.nest)[0] | undefined;
+    while (this.nest.length && this.nest.at(-1)!.level >= level) before = this.nest.pop();
+    const same = !!before && before.mark.at(-1) === mark.at(-1);
+    if (same && mark !== '-' && parseInt(mark) !== parseInt(before!.mark) + 1) {
+      this.nest = [];
+      return { indent: '', fits: false, opens: false };
+    }
+    const indent = ' '.repeat(this.nest.reduce((sum, { mark }) => sum + mark.length + 1, 0));
+    this.nest.push({ level, mark });
+    return { indent, fits: true, opens: !same };
   }
 
   private number({ id, level }: { id: number; level: number }): { text: string; bullet: boolean } | undefined {
     const levels = this.writing.lists[id];
     const own = levels?.[level];
     if (!own) return undefined;
-    if (own.format === 'bullet') return { text: own.text, bullet: true };
     const counts = this.counts.get(id) ?? [];
     this.counts.set(id, counts);
     counts.length = Math.min(counts.length, level + 1);
     counts[level] = (counts[level] ?? own.start - 1) + 1;
+    if (own.format === 'bullet') return { text: own.text, bullet: true };
     const text = own.text.replace(/%(\d)/g, (_, at) => numeral(levels[at - 1] ?? own, counts[at - 1] ?? levels[at - 1]?.start ?? 1));
     return { text: text.trim(), bullet: false };
   }
@@ -159,9 +195,7 @@ class Writer {
       } else if (each.kind === 'note') {
         const at = this.footnotes.length + 1;
         this.footnotes.push('');
-        const nest = this.nest;
-        this.footnotes[at - 1] = `[^${at}]: ${this.flat(each.blocks, ' ')}`;
-        this.nest = nest;
+        this.footnotes[at - 1] = `[^${at}]: ${guard(this.flat(each.blocks, ' '))}`;
         parts.push(`[^${at}]`);
       } else if (each.kind === 'drawing' && pictured(each.drawing)) {
         this.pictures++;
@@ -175,8 +209,7 @@ class Writer {
     const cells = table.rows.flatMap((row) => row.cells);
     // 글을 두른 네모 하나는 표가 아니라 인용으로 적는다.
     if (cells.length === 1) {
-      const parts = this.blocks(cells[0].blocks);
-      this.nest = [];
+      const parts = this.boxed(cells[0].blocks);
       return parts.length ? parts.join('\n\n').replace(/^/gm, '> ').replace(/^> $/gm, '>') : '';
     }
     if (cells.some(({ span, merge }) => span > 1 || merge)) this.merged++;
@@ -255,15 +288,21 @@ const escape = (text: string): string =>
     .replace(/&(?=#?\w+;)/g, '\\&')
     .replace(/\[(?=\^|[^\]]*\][(:])/g, '\\[');
 
-/** 문단 맨 앞에 와야 뜻이 생기는 것. 글머리표로 쓴 점은 목록으로 바꾼다. */
-const opening = (text: string): string =>
-  text
-    .replace(/^(\**)(?:[•●▪∙‣◦]\s*|-\s+)(?=\S)/, '- $1')
-    .replace(/^(#{1,6})(?=\s|$)/, '\\$1')
-    .replace(/^(?=>|\+\s|=+$|-{2,}$|\|)/, '\\')
-    // 2026. 12. 23. 같은 날짜는 목록이 아니다.
-    .replace(/^(\d{4,9})(?=[.)]\s)/, '$1\\')
-    .replace(/^(\d{1,9})([.)])(?=\s*\d{1,2}[.)])/, '$1\\$2');
+/** 줄 맨 앞에 와서 제목, 목록, 인용, 표, 가로줄로 읽힐 표시를 글로 되돌린다. */
+const guard = (line: string): string =>
+  line
+    .replace(/^(?=#{1,6}(?:\s|$)|>|[-+](?:\s|$)|=+$|[-:|][-:|\s]*$|\|)/, '\\')
+    .replace(/^(\d{1,9})(?=[.)](?:\s|$))/, '$1\\');
+
+/** 문단의 첫 줄. 글머리표로 쓴 점과 줄표, 번호는 목록으로 살린다. */
+const opening = (line: string): string => {
+  const item = /^(\**)(?:[•●▪∙‣◦]\s*|-\s+)(?=\S)/.exec(line);
+  if (item) return `- ${item[1]}${guard(line.slice(item[0].length))}`;
+  // 2026. 12. 23. 같은 날짜는 목록이 아니다.
+  if (!ITEM.test(line) || /^(?:\d{4,}|\d+[.)]\s*\d{1,2}[.)])/.test(line)) return guard(line);
+  const [mark] = ITEM.exec(line)!;
+  return `${mark} ${guard(line.slice(mark.length).trim())}`.trim();
+};
 
 const address = (url: string): string => (/[\s()<>]/.test(url) ? `<${url.replace(/[<>\s]/g, (each) => encodeURIComponent(each))}>` : url);
 

@@ -7,6 +7,7 @@ import { writeDocx } from '../src/word/docx.ts';
 import { equation } from '../src/word/equation.ts';
 import { readHwpx } from '../src/word/hwpx.ts';
 import { writeMarkdown } from '../src/word/markdown.ts';
+import { texOf } from '../src/word/tex.ts';
 import { layOut } from '../src/word/layout.ts';
 import type { Leaf, Rule, Word } from '../src/word/leaf.ts';
 import type { Block, Look, Para, Table, Writing } from '../src/word/model.ts';
@@ -276,4 +277,27 @@ test('Markdown 표는 합친 칸을 비우고, 네모 하나는 인용으로 적
   const table = grid([cell('구분', { span: 2 }), cell('a|b')], [cell('위', { merge: 'start' }), cell('1'), cell('2')], [cell('', { merge: 'more' }), cell('3'), { ...cell(''), blocks: [para('첫 줄'), para('둘째 줄')] }]);
   assert.equal(markdown([table]), '| 구분 |  | a\\|b |\n| --- | --- | --- |\n| 위 | 1 | 2 |\n|  | 3 | 첫 줄<br>둘째 줄 |');
   assert.equal(markdown([grid([{ ...cell(''), blocks: [para('가'), para('나')] }])]), '> 가\n>\n> 나');
+});
+
+test('Markdown 이 다시 셀 번호는 목록으로 두지 않는다', () => {
+  assert.equal(markdown(['1. 갑', '2. 을', '4. 정', '5. 무', '1. 갑', '1) 가', '2) 나'].map((text) => para(text))), '1. 갑\n\n2. 을\n\n4\\. 정\n\n5. 무\n\n1\\. 갑\n\n1) 가\n\n2) 나');
+  const lists = Array.from({ length: 2 }, () => [{ format: 'decimal', text: '%1.', start: 1 }, { format: 'decimal', text: '%2.', start: 3 }]);
+  const at = (id: number, level = 0) => ({ list: { id, level } });
+  assert.equal(markdown([para('하나', at(0)), para('둘', at(0)), para('새 하나', at(1)), para('새 둘', at(1))], lists), '1. 하나\n2. 둘\n\n1\\. 새 하나\n\n2. 새 둘');
+  // 1 이 아닌 번호로 시작하는 안쪽 목록은 빈 줄이 있어야 목록이 된다.
+  assert.equal(markdown([para('하나', at(0)), para('안', at(0, 1)), para('안', at(0, 1))], lists), '1. 하나\n\n   3. 안\n   4. 안');
+});
+
+test('문단 안에서 줄을 바꾼 뒤의 기호도 글로 남긴다', () => {
+  assert.equal(markdown([para('다음과 같다.\n- 첫째\n1. 둘째\n\n# 셋째\n')]), '다음과 같다.\\\n\\- 첫째\\\n1\\. 둘째\\\n\\# 셋째');
+  assert.equal(markdown([para('합계\n---')]), '합계\\\n\\---');
+  assert.equal(markdown([para('+'), para('#'), para('-')]), '\\+\n\n\\#\n\n\\-');
+  assert.equal(markdown([para('하나\n- 둘', { list: { id: 0, level: 0 } })], [[{ format: 'bullet', text: '•', start: 1 }]]), '- 하나\\\n  \\- 둘');
+  assert.equal(markdown([para('1. - 안쪽')]), '1. \\- 안쪽');
+});
+
+test('수식의 괄호 이름과 가로줄 없는 분수를 옮긴다', () => {
+  assert.equal(texOf(equation('LEFT lceil x RIGHT rceil')), '\\left\\lceil x \\right\\rceil');
+  assert.equal(texOf(equation('a atop b')), '{a \\atop b}');
+  assert.equal(texOf(equation('LEFT foo x RIGHT )')), '\\left. foox \\right)');
 });

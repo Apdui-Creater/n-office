@@ -14,6 +14,7 @@ const GREEK = 'alpha α beta β gamma γ delta δ epsilon ε zeta ζ eta η thet
 for (let i = 0; i < GREEK.length; i += 2) SYMBOLS[GREEK[i]] = GREEK[i + 1];
 const BIG: Record<string, string> = { sum: '∑', prod: '∏', int: '∫', dint: '∬', tint: '∭', oint: '∮' };
 const ACCENTS: Record<string, string> = { bar: '\u0305', overline: '\u0305', hat: '\u0302', tilde: '\u0303', vec: '\u20d7', dot: '\u0307', ddot: '\u0308', acute: '\u0301', grave: '\u0300', check: '\u030c' };
+const FENCES: Record<string, string> = { '.': '', lbrace: '{', rbrace: '}', '<': '⟨', '>': '⟩', langle: '⟨', rangle: '⟩', lceil: '⌈', rceil: '⌉', lfloor: '⌊', rfloor: '⌋', line: '|', dline: '‖' };
 const FONTS = new Set(['rm', 'it', 'bold', 'rmbold', 'left', 'right', 'size']);
 const FUNCTIONS = new Set(['sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'log', 'ln', 'exp', 'max', 'min', 'arg', 'det', 'mod', 'gcd']);
 const TABLES: Record<string, [string, string]> = { matrix: ['', ''], pmatrix: ['(', ')'], bmatrix: ['[', ']'], dmatrix: ['|', '|'], cases: ['{', ''], eqalign: ['', ''], pile: ['', ''], lpile: ['', ''], rpile: ['', ''] };
@@ -116,8 +117,11 @@ class Reader {
 
   private fence(): string {
     const { word = '' } = this;
+    const sign = FENCES[word.toLowerCase()] ?? word;
+    // 모르는 낱말은 괄호가 아니라 식의 일부로 둔다.
+    if (/^[a-z\d]/i.test(sign)) return '';
     this.at++;
-    return word === '.' ? '' : ({ lbrace: '{', rbrace: '}', '<': '⟨', '>': '⟩' }[word.toLowerCase()] ?? word);
+    return sign;
   }
 }
 

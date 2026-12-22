@@ -1,6 +1,6 @@
 import { all, find, nodes, parse, textOf, type Node } from './xml.ts';
 
-const FENCES: Record<string, string> = { '': '.', '{': '\\{', '}': '\\}', '⟨': '\\langle', '⟩': '\\rangle' };
+const FENCES: Record<string, string> = { '': '.', '{': '\\{', '}': '\\}', '⟨': '\\langle', '⟩': '\\rangle', '⌈': '\\lceil', '⌉': '\\rceil', '⌊': '\\lfloor', '⌋': '\\rfloor', '‖': '\\|' };
 const ACCENTS: Record<string, string> = { '\u0305': 'overline', '\u0302': 'hat', '\u0303': 'tilde', '\u20d7': 'vec', '\u0307': 'dot', '\u0308': 'ddot', '\u0301': 'acute', '\u0300': 'grave', '\u030c': 'check' };
 const BIG: Record<string, string> = { '∑': '\\sum', '∏': '\\prod', '∫': '\\int', '∬': '\\iint', '∭': '\\iiint', '∮': '\\oint' };
 const SIGNS: Record<string, string> = { '\\': '\\backslash ', '^': '\\hat{}', '~': '\\sim ' };
@@ -17,6 +17,7 @@ function piece(node: Node): string {
     case 'r':
       return textOf(find(node, 't')).replace(/[\\{}$%&#_^~]/g, (sign) => SIGNS[sign] ?? `\\${sign}`);
     case 'f':
+      if (find(node, 'fPr', 'type')?.attrs.val === 'noBar') return `{${part('num')} \\atop ${part('den')}}`;
       return `\\frac{${part('num')}}{${part('den')}}`;
     case 'rad':
       return `\\sqrt${part('deg') ? `[${part('deg')}]` : ''}{${part('e')}}`;

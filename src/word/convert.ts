@@ -62,6 +62,8 @@ export async function pdfToWord(doc: PDFDocumentProxy, pages: Turned[], scans: b
       return leaf;
     });
     signal.throwIfAborted();
+    // Markdown 에는 그림을 넣지 않는다.
+    if (as === 'md') writing.notes = writing.notes.map((each) => each.replace('그림으로만 옮김', '글이 빠짐').replace('글 뒤에 둠', '뺌'));
     if (missed.length) writing.notes.unshift(missedNote(missed, as === 'md' ? '원본에서 확인해 주세요' : '그 자리는 그림으로 남김'));
     if (poor.length) writing.notes.unshift(poorNote(poor));
     if (read) writing.notes.unshift('스캔에서 읽은 글자는 틀릴 수 있음');
