@@ -1,7 +1,7 @@
 // 설치된 N-Vkit 로 시험 문서를 열어 보고, 창마다 끝까지 열렸는지 확인한다. Windows 에서만 돈다.
 // 화면을 들여다보는 포트는 windows.yml 이 WebView2 정책으로 열어 둔다.
 import { execFileSync, spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -295,8 +295,27 @@ async function photos(): Promise<void> {
   await call('go_to_image', { index: 1 });
   const [{ modified }] = await call<{ modified: number }[]>('file_dates', { ids: [id] });
   check(Math.abs(modified - statSync(join(folder, name)).mtimeMs) < 2, '파일을 고친 때');
-  const renamed = await call<[number, string][]>('rename_files', { changes: [[id, '새 이름']] });
-  check(renamed[0][1] === '새 이름.jpg' && existsSync(join(folder, '새 이름.jpg')) && !existsSync(join(folder, name)), '이름 바꾸기', renamed);
+  type Renamed = { names: [number, string][]; count: number; behind: string[] };
+  const old = join(folder, name);
+  const fresh = join(folder, '새 이름.jpg');
+  const renamed = await call<Renamed>('rename_files', { changes: [[id, '새 이름']] });
+  check(renamed.names[0][1] === '새 이름.jpg' && !renamed.behind.length && existsSync(fresh) && !existsSync(old), '이름 바꾸기', renamed);
+  // 지우고 같은 이름으로 만든 다른 파일은 되돌리지 않는다.
+  const aside = join(folder, '비켜 둠');
+  renameSync(fresh, aside);
+  writeFileSync(fresh, '다른 파일');
+  const other = await evaluate<string>(first, `window.__TAURI_INTERNALS__.invoke('undo_rename').catch((error) => error)`);
+  check(typeof other === 'string' && other.includes('다른 파일로') && readFileSync(fresh, 'utf8') === '다른 파일', '이름을 넘겨받은 다른 파일은 되돌리지 않음', other);
+  // 보여 준 뒤로 바뀐 내용은 저장하는 데 쓰지 않는다.
+  const changed = await evaluate<string>(first, `(async () => {
+    const read = (same) => window.__TAURI_INTERNALS__.invoke('read_image', { id: ${id}, same }).then(() => 'read', (error) => error);
+    return [await read(false), await read(true)].join();
+  })()`);
+  writeFileSync(fresh, '바뀐 파일');
+  const after = await evaluate<string>(first, `window.__TAURI_INTERNALS__.invoke('read_image', { id: ${id}, same: true }).then(() => 'read', (error) => error)`);
+  check(changed === 'read,read' && after === 'changed', '미리 본 뒤에 바뀐 파일을 알아챔', changed, after);
+  rmSync(fresh);
+  renameSync(aside, fresh);
   await call('undo_rename', {});
   check(contents() === original, '이름 되돌리기');
 }

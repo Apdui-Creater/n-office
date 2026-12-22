@@ -8,6 +8,7 @@ import { heading, note, pills as pillRow } from '../fields.ts';
 import { bytes, type Rect, type Size } from '../images/edit.ts';
 import { Editor } from '../images/worker.ts';
 import {
+  CHANGED,
   chooseOutput,
   closeBench,
   endBatch,
@@ -742,8 +743,8 @@ export class Organizer {
       for (const { entry } of chosen) {
         if (opened.has(entry)) continue;
         const { file, password, count, photo } = entry;
-        const read = await readFile(entry).catch(() => {
-          throw new Error(`${file.name}: 파일이 옮겨졌거나 읽을 수 없습니다`);
+        const read = await readImage(file.id, true).catch((error) => {
+          throw new Error(`${file.name}: ${error === CHANGED ? '목록에 담은 뒤 내용이 바뀌었습니다. 파일을 빼고 다시 추가해 확인해 주세요' : '파일이 옮겨졌거나 읽을 수 없습니다'}`);
         });
         signal.throwIfAborted();
         const data = photo ? await this.photoPages(entry, read, signal) : read;

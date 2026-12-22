@@ -244,7 +244,9 @@ export const openBench = async (kind: 'photo' | 'pdf' | 'any', own: boolean): Pr
 export const closeBench = async (): Promise<void> => (isTauri() ? invoke('close_bench') : undefined);
 export const pickImages = (folder: boolean): Promise<void> => invoke('pick_images', { folder });
 export const removeImage = (id: number): Promise<void> => invoke('remove_image', { id });
-export const readImage = (id: number): Promise<ArrayBuffer> => invoke('read_image', { id });
+/** `same` 이면 마지막으로 읽어 간 뒤에 내용이 바뀐 파일은 CHANGED 를 던진다. 미리 본 것과 다른 것을 저장하지 않게 한다. */
+export const readImage = (id: number, same = false): Promise<ArrayBuffer> => invoke('read_image', { id, same });
+export const CHANGED = 'changed';
 /** 고른 폴더. 고른 적이 없으면 null 이고 원본과 같은 폴더에 저장한다. */
 export const chooseOutput = (): Promise<string | null> => invoke('choose_output');
 /** 원본은 그대로 두고 새 파일로 저장한 뒤 그 이름을 돌려준다. */
@@ -267,8 +269,17 @@ export interface FileDates {
 }
 export const fileDates = (ids: number[]): Promise<FileDates[]> => invoke('file_dates', { ids });
 /** 확장자는 두고 이름만 바꾼다. 하나라도 안 되면 모두 그대로 두고 까닭을 던진다. */
-export const renameFiles = (changes: [id: number, stem: string][]): Promise<[id: number, name: string][]> => invoke('rename_files', { changes });
-export const undoRename = (): Promise<{ names: [id: number, name: string][]; count: number }> => invoke('undo_rename');
+export const renameFiles = (changes: [id: number, stem: string][]): Promise<Renamed> => invoke('rename_files', { changes });
+export const undoRename = (): Promise<Renamed> => invoke('undo_rename');
+/** 새 이름을 따라가지 못한 기록을 다시 옮기고, 아직 남은 것을 돌려준다. */
+export const retryFollow = (): Promise<string[]> => invoke('retry_follow');
+export interface Renamed {
+  names: [id: number, name: string][];
+  /** 바꾼 파일 수. 목록에서 뺀 파일도 센다. */
+  count: number;
+  /** 새 이름을 따라가지 못한 기록의 이름 */
+  behind: string[];
+}
 export const showSaved = (): Promise<void> => invoke('show_saved');
 
 /** 고르거나 끌어다 놓아 도구에 더해진 사진 */

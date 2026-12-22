@@ -1,7 +1,7 @@
 import { dialogOpen } from '../dialog.ts';
 import { button, element } from '../dom.ts';
 import { drawIcons, fileIcon } from '../icons.ts';
-import { closeBench, fileDates, onImagesAdded, openBench, pickImages, removeImage, renameFiles, undoRename, type ImageFile } from '../platform.ts';
+import { closeBench, fileDates, onImagesAdded, openBench, pickImages, removeImage, renameFiles, retryFollow, undoRename, type ImageFile, type Renamed } from '../platform.ts';
 import { plan, sorted, startOptions, type Item, type Options, type Plan } from './plan.ts';
 
 interface Entry extends Item {
@@ -31,6 +31,8 @@ export class Renamer {
   private result = element('p', { className: 'tool-result', role: 'status' });
   /** 방법을 고치는 동안에도 남아 있게 결과 글과 따로 둔다. */
   private back = button('되돌리기', () => void this.undo(), { title: '방금 바꾼 이름을 원래대로 (Ctrl+Z)' });
+  /** 노트 같은 기록이 새 이름을 따라가지 못했을 때만 보인다. */
+  private lag = element('p', { className: 'tool-result failed', role: 'alert' });
   private empty = element('div', { className: 'tool-empty' }, element('p', {}, '이름을 바꿀 파일을 추가하거나 이 창에 끌어다 놓으세요. 폴더도 됩니다.'));
 
   constructor(host: HTMLElement) {
@@ -46,7 +48,7 @@ export class Renamer {
         'div',
         { className: 'tool-body' },
         element('section', { className: 'tool-middle', ariaLabel: '바뀔 이름' }, this.empty, this.list, this.caption),
-        element('section', { ariaLabel: '바꿀 방법' }, this.panel, element('div', { className: 'tool-finish' }, this.save, this.result, element('div', { className: 'buttons' }, this.back))),
+        element('section', { ariaLabel: '바꿀 방법' }, this.panel, element('div', { className: 'tool-finish' }, this.save, this.result, this.lag, element('div', { className: 'buttons' }, this.back))),
       ),
     );
     drawIcons(host);
@@ -74,6 +76,8 @@ export class Renamer {
     this.result.replaceChildren();
     this.drawPanel();
     this.refresh();
+    // 앞서 따라가지 못한 기록이 남아 있으면 이때 다시 옮긴다.
+    void this.retry();
     await openBench('any', false);
   }
 
@@ -185,32 +189,38 @@ export class Renamer {
     const plans = plan(this.entries, this.options);
     if (this.busy || plans.some(({ problem }) => problem)) return;
     const changes = this.entries.flatMap(({ id }, i): [number, string][] => (plans[i].changed ? [[id, plans[i].stem]] : []));
-    await this.work(() => renameFiles(changes), () => {
+    await this.work(() => renameFiles(changes), ({ count }) => {
       this.last = this.options;
-      this.renamed = changes.length;
+      this.renamed = count;
       this.options = startOptions();
-      this.result.replaceChildren(`${changes.length}개의 이름을 바꿨습니다. 이 화면을 닫기 전까지 되돌릴 수 있습니다.`);
+      this.result.replaceChildren(`${count}개의 이름을 바꿨습니다. 이 화면을 닫기 전까지 되돌릴 수 있습니다.`);
     });
   }
 
   private async undo(): Promise<void> {
     const { last, renamed } = this;
     if (!last) return;
-    let count = 0;
-    const act = async () => {
-      const undone = await undoRename();
-      count = undone.count;
-      return undone.names;
-    };
-    await this.work(act, () => {
+    await this.work(undoRename, ({ count }) => {
       this.options = last;
       this.last = undefined;
       const lost = renamed - count;
-      this.result.replaceChildren(`${count}개를 원래 이름으로 되돌렸습니다.${lost > 0 ? ` 그사이 옮기거나 지운 ${lost}개는 뺐습니다.` : ''}`);
+      this.result.replaceChildren(`${count}개를 원래 이름으로 되돌렸습니다.${lost > 0 ? ` 그사이 옮기거나 지웠거나 다른 파일로 바뀐 ${lost}개는 그대로 두었습니다.` : ''}`);
     });
   }
 
-  private async work(act: () => Promise<[number, string][]>, done: () => void): Promise<void> {
+  private async retry(): Promise<void> {
+    const { turn } = this;
+    const behind = await retryFollow().catch((error) => (console.error(error), []));
+    if (turn === this.turn) this.showLag(behind);
+  }
+
+  private showLag(behind: string[]): void {
+    if (!behind.length) return this.lag.replaceChildren();
+    const lost = behind.includes('발표노트') ? ' N-Vkit을 끄면 노트가 옛 이름에 남으니, 그 전에 다시 시도해 주세요.' : '';
+    this.lag.replaceChildren(`파일 이름은 바뀌었지만 ${behind.join(', ')} 기록이 새 이름을 따라가지 못했습니다.${lost} `, button('다시 시도', () => void this.retry()));
+  }
+
+  private async work(act: () => Promise<Renamed>, done: (renamed: Renamed) => void): Promise<void> {
     if (this.busy) return;
     const { turn } = this;
     this.busy = true;
@@ -218,11 +228,13 @@ export class Renamer {
     this.save.disabled = this.back.disabled = true;
     this.result.classList.remove('failed');
     try {
-      const names = new Map(await act());
+      const renamed = await act();
       if (turn !== this.turn) return;
+      const names = new Map(renamed.names);
+      this.showLag(renamed.behind);
       for (const entry of this.entries) entry.name = names.get(entry.id) ?? entry.name;
       for (const { row, folder, name } of this.entries) row.title = `${folder}\\${name}`;
-      done();
+      done(renamed);
       this.drawPanel();
     } catch (error) {
       if (turn !== this.turn) return;
