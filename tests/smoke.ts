@@ -248,7 +248,7 @@ try {
   await shoot(start, 'library');
   await evaluate(
     start,
-    `[...document.querySelectorAll('.found-document')].find((d) => d.querySelector('header').textContent.startsWith('elements.docx')).querySelectorAll('.found')[2].click()`,
+    `[...document.querySelectorAll('.found-document')].find((d) => d.querySelector('header b').textContent === 'elements.docx').querySelectorAll('.found')[2].click()`,
   );
   const opened = await windowOf('elements.docx ');
   await until('찾은 자리', async () => (await evaluate<boolean>(opened, `!!document.querySelector('.mark.strong')`)) || undefined);
