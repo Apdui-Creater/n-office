@@ -179,6 +179,13 @@ impl Benches {
         added
     }
 
+    /// 목록에서 뺀 사진은 나중에 다시 더할 수 있다.
+    fn remove(&self, label: &str, id: usize) {
+        if let Some(bench) = self.0.lock().unwrap().get_mut(label) {
+            bench.files.retain(|(own, _)| *own != id);
+        }
+    }
+
     fn file(&self, label: &str, id: usize) -> Option<PathBuf> {
         self.0.lock().unwrap().get(label)?.files.iter().find(|(own, _)| *own == id).map(|(_, path)| path.clone())
     }
@@ -204,6 +211,11 @@ pub fn open_bench(window: WebviewWindow, documents: State<Documents>, benches: S
 #[tauri::command]
 pub fn close_bench(window: WebviewWindow, benches: State<Benches>) {
     benches.forget(window.label());
+}
+
+#[tauri::command]
+pub fn remove_image(window: WebviewWindow, benches: State<Benches>, id: usize) {
+    benches.remove(window.label(), id);
 }
 
 /// 고른 사진은 `images-added` 로 알려 준다. 끌어다 놓았을 때와 같다.
@@ -367,6 +379,9 @@ mod tests {
         assert_eq!(added.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(), ["2.png"]);
         assert_eq!(benches.file("doc-0", added[0].id), Some(folder.join("2.png")));
         assert_eq!(benches.file("doc-1", first), None);
+        benches.remove("doc-0", first);
+        assert_eq!(benches.file("doc-0", first), None);
+        assert_eq!(benches.add("doc-0", vec![folder.join("1.jpg"), folder.join("2.png")]).len(), 1);
         // 닫았다 다시 열면 앞 번호로는 아무것도 읽거나 쓸 수 없다.
         benches.0.lock().unwrap().insert("doc-0".into(), Bench::default());
         let again = benches.add("doc-0", vec![folder.join("2.png")])[0].id;

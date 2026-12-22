@@ -242,6 +242,7 @@ export interface ImageFile {
 export const openBench = async (): Promise<ImageFile[]> => (isTauri() ? invoke('open_bench') : []);
 export const closeBench = async (): Promise<void> => (isTauri() ? invoke('close_bench') : undefined);
 export const pickImages = (folder: boolean): Promise<void> => invoke('pick_images', { folder });
+export const removeImage = (id: number): Promise<void> => invoke('remove_image', { id });
 export const readImage = (id: number): Promise<ArrayBuffer> => invoke('read_image', { id });
 /** 고른 폴더. 고른 적이 없으면 null 이고 원본과 같은 폴더에 저장한다. */
 export const chooseOutput = (): Promise<string | null> => invoke('choose_output');

@@ -9,6 +9,7 @@ import {
   openBench,
   pickImages,
   readImage,
+  removeImage,
   saveImage,
   showSaved,
   type ImageFile,
@@ -187,8 +188,9 @@ export class Tools {
 
   private add(files: ImageFile[]): void {
     for (const file of files) {
-      const note = element('span', { className: 'recent-place' }, bytes(file.size));
+      const note = element('span', { className: 'recent-place' });
       const entry: Entry = { file, note, hidden: [], row: element('li') };
+      note.textContent = this.noteFor(entry);
       const pick = button('', () => this.pick(entry), { title: `${file.folder}\\${file.name}` });
       pick.append(element('b', {}, file.name), note);
       entry.row.append(
@@ -207,6 +209,7 @@ export class Tools {
     const index = this.entries.indexOf(entry);
     this.entries.splice(index, 1);
     entry.row.remove();
+    void removeImage(entry.file.id).catch(console.error);
     if (this.chosen === entry) {
       this.chosen = undefined;
       const next = this.entries[Math.min(index, this.entries.length - 1)];
@@ -225,7 +228,7 @@ export class Tools {
     this.tool = tool;
     this.tabs.replaceChildren(
       ...TOOLS.map((each) => {
-        const tab = button(each.name, () => (this.result.replaceChildren(), this.choose(each.tool)), { role: 'tab', ariaSelected: String(each.tool === tool), disabled: this.saving });
+        const tab = button(each.name, () => (this.result.replaceChildren(), this.choose(each.tool), this.labelNotes()), { role: 'tab', ariaSelected: String(each.tool === tool), disabled: this.saving });
         tab.dataset.icon = each.tool;
         return tab;
       }),
@@ -256,6 +259,20 @@ export class Tools {
       return;
     }
     this.timer = window.setTimeout(() => void this.drawPreview(this.chosen!), 200);
+  }
+
+  /** 원본 형식으로 저장할 수 없는 사진은 무엇으로 저장되는지 목록에서 미리 알려 준다. */
+  private noteFor({ file, many }: Entry): string {
+    const own = file.name.split('.').pop()!.toLowerCase().replace(/^(jpeg|jfif)$/, 'jpg');
+    const made = kindFor(own, this.outputFor().kind);
+    return [bytes(file.size), own === made ? '' : `${made === 'webp' ? 'WebP' : made.toUpperCase()}로 저장`, many ? FIRST_ONLY : ''].filter(Boolean).join(' · ');
+  }
+
+  private labelNotes(): void {
+    for (const entry of this.entries) {
+      entry.note.className = 'recent-place';
+      entry.note.textContent = this.noteFor(entry);
+    }
   }
 
   private labelSave(): void {
@@ -348,6 +365,7 @@ export class Tools {
     try {
       const { blob, kind } = await this.load(entry);
       if (turn !== this.turn) return;
+      if (entry.note.className === 'recent-place') entry.note.textContent = this.noteFor(entry);
       const placing = tool === 'crop' || tool === 'hide';
       const problem = this.problem();
       const edit = placing || problem ? {} : this.editFor(entry);
@@ -359,6 +377,7 @@ export class Tools {
       if ('problem' in made) throw new DocumentError(made.problem, '');
       const image = this.picture(made.blob);
       await image.decode();
+      if (turn !== this.turn) return URL.revokeObjectURL(image.src);
       this.clearStageBut(image);
       if (placing) {
         entry.size = { width: made.width, height: made.height };
@@ -436,10 +455,7 @@ export class Tools {
     let firstOnly = 0;
     const entries = this.ready;
     const { length } = entries;
-    for (const { note, file } of this.entries) {
-      note.className = 'recent-place';
-      note.textContent = bytes(file.size);
-    }
+    this.labelNotes();
     for (const [i, entry] of entries.entries()) {
       if (job.signal.aborted) break;
       this.result.textContent = `${length}장 중 ${i + 1}번째를 처리하는 중…`;
@@ -498,8 +514,8 @@ export class Tools {
   private drawPanel(): void {
     const o = this.options;
     const parts: Node[] = [];
-    const redraw = () => (this.drawPanel(), this.refresh());
-    const change = () => this.refresh();
+    const redraw = () => (this.drawPanel(), change());
+    const change = () => (this.labelNotes(), this.refresh());
 
     const label = (text: string, ...inside: Node[]) => element('label', { className: 'tool-field' }, element('span', {}, text), ...inside);
     const slider = (text: string, key: 'percent' | 'size' | 'opacity' | 'brightness' | 'contrast' | 'saturation', min: number, max: number) => {

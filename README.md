@@ -1,6 +1,7 @@
 # N-Vkit
 
-한글(HWP·HWPX), 발표(PPTX), PDF, Word(DOCX) 문서를 한곳에서 여는 Windows 프로그램입니다.
+한글(HWP·HWPX), 발표(PPTX), PDF, Word(DOCX) 문서와 사진을 한곳에서 여는 Windows 프로그램입니다.
+사진은 여러 장을 한꺼번에 크기 조절, 압축, 변환, 자르기, 돌리기, 워터마크, 보정, 가리기 할 수 있고, 원본은 그대로 두고 새 파일을 만듭니다.
 문서는 PC 안에서만 처리하고 외부로 보내지 않습니다.
 
 ## 구조
@@ -17,6 +18,9 @@
 - `src-tauri/src/show.rs`, `notes.rs` 발표 창과 모니터, 노트 파일을 다룹니다.
 - `src/summary.ts` 문서에서 핵심 문장과 핵심어를 고릅니다. 새 문장을 만들지 않습니다.
 - `src/library.ts`, `indexer.ts` 전체 문서 검색과 뒤에서 하는 색인. 저장과 검색은 `src-tauri/src/index.rs` 가 SQLite 로 합니다.
+- `src/images/photo.ts` 사진 한 장을 보여 주는 화면. 넘겨 보기와 저장은 `src-tauri/src/images.rs` 가 합니다.
+- `src/images/tools.ts` 사진 도구 화면. 처리는 `edit.worker.ts` 가 화면과 따로 하고, 크기와 자리 계산은 `edit.ts` 에 있습니다.
+- `src-tauri/hooks.nsh` 설치할 때 옛 이름(N-office)의 프로그램을 지웁니다. `identifier` 는 노트와 기록이 이어지도록 옛 이름 그대로 둡니다.
 - `src/viewer.ts` 쪽을 이어 보여 주는 화면. 보이는 쪽만 그립니다.
 
 ## 색인 끄기(관리자)

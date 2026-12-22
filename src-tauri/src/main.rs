@@ -401,6 +401,7 @@ fn main() {
             images::fill_screen,
             images::open_bench,
             images::close_bench,
+            images::remove_image,
             images::pick_images,
             images::read_image,
             images::choose_output,
