@@ -10,12 +10,15 @@ use std::sync::atomic::{AtomicUsize, Ordering as Atomic};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use crate::rename::{self, Steps};
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::{Documents, NO_DOCUMENT};
+use crate::index::Index;
+use crate::notes::Notes;
+use crate::recent::Recent;
+use crate::rename::{self, Steps};
+use crate::{library, Documents, NO_DOCUMENT};
 
 pub const EXTENSIONS: &[&str] = &["jpg", "jpeg", "jfif", "png", "gif", "webp", "bmp", "svg", "avif", "tif", "tiff"];
 
@@ -56,12 +59,26 @@ fn name(path: &Path) -> String {
     path.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
+/// desktop.ini 나 열려 있는 Office 문서의 잠금 파일처럼 사용자에게 보이지 않는 파일
+#[cfg(windows)]
+fn hidden(entry: &std::fs::DirEntry) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
+    entry.metadata().is_ok_and(|data| data.file_attributes() & HIDDEN_OR_SYSTEM != 0)
+}
+
+#[cfg(not(windows))]
+fn hidden(entry: &std::fs::DirEntry) -> bool {
+    entry.file_name().to_string_lossy().starts_with('.')
+}
+
 /// 폴더 바로 아래의 파일을 이름 순서로
 fn files_in(folder: &Path, kind: Kind) -> io::Result<Vec<PathBuf>> {
     let mut found: Vec<PathBuf> = std::fs::read_dir(folder)?
         .filter_map(|entry| entry.ok())
         // 폴더를 읽을 때 함께 온 정보만 본다. 파일마다 물으면 네트워크 폴더에서 느리다.
         .filter(|entry| entry.file_type().is_ok_and(|kind| !kind.is_dir()))
+        .filter(|entry| kind != Kind::Any || !hidden(entry))
         .map(|entry| entry.path())
         .filter(|path| kind.takes(path))
         .collect();
@@ -154,6 +171,15 @@ impl Kind {
 #[derive(Default)]
 pub struct Benches(Mutex<HashMap<String, Bench>>);
 
+/// 하나도 담지 못한 폴더는 남기지 않는다. 무엇이든 들어 있으면 지워지지 않는다. 저장하다 도구를 닫아도 마찬가지다.
+struct Batch(PathBuf);
+
+impl Drop for Batch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir(&self.0);
+    }
+}
+
 #[derive(Default)]
 struct Bench {
     kind: Kind,
@@ -162,7 +188,7 @@ struct Bench {
     output: Option<PathBuf>,
     saved: Option<PathBuf>,
     /// 여러 파일로 저장하는 동안 담는 새 폴더
-    batch: Option<PathBuf>,
+    batch: Option<Batch>,
     /// 마지막으로 바꾼 이름
     renamed: Steps,
 }
@@ -219,20 +245,24 @@ impl Benches {
     }
 
     /// 이름을 바꾼 파일을 같은 번호로 계속 가리킨다.
-    fn follow(&self, label: &str, done: Steps, undone: bool) -> Vec<(usize, String)> {
+    fn follow(&self, label: &str, moves: &Steps) -> Vec<(usize, String)> {
         let mut benches = self.0.lock().unwrap();
         let Some(bench) = benches.get_mut(label) else { return Vec::new() };
-        let moves = rename::moves(&done);
         let mut changed = Vec::new();
         for (id, path) in &mut bench.files {
-            let found = moves.iter().find(|(from, to)| *path == *if undone { to } else { from });
-            if let Some((from, to)) = found {
-                *path = if undone { from } else { to }.clone();
+            if let Some((_, to)) = moves.iter().find(|(from, _)| from == path) {
+                *path = to.clone();
                 changed.push((*id, name(path)));
             }
         }
-        bench.renamed = if undone { Steps::new() } else { done };
         changed
+    }
+
+    /// 되돌릴 때 쓸 이름. 되돌린 뒤에는 비운다.
+    fn set_renamed(&self, label: &str, done: Steps) {
+        if let Some(bench) = self.0.lock().unwrap().get_mut(label) {
+            bench.renamed = done;
+        }
     }
 
     fn file(&self, label: &str, id: usize) -> Option<PathBuf> {
@@ -345,16 +375,14 @@ pub fn start_batch(window: WebviewWindow, benches: State<Benches>, id: usize, to
     let parent = bench.output.as_deref().or(source.parent()).ok_or("저장할 폴더가 없음")?;
     let folder = new_folder(parent, &format!("{}_{suffix}", source.file_stem().unwrap_or_default().to_string_lossy())).map_err(|e| e.to_string())?;
     let made = name(&folder);
-    bench.batch = Some(folder);
+    bench.batch = Some(Batch(folder));
     Ok(made)
 }
 
-/// 하나도 담지 못한 폴더는 남기지 않는다. 무엇이든 들어 있으면 지워지지 않는다.
 #[tauri::command(async)]
 pub fn end_batch(window: WebviewWindow, benches: State<Benches>) {
-    let batch = benches.0.lock().unwrap().get_mut(window.label()).and_then(|bench| bench.batch.take());
-    if let Some(folder) = batch {
-        let _ = std::fs::remove_dir(folder);
+    if let Some(bench) = benches.0.lock().unwrap().get_mut(window.label()) {
+        bench.batch = None;
     }
 }
 
@@ -406,7 +434,7 @@ pub fn save_image(window: WebviewWindow, benches: State<Benches>, request: Reque
     };
     let kind = ["jpg", "png", "webp", "pdf"].into_iter().find(|kind| *kind == header("kind")).ok_or("모르는 형식")?;
     let source = benches.file(window.label(), id).ok_or(NO_DOCUMENT)?;
-    let output = benches.0.lock().unwrap().get(window.label()).and_then(|bench| bench.batch.clone().or(bench.output.clone()));
+    let output = benches.0.lock().unwrap().get(window.label()).and_then(|bench| bench.batch.as_ref().map(|Batch(folder)| folder.clone()).or(bench.output.clone()));
     let folder = output.as_deref().or(source.parent()).ok_or("저장할 폴더가 없음")?;
     let stem = format!("{}_{suffix}", source.file_stem().unwrap_or_default().to_string_lossy());
     let saved = write_new(folder, &stem, kind, data).map_err(|e| e.to_string())?;
@@ -445,7 +473,7 @@ pub fn file_dates(window: WebviewWindow, benches: State<Benches>, ids: Vec<usize
 
 /// 확장자는 두고 이름만 바꾼다. 바뀐 번호와 이름을 돌려준다.
 #[tauri::command(async)]
-pub fn rename_files(window: WebviewWindow, documents: State<Documents>, benches: State<Benches>, changes: Vec<(usize, String)>) -> Result<Vec<(usize, String)>, String> {
+pub fn rename_files(app: AppHandle, window: WebviewWindow, documents: State<Documents>, benches: State<Benches>, changes: Vec<(usize, String)>) -> Result<Vec<(usize, String)>, String> {
     let mut plan = Vec::new();
     for (id, stem) in &changes {
         let from = benches.file(window.label(), *id).ok_or(NO_DOCUMENT)?;
@@ -455,15 +483,32 @@ pub fn rename_files(window: WebviewWindow, documents: State<Documents>, benches:
         plan.push((from.clone(), rename::target(&from, stem)?));
     }
     let done = rename::run(plan)?;
-    Ok(benches.follow(window.label(), done, false))
+    let changed = follow(&app, window.label(), &done);
+    benches.set_renamed(window.label(), done);
+    Ok(changed)
 }
 
 /// 마지막으로 바꾼 이름을 되돌린다.
 #[tauri::command(async)]
-pub fn undo_rename(window: WebviewWindow, benches: State<Benches>) -> Result<Vec<(usize, String)>, String> {
+pub fn undo_rename(app: AppHandle, window: WebviewWindow, benches: State<Benches>) -> Result<Vec<(usize, String)>, String> {
     let done = benches.0.lock().unwrap().get(window.label()).map(|bench| bench.renamed.clone()).unwrap_or_default();
-    rename::undo(&done)?;
-    Ok(benches.follow(window.label(), done, true))
+    let changed = follow(&app, window.label(), &rename::undo(&done)?);
+    benches.set_renamed(window.label(), Steps::new());
+    Ok(changed)
+}
+
+/// 노트와 최근 문서와 색인이 새 이름을 따라가게 한다. 경로로 찾으므로, 그대로 두면 이름을 넘겨받은 다른 문서에 붙는다.
+fn follow(app: &AppHandle, label: &str, done: &Steps) -> Vec<(usize, String)> {
+    let moves = rename::moves(done);
+    // 이름은 이미 바뀌었다. 기록을 옮기지 못한 것은 실패로 알리지 않는다.
+    if let Err(error) = app.state::<Notes>().follow(&moves) {
+        eprintln!("노트를 옮기지 못함: {error}");
+    }
+    if let Err(error) = app.state::<Recent>().follow(&moves) {
+        eprintln!("최근 문서를 옮기지 못함: {error}");
+    }
+    let _ = library::changed(app, app.state::<Index>().follow(&moves));
+    app.state::<Benches>().follow(label, &moves)
 }
 
 /// 탐색기는 따옴표를 스스로 읽으므로, 경로를 규칙대로 감싸 넘긴다. 파일 이름에는 따옴표가 들 수 없다.
@@ -532,15 +577,28 @@ mod tests {
     }
 
     #[test]
+    fn closing_the_tool_removes_only_an_empty_folder() {
+        let folder = folder("close", &[]);
+        let benches = Benches::default();
+        for name in ["빈", "찬"] {
+            let batch = new_folder(&folder, name).unwrap();
+            benches.0.lock().unwrap().insert(name.into(), Bench { batch: Some(Batch(batch)), ..Bench::default() });
+        }
+        std::fs::write(folder.join("찬").join("1.jpg"), "").unwrap();
+        benches.forget("빈");
+        benches.forget("찬");
+        assert!(!folder.join("빈").exists() && folder.join("찬").join("1.jpg").exists());
+    }
+
+    #[test]
     fn renamed_files_keep_their_numbers() {
         let folder = folder("follow", &[]);
         let benches = Benches::default();
         benches.0.lock().unwrap().insert("w".into(), Bench::default());
         let ids: Vec<_> = benches.add("w", vec![folder.join("1"), folder.join("2")]).iter().map(|item| item.id).collect();
-        let done = vec![(folder.join("1"), folder.join("하나"))];
-        assert_eq!(benches.follow("w", done.clone(), false), [(ids[0], "하나".to_owned())]);
-        assert_eq!(benches.follow("w", done, true), [(ids[0], "1".to_owned())]);
-        assert_eq!(benches.file("w", ids[0]).unwrap(), folder.join("1"));
+        let swap = vec![(folder.join("1"), folder.join("2")), (folder.join("2"), folder.join("1"))];
+        assert_eq!(benches.follow("w", &swap), [(ids[0], "2".to_owned()), (ids[1], "1".to_owned())]);
+        assert_eq!(benches.file("w", ids[0]).unwrap(), folder.join("2"));
     }
 
     #[test]

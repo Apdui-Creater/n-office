@@ -16,6 +16,9 @@ test('찾아 바꾸고, 앞말과 날짜와 번호를 붙인다', () => {
   assert.deepEqual(names(items, {}), ['IMG_1.JPG', 'IMG_2.JPG']);
   assert.deepEqual(names(items, { find: 'IMG_', replace: '$&현장' }), ['$&현장1.JPG', '$&현장2.JPG']);
   assert.deepEqual(names(items, { prefix: '현장 ', date: 'taken', number: true, start: 9, digits: 2 }), ['현장 2026-05-06_IMG_1_09.JPG', '현장 2026-12-03_IMG_2_10.JPG']);
+  const mac = file('회의 사진.jpg'.normalize('NFD'));
+  assert.deepEqual(names([mac], { find: '사진', replace: '기록' }), ['회의 기록.jpg']);
+  assert.deepEqual(names([mac], { find: '없음' }), [mac.name]);
   assert.deepEqual(names(items, { prefix: '사진', keep: false, number: true, digits: 3 }), ['사진001.JPG', '사진002.JPG']);
   assert.match(plan(items, { ...startOptions(), date: 'taken' })[1].note, /수정한 날/);
 });

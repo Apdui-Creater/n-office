@@ -41,7 +41,7 @@ export function plan(items: Item[], options: Options): Plan[] {
   const plans = items.map((item, i): Plan => {
     const [old, extension] = split(item.name);
     const day = options.date === 'none' ? '' : dayOf(item, options.date);
-    const name = options.keep ? (options.find ? old.replaceAll(options.find, () => options.replace) : old) : '';
+    const name = options.keep ? replaced(old, options) : '';
     const number = options.number ? String(options.start + i).padStart(options.digits, '0') : '';
     const stem = options.prefix + [day, name, number].filter(Boolean).join('_');
     const note = options.date === 'taken' && !item.taken && day ? '찍은 날이 적혀 있지 않아 수정한 날을 씀' : '';
@@ -55,6 +55,12 @@ export function plan(items: Item[], options: Options): Plan[] {
     else for (const each of [other, made]) each.problem ||= '같은 이름이 둘 이상 생김';
   }
   return plans;
+}
+
+/** 맥에서 온 이름은 한글의 자음과 모음이 풀려 있어, 모아 쓴 글로 맞춘 뒤 찾는다. 바꿀 것이 없으면 건드리지 않는다. */
+function replaced(old: string, { find, replace }: Options): string {
+  const [name, wanted] = [old.normalize('NFC'), find.normalize('NFC')];
+  return wanted && name.includes(wanted) ? name.replaceAll(wanted, () => replace) : old;
 }
 
 function dayOf({ modified, taken }: Item, date: 'taken' | 'modified'): string {

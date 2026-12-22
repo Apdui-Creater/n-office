@@ -252,6 +252,8 @@ export const saveImage = (id: number, tool: string, kind: string, data: ArrayBuf
   invoke('save_image', data, { headers: { id: String(id), tool, kind, ...pages } });
 /** 이름 뒤에 붙일 쪽 번호. from 과 to 는 도구 이름 대신, page 는 도구 이름 뒤에 붙는다. */
 export type SavedPages = { from: string; to: string } | { page: string } | {};
+/** 파일이 이보다 많이 생기면 새 폴더에 담는다. */
+export const MANY = 5;
 /** 새 폴더를 만들어, 끝낼 때까지 저장하는 것을 모두 거기에 담는다. 폴더 이름을 돌려준다. */
 export const startBatch = (id: number, tool: string): Promise<string> => invoke('start_batch', { id, tool });
 export const endBatch = (): Promise<void> => invoke('end_batch');

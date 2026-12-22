@@ -5,6 +5,8 @@ import { drawIcons } from '../icons.ts';
 import {
   chooseOutput,
   closeBench,
+  endBatch,
+  MANY,
   onImagesAdded,
   openBench,
   pickImages,
@@ -12,6 +14,7 @@ import {
   removeImage,
   saveImage,
   showSaved,
+  startBatch,
   type ImageFile,
 } from '../platform.ts';
 import { Areas } from './areas.ts';
@@ -86,6 +89,13 @@ interface Entry {
   /** 자를 자리를 정하는 데 쓴다. 한 번이라도 보여 준 사진에만 있다. */
   size?: Size;
 }
+
+/** 여러 쪽인 사진을 앞의 몇 쪽만 저장하고 끝났다. */
+class PartSaved extends DocumentError {}
+
+const failSaving = (): never => {
+  throw new DocumentError('이 폴더에 저장할 수 없음', '');
+};
 
 /** 사진 도구 화면. 왼쪽에 사진 목록, 가운데에 미리보기, 오른쪽에 고를 것이 있다. */
 export class Tools {
@@ -464,6 +474,7 @@ export class Tools {
     this.choose(this.tool);
     const output = this.outputFor();
     let saved = 0;
+    let partly = 0;
     let skipped = 0;
     let firstOnly = 0;
     const entries = this.ready;
@@ -478,11 +489,13 @@ export class Tools {
         saved++;
         if (entry.moving || this.pagesOf(entry.pages) < (entry.pages ?? 1)) firstOnly++;
       } catch (error) {
-        if (job.signal.aborted) break;
+        const part = error instanceof PartSaved;
+        if (part) partly++;
+        else if (job.signal.aborted) break;
         if (!(error instanceof DocumentError)) console.error(error);
         entry.note.textContent = error instanceof DocumentError ? error.title : '저장하지 못함';
         entry.note.classList.add('failed');
-        skipped++;
+        if (!part) skipped++;
       }
     }
     // 그사이 도구를 닫았다. 다시 열려 있더라도 그 화면은 이 저장과 상관없다.
@@ -490,12 +503,13 @@ export class Tools {
     const stopped = job.signal.aborted;
     this.stopSaving();
     this.choose(this.tool);
-    const parts = [saved ? `${saved}장을 새 파일로 저장했습니다.` : '저장한 사진이 없습니다.'];
+    const parts = saved ? [`${saved}장을 새 파일로 저장했습니다.`] : partly ? [] : ['저장한 사진이 없습니다.'];
+    if (partly) parts.push(`${partly}장은 여러 쪽 가운데 일부만 저장했습니다.`);
     if (skipped) parts.push(`${skipped}장은 저장하지 않았습니다. 까닭은 목록에 적었습니다.`);
     if (firstOnly) parts.push(`움직이거나 여러 쪽인 사진 ${firstOnly}장은 첫 장면이나 첫 쪽만 저장했습니다.`);
     if (stopped) parts.push('나머지는 그만두었습니다.');
     this.result.replaceChildren(parts.join(' '));
-    if (saved) this.result.append(' ', button('폴더에서 보기', () => void showSaved().catch(console.error)));
+    if (saved || partly) this.result.append(' ', button('폴더에서 보기', () => void showSaved().catch(console.error)));
   }
 
   private async saveOne(entry: Entry, output: Output, signal: AbortSignal): Promise<string> {
@@ -522,14 +536,24 @@ export class Tools {
   }
 
   private async savePages(entry: Entry, blob: Blob, kind: ImageKind, edit: Edit, output: Output, count: number, signal: AbortSignal): Promise<string> {
+    const folder = count > MANY ? await startBatch(entry.file.id, this.tool).catch((error) => (console.error(error), failSaving())) : '';
     let first = '';
-    for (let page = 0; page < count; page++) {
-      const made = await this.saver.run(blob, kind, edit, output, page);
-      if ('problem' in made) throw new DocumentError(`${page + 1}쪽: ${made.problem}`, '');
-      const name = await this.write(entry, made, signal, page + 1);
-      first ||= name;
+    let page = 0;
+    try {
+      for (; page < count; page++) {
+        const made = await this.saver.run(blob, kind, edit, output, page);
+        if ('problem' in made) throw new DocumentError(`${page + 1}쪽: ${made.problem}`, '');
+        const name = await this.write(entry, made, signal, page + 1);
+        first ||= name;
+      }
+    } catch (error) {
+      if (!page) throw error;
+      const why = signal.aborted ? '그만둠' : error instanceof DocumentError ? error.title : (console.error(error), '저장하지 못함');
+      throw new PartSaved(`${count}쪽 중 앞의 ${page}쪽만 저장함 · ${why}`, '');
+    } finally {
+      if (folder) await endBatch().catch(console.error);
     }
-    return `${first} 등 ${count}쪽`;
+    return folder ? `새 폴더 ${folder}에 ${count}쪽` : `${first} 등 ${count}쪽`;
   }
 
   private async write(entry: Entry, made: Extract<Answer, { blob: Blob }>, signal: AbortSignal, page?: number): Promise<string> {
@@ -537,7 +561,7 @@ export class Tools {
     signal.throwIfAborted();
     return saveImage(entry.file.id, this.tool, made.kind, data, page ? { page: String(page) } : {}).catch((error) => {
       console.error(error);
-      throw new DocumentError('이 폴더에 저장할 수 없음', '');
+      return failSaving();
     });
   }
 

@@ -13,7 +13,7 @@ const RESERVED: &[&str] = &["CON", "PRN", "AUX", "NUL"];
 /// Windows 가 받아들이는 이름인가. 받지 않는 글자는 저절로 바꾸지 않고 알린다.
 fn valid(stem: &str, name: &str) -> bool {
     let device = stem.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
-    let numbered = (device.starts_with("COM") || device.starts_with("LPT")) && device.chars().count() == 4;
+    let numbered = ["COM", "LPT"].iter().any(|port| device.strip_prefix(port).is_some_and(|rest| rest.chars().count() == 1 && rest.contains(|c| "123456789¹²³".contains(c))));
     !stem.trim().is_empty()
         && !stem.starts_with(' ')
         && !name.ends_with(['.', ' '])
@@ -112,22 +112,13 @@ fn back(done: &[(PathBuf, PathBuf)]) -> io::Result<()> {
     done.iter().rev().try_for_each(|(from, to)| step(to, from, &mut Steps::new()))
 }
 
-pub fn undo(done: &Steps) -> Result<(), String> {
-    let left: HashSet<String> = done.iter().map(|(_, to)| key(to)).collect();
-    for (from, _) in done {
-        if !left.contains(&key(from)) && from.symlink_metadata().is_ok() {
-            return Err(format!("옛 이름의 파일이 이미 있습니다: {}", name(from)));
-        }
+/// 옛 이름으로 되돌린다. 그사이 옮기거나 지운 파일은 빼고 나머지만 한다.
+pub fn undo(done: &Steps) -> Result<Steps, String> {
+    let back: Steps = moves(done).into_iter().filter(|(_, to)| to.symlink_metadata().is_ok()).map(|(from, to)| (to, from)).collect();
+    if back.is_empty() {
+        return Err("되돌릴 파일이 없습니다".into());
     }
-    let mut redo = Steps::new();
-    for (from, to) in done.iter().rev() {
-        if let Err(error) = step(to, from, &mut redo) {
-            eprintln!("되돌리지 못함: {error}");
-            let _ = back(&redo);
-            return Err(format!("{}을(를) 되돌릴 수 없습니다. 옮겼거나 다른 프로그램에서 열려 있습니다", name(to)));
-        }
-    }
-    Ok(())
+    run(back)
 }
 
 /// 처음 이름에서 마지막 이름으로. 잠시 비켜 둔 것은 하나로 잇는다.
@@ -207,8 +198,18 @@ mod tests {
         assert_eq!(look(&folder), "1=1 2=2 있음=있음");
         let done = run(plan(&folder, &[("1", "새")])).unwrap();
         std::fs::write(folder.join("1"), "그사이").unwrap();
-        assert!(undo(&done).unwrap_err().contains("이미 있습니다"));
+        assert!(undo(&done).unwrap_err().contains("이미 있는"));
         assert_eq!(look(&folder), "1=그사이 2=2 새=1 있음=있음");
+    }
+
+    #[test]
+    fn a_missing_file_does_not_stop_the_others() {
+        let folder = folder("lost", &["1", "2", "3"]);
+        let done = run(plan(&folder, &[("1", "2"), ("2", "3"), ("3", "1")])).unwrap();
+        std::fs::remove_file(folder.join("3")).unwrap();
+        assert_eq!(undo(&done).unwrap().len(), 2);
+        assert_eq!(look(&folder), "1=1 3=3");
+        assert!(undo(&vec![(folder.join("a"), folder.join("b"))]).is_err());
     }
 
     #[test]
@@ -227,6 +228,6 @@ mod tests {
         }
         assert!(target(Path::new("/x/읽기"), "끝점.").is_err());
         assert!(target(from, &"가".repeat(252)).is_err());
-        assert!(target(from, "COMET").is_ok());
+        assert!(target(from, "COMET").is_ok() && target(from, "comp").is_ok());
     }
 }

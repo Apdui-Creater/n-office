@@ -22,11 +22,11 @@ const WAYS: Matrix[] = [
   [0, 1, -1, 0, 1, 0],
 ];
 
-/** 사진 한 장을 한 쪽으로. JPG 는 다시 압축하지 않고 그대로 넣는다. */
+/** 사진 한 장을 한 쪽으로. JPG 는 다시 압축하지 않되, 찍은 곳과 기기 정보는 빼고 넣는다. */
 export async function photoPdf(photos: PhotoPage[], paper: Paper): Promise<ArrayBuffer> {
   const doc = await PDFDocument.create();
   for (const { data, kind, size } of photos) {
-    const image = kind === 'jpg' ? await doc.embedJpg(data) : await doc.embedPng(data);
+    const image = kind === 'jpg' ? await doc.embedJpg(withoutInfo(new Uint8Array(data))) : await doc.embedPng(data);
     const { width, height, x, y, w, h } = place(size, paper);
     const page = doc.addPage([width, height]);
     const name = page.node.newXObject('Photo', image.ref);
@@ -44,12 +44,46 @@ export async function photoPdf(photos: PhotoPage[], paper: Paper): Promise<Array
   return made.slice().buffer;
 }
 
+/** 그림 앞에 붙은 조각들. 그림 자료가 시작되면 끝난다. */
+function* segments(jpg: Uint8Array): Generator<{ marker: number; start: number; end: number }> {
+  for (let at = 2; at + 4 <= jpg.length && jpg[at] === 0xff; ) {
+    const marker = jpg[at + 1];
+    if (marker === 0xff) {
+      at++; // 사이를 채운 바이트
+      continue;
+    }
+    if (marker === 0xda) return;
+    const end = at + 2 + (jpg[at + 2] << 8) + jpg[at + 3];
+    yield { marker, start: at, end };
+    at = end;
+  }
+}
+
+/** 찍은 곳, 기기, 설명이 적힌 조각(EXIF, XMP, IPTC, 주석)을 뺀다. 색 정보는 남긴다. */
+export function withoutInfo(jpg: Uint8Array): Uint8Array {
+  const kept: Uint8Array[] = [];
+  let from = 0;
+  for (const { marker, start, end } of segments(jpg)) {
+    if (marker !== 0xe1 && marker !== 0xed && marker !== 0xfe) continue;
+    kept.push(jpg.subarray(from, start));
+    from = end;
+  }
+  kept.push(jpg.subarray(from));
+  const made = new Uint8Array(kept.reduce((sum, part) => sum + part.length, 0));
+  let at = 0;
+  for (const part of kept) {
+    made.set(part, at);
+    at += part.length;
+  }
+  return made;
+}
+
 /** 휴대폰 사진에 적힌 방향. 없거나 읽지 못하면 1 */
 export function orientationOf(jpg: Uint8Array): number {
   const view = new DataView(jpg.buffer, jpg.byteOffset, jpg.byteLength);
   try {
-    for (let at = 2; view.getUint8(at) === 0xff && view.getUint8(at + 1) !== 0xda; at += 2 + view.getUint16(at + 2)) {
-      if (view.getUint8(at + 1) !== 0xe1 || view.getUint32(at + 4) !== 0x45786966) continue; // 'Exif'
+    for (const { marker, start: at } of segments(jpg)) {
+      if (marker !== 0xe1 || view.getUint32(at + 4) !== 0x45786966) continue; // 'Exif'
       const start = at + 10;
       const little = view.getUint16(start) === 0x4949;
       const list = start + view.getUint32(start + 4, little);

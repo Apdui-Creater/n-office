@@ -429,6 +429,21 @@ impl Index {
         Ok(())
     }
 
+    /// 이름을 바꾼 문서들을 한꺼번에 따라간다. 이름을 서로 넘겨받아도 겹치지 않게 잠시 다른 자리에 둔다.
+    pub fn follow(&self, moves: &[(PathBuf, PathBuf)]) -> Result<()> {
+        let mut database = self.database.lock().unwrap();
+        let change = database.transaction()?;
+        for (n, (from, _)) in moves.iter().enumerate() {
+            change.execute("UPDATE documents SET path = ?2 WHERE path = ?1", params![from.to_string_lossy(), format!("|{n}")])?;
+        }
+        for (n, (_, to)) in moves.iter().enumerate() {
+            // 그 이름을 쓰던 문서는 이제 없다.
+            change.execute("DELETE FROM documents WHERE path = ?1", [to.to_string_lossy()])?;
+            change.execute("UPDATE documents SET path = ?2 WHERE path = ?1", params![format!("|{n}"), to.to_string_lossy()])?;
+        }
+        change.commit()
+    }
+
     /// 저장한 글을 모두 지우고 파일 크기도 줄인다. 켜고 끈 설정과 제외 폴더는 남긴다.
     pub fn clear(&self) -> Result<()> {
         self.running.lock().unwrap().clear();
@@ -771,5 +786,18 @@ mod tests {
         let index = Index::open(file, false).unwrap();
         assert_eq!(index.search("예전글", "").unwrap().len(), 1);
         assert!(index.status().unwrap().documents[0].unread.is_empty());
+    }
+
+    #[test]
+    fn renamed_documents_keep_their_text() {
+        let (index, folder) = index("follow");
+        let at = |name: &str| folder.join(name);
+        for name in ["1", "2", "3"] {
+            fs::write(at(name), name).unwrap();
+            put(&index, &at(name), &format!("hash{name}"), &[page(&format!("글{name}"))]);
+        }
+        index.follow(&[(at("1"), at("2")), (at("2"), at("1")), (at("없음"), at("3"))]).unwrap();
+        let name_of = |wanted: &str| index.search(wanted, wanted).unwrap().into_iter().map(|found| found.name).collect::<Vec<_>>();
+        assert_eq!((name_of("글1"), name_of("글2"), name_of("글3")), (vec!["2".to_owned()], vec!["1".to_owned()], vec![]));
     }
 }

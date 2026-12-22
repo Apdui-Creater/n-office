@@ -70,6 +70,23 @@ impl Notes {
         Ok(true)
     }
 
+    /// 이 프로그램이 이름을 바꾼 문서의 노트를 따라 옮긴다. 이름을 서로 넘겨받아도 섞이지 않게 한꺼번에 한다.
+    pub fn follow(&self, moves: &[(PathBuf, PathBuf)]) -> io::Result<()> {
+        let _guard = self.cleared.lock().unwrap();
+        let mut result = Ok(());
+        for (file, record) in self.records()? {
+            let path = match moves.iter().find(|(from, _)| *from == record.path) {
+                Some((_, to)) => to.clone(),
+                // 그 이름을 쓰던 옛 문서의 노트. 자리만 떼어 두면 같은 내용의 문서를 열 때 다시 이어진다.
+                None if moves.iter().any(|(_, to)| *to == record.path) => PathBuf::new(),
+                None => continue,
+            };
+            let saved = store::write(&file, &serde_json::to_vec(&Record { path, ..record })?);
+            result = result.and(saved);
+        }
+        result
+    }
+
     pub fn remove(&self, path: &Path) -> io::Result<()> {
         let _guard = self.cleared.lock().unwrap();
         for (file, record) in self.records()? {
@@ -190,5 +207,20 @@ mod tests {
         fs::create_dir(folder.join("b-1.json")).unwrap(); // 파일이 아니어서 지우지 못한다
         assert!(notes.clear().is_err());
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn notes_follow_shifted_and_swapped_names() {
+        let folder = folder("follow");
+        let notes = Notes::new(folder.join("notes"));
+        let at = |name: &str| folder.join(name);
+        for name in ["1", "2", "3", "옛"] {
+            notes.save(&at(name), &format!("hash{name}"), json!(name), 0).unwrap();
+        }
+        let moves = [("1", "2"), ("2", "1"), ("3", "옛")].map(|(from, to)| (at(from), at(to)));
+        notes.follow(&moves).unwrap();
+        for (name, hash, wanted) in [("2", "hash1", "1"), ("1", "hash2", "2"), ("옛", "hash3", "3"), ("다른 곳", "hash옛", "옛")] {
+            assert_eq!(notes.load(&at(name), hash).unwrap().notes, Some(json!(wanted)));
+        }
     }
 }

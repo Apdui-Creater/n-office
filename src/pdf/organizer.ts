@@ -10,6 +10,7 @@ import {
   chooseOutput,
   closeBench,
   endBatch,
+  MANY,
   onImagesAdded,
   openBench,
   pickImages,
@@ -43,9 +44,6 @@ const LOST: Record<Loss, string> = {
   signature: '전자서명은 새 파일에서 효력이 없어 뺐습니다.',
   attachment: '첨부 파일은 옮기지 않았습니다.',
 };
-
-/** 파일이 이보다 많이 생기면 새 폴더에 담는다. */
-const MANY = 5;
 
 /** 목록에 담은 PDF나 사진. 열지 못하면 count 가 없고 note 에 까닭이 적힌다. */
 interface Entry {

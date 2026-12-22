@@ -17,6 +17,8 @@ export class Renamer {
   private order: 'name' | 'time' = 'name';
   /** 바로 앞에 바꿀 때 쓴 방법. 되돌리면 다시 보여 준다. */
   private last: Options | undefined;
+  /** 그때 바꾼 수 */
+  private renamed = 0;
   private busy = false;
   /** 열 때마다 는다. 닫은 뒤에 끝난 읽기를 버리는 데 쓴다. */
   private turn = 0;
@@ -27,6 +29,8 @@ export class Renamer {
   private panel = element('div', { className: 'tool-options' });
   private save = button('', () => void this.run(), { className: 'primary tool-save' });
   private result = element('p', { className: 'tool-result', role: 'status' });
+  /** 방법을 고치는 동안에도 남아 있게 결과 글과 따로 둔다. */
+  private back = button('되돌리기', () => void this.undo(), { title: '방금 바꾼 이름을 원래대로 (Ctrl+Z)' });
   private empty = element('div', { className: 'tool-empty' }, element('p', {}, '이름을 바꿀 파일을 추가하거나 이 창에 끌어다 놓으세요. 폴더도 됩니다.'));
 
   constructor(host: HTMLElement) {
@@ -42,7 +46,7 @@ export class Renamer {
         'div',
         { className: 'tool-body' },
         element('section', { className: 'tool-middle', ariaLabel: '바뀔 이름' }, this.empty, this.list, this.caption),
-        element('section', { ariaLabel: '바꿀 방법' }, this.panel, element('div', { className: 'tool-finish' }, this.save, this.result)),
+        element('section', { ariaLabel: '바꿀 방법' }, this.panel, element('div', { className: 'tool-finish' }, this.save, this.result, element('div', { className: 'buttons' }, this.back))),
       ),
     );
     drawIcons(host);
@@ -114,6 +118,8 @@ export class Renamer {
     const wrong = plans.filter((each) => each.problem).length;
     this.save.textContent = changed ? `파일 ${changed}개 이름 바꾸기` : '이름 바꾸기';
     this.save.disabled = this.busy || !changed || wrong > 0;
+    this.back.hidden = !this.last;
+    this.back.disabled = this.busy;
     if (!this.entries.length) this.caption.textContent = '';
     else if (wrong) this.caption.textContent = `쓸 수 없는 이름이 ${wrong}개 있습니다. 붉은 줄을 확인해 주세요.`;
     else this.caption.textContent = changed ? `${this.entries.length}개 중 ${changed}개의 이름이 바뀝니다.` : '오른쪽에서 바꿀 방법을 고르세요.';
@@ -179,20 +185,22 @@ export class Renamer {
     const plans = plan(this.entries, this.options);
     if (this.busy || plans.some(({ problem }) => problem)) return;
     const changes = this.entries.flatMap(({ id }, i): [number, string][] => (plans[i].changed ? [[id, plans[i].stem]] : []));
-    await this.work(() => renameFiles(changes), (count) => {
+    await this.work(() => renameFiles(changes), () => {
       this.last = this.options;
+      this.renamed = changes.length;
       this.options = startOptions();
-      this.result.replaceChildren(`${count}개의 이름을 바꿨습니다. 이 화면을 닫기 전까지 되돌릴 수 있습니다. `, button('되돌리기', () => void this.undo()));
+      this.result.replaceChildren(`${changes.length}개의 이름을 바꿨습니다. 이 화면을 닫기 전까지 되돌릴 수 있습니다.`);
     });
   }
 
   private async undo(): Promise<void> {
-    const { last } = this;
+    const { last, renamed } = this;
     if (!last) return;
     await this.work(undoRename, (count) => {
       this.options = last;
       this.last = undefined;
-      this.result.replaceChildren(`${count}개를 원래 이름으로 되돌렸습니다.`);
+      const lost = renamed - count;
+      this.result.replaceChildren(`${count}개를 원래 이름으로 되돌렸습니다.${lost > 0 ? ` 그사이 옮기거나 지운 ${lost}개는 뺐습니다.` : ''}`);
     });
   }
 
@@ -201,7 +209,7 @@ export class Renamer {
     const { turn } = this;
     this.busy = true;
     this.panel.inert = true;
-    this.save.disabled = true;
+    this.save.disabled = this.back.disabled = true;
     this.result.classList.remove('failed');
     try {
       const names = new Map(await act());

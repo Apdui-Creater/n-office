@@ -118,6 +118,20 @@ impl Recent {
         })
     }
 
+    /// 이름을 바꾼 문서들을 한꺼번에 따라간다.
+    pub fn follow(&self, moves: &[(PathBuf, PathBuf)]) -> io::Result<()> {
+        self.change(|entries| {
+            let moved = |path: &PathBuf| moves.iter().any(|(from, _)| from == path);
+            // 그 이름을 쓰던 문서는 이제 없다.
+            entries.retain(|e| moved(&e.path) || moves.iter().all(|(_, to)| *to != e.path));
+            for entry in entries {
+                if let Some((_, to)) = moves.iter().find(|(from, _)| *from == entry.path) {
+                    entry.path = to.clone();
+                }
+            }
+        })
+    }
+
     pub fn remove(&self, path: &Path) -> io::Result<()> {
         self.change(|entries| entries.retain(|e| e.path != path))
     }
@@ -208,5 +222,17 @@ mod tests {
         }
         assert_eq!(paths(&recent).len(), LIMIT);
         assert_eq!(paths(&recent)[0], Path::new("34.hwp"));
+    }
+
+    #[test]
+    fn renamed_documents_keep_their_views() {
+        let recent = store("follow");
+        for path in ["a", "b", "옛"] {
+            recent.open(Path::new(path)).unwrap();
+        }
+        recent.save(Path::new("a"), VIEW).unwrap();
+        recent.follow(&[("a", "b"), ("b", "옛")].map(|(from, to)| (from.into(), to.into()))).unwrap();
+        assert_eq!(paths(&recent), [Path::new("옛"), Path::new("b")]);
+        assert_eq!(recent.open(Path::new("b")).unwrap(), Some(VIEW));
     }
 }
