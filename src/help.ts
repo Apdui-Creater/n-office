@@ -57,10 +57,10 @@ const KEYS: [group: string, keys: [key: string, what: string][]][] = [
 ];
 
 const FORMATS: [name: string, limits: string][] = [
-  ['한글 HWP, HWPX', '드물게 글이 겹치거나 빠질 수 있으며, 그런 쪽은 위쪽 줄에 알려 줍니다.'],
+  ['한글 HWP, HWPX', '드물게 글이 겹치거나 빠질 수 있으며, 그런 쪽은 위쪽 줄에 알려 줍니다. Word로 바꾸면 메모, 차트, 글맵시처럼 옮기지 못한 것을 파일 옆에 적어 줍니다.'],
   ['한쇼 SHOW', '일부만 열립니다. 열리지 않으면 한쇼에서 PPTX나 PDF로 저장해 열어 주세요.'],
   ['PowerPoint PPTX', '애니메이션과 동영상은 움직이지 않습니다. 예전 PPT 파일은 열 수 없습니다.'],
-  ['PDF', '그림으로 스캔한 문서는 검색할 수 없습니다. 한글, Word, PPT도 PDF로 바꿔 저장할 수 있습니다. 편집을 막아 둔 문서는 다루지 않습니다.'],
+  ['PDF', '그림으로 스캔한 문서는 검색할 수 없습니다. 한글, Word, PPT도 PDF로 바꿔 저장할 수 있습니다. PDF를 Word로 바꾸면 문단과 표를 짐작해 다시 짜므로 원본과 견주어 보세요. 편집을 막아 둔 문서는 다루지 않습니다.'],
   ['사진', 'JPG, PNG, GIF, WebP, BMP, SVG, AVIF, TIFF. 아이폰의 HEIC 사진은 아직 열 수 없습니다.'],
   ['Word DOCX', '쪽 나눔이 Word와 조금 다를 수 있습니다. 예전 DOC 파일은 열 수 없습니다.'],
 ];

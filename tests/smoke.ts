@@ -7,6 +7,7 @@ import { basename, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PDFDocument } from '@cantoo/pdf-lib';
+import JSZip from 'jszip';
 
 const PORT = 9222;
 const EXPECTED: Record<string, number> = {
@@ -313,6 +314,20 @@ async function bundle(start: Target, folder: string): Promise<void> {
   // 굵은 글자는 테두리를 덧그려 나타내므로, 그대로 두면 글이 두 번씩 들어간다.
   const [first] = await textOf(join(folder, '한글.pdf'));
   check(!/(.)\1(.)\2(.)\3/u.test(first.replace(/[\s.\-·]/g, '')), '굵은 글자가 겹쳐 들어가지 않음', first.slice(0, 80));
+
+  await press(start, 'Word·PPT로');
+  for (const [target, kind, part, names] of [['Word', 'docx', 'word/document.xml', ['한글', '발표']], ['PPT', 'pptx', 'ppt/slides/slide2.xml', ['한글']]] as const) {
+    await press(start, target);
+    await evaluate(start, `document.querySelector('#pdf-tools .tool-result').textContent = ''; document.querySelector('#pdf-tools .tool-save').click()`);
+    await saved(`${target}로 저장`);
+    await shoot(start, `to-${kind}`);
+    for (const name of names) {
+      const file = join(folder, `${name}.${kind}`);
+      const inside = await (await JSZip.loadAsync(readFileSync(file))).file(part)?.async('string');
+      check(!!inside?.includes('시험') && (kind === 'pptx' || inside.includes('<w:tbl>') || name === '발표'), `${target}로 바꾸기`, name, `${statSync(file).size}바이트`);
+      cpSync(file, join('smoke-out', `${name}.${kind}`));
+    }
+  }
   await evaluate(start, `document.querySelector('#pdf-tools .tool-back').click()`);
 
   // 발표.pptx 는 다른 창에 먼저 열어, 노트를 두 곳에서 고치지 못하는지 본다.
