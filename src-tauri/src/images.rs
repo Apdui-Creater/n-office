@@ -4,6 +4,7 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fs::OpenOptions;
+use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering as Atomic};
@@ -17,7 +18,7 @@ use tauri_plugin_dialog::DialogExt;
 use crate::index::Index;
 use crate::notes::Notes;
 use crate::recent::Recent;
-use crate::rename::{self, Steps};
+use crate::rename::{self, Done, Steps};
 use crate::{library, Documents, NO_DOCUMENT};
 
 pub const EXTENSIONS: &[&str] = &["jpg", "jpeg", "jfif", "png", "gif", "webp", "bmp", "svg", "avif", "tif", "tiff"];
@@ -190,7 +191,9 @@ struct Bench {
     /// 여러 파일로 저장하는 동안 담는 새 폴더
     batch: Option<Batch>,
     /// 마지막으로 바꾼 이름
-    renamed: Steps,
+    renamed: Done,
+    /// 화면이 마지막으로 읽어 간 내용
+    seen: HashMap<usize, u64>,
 }
 
 #[derive(Clone, Serialize)]
@@ -259,10 +262,25 @@ impl Benches {
     }
 
     /// 되돌릴 때 쓸 이름. 되돌린 뒤에는 비운다.
-    fn set_renamed(&self, label: &str, done: Steps) {
+    fn set_renamed(&self, label: &str, done: Done) {
         if let Some(bench) = self.0.lock().unwrap().get_mut(label) {
             bench.renamed = done;
         }
+    }
+
+    /// 읽은 내용을 기억한다. `same` 이면 앞서 읽은 것과 같을 때만 true 이다. 처음 읽는 파일은 견줄 것이 없다.
+    fn see(&self, label: &str, id: usize, data: &[u8], same: bool) -> bool {
+        let mut hasher = DefaultHasher::new();
+        hasher.write(data);
+        let now = hasher.finish();
+        let mut benches = self.0.lock().unwrap();
+        let Some(bench) = benches.get_mut(label) else { return true };
+        let before = *bench.seen.entry(id).or_insert(now);
+        if same {
+            return before == now;
+        }
+        bench.seen.insert(id, now);
+        true
     }
 
     fn file(&self, label: &str, id: usize) -> Option<PathBuf> {
@@ -326,10 +344,15 @@ pub fn add_to_bench(app: &AppHandle, label: &str, paths: &[PathBuf]) {
     let _ = app.emit_to(label, "images-added", added);
 }
 
+/// `same` 이면 화면에 보여 준 뒤로 내용이 바뀐 파일은 넘기지 않고 "changed" 라고 알린다.
 #[tauri::command(async)]
-pub fn read_image(window: WebviewWindow, benches: State<Benches>, id: usize) -> Result<Response, String> {
+pub fn read_image(window: WebviewWindow, benches: State<Benches>, id: usize, same: bool) -> Result<Response, String> {
     let path = benches.file(window.label(), id).ok_or(NO_DOCUMENT)?;
-    std::fs::read(path).map(Response::new).map_err(|e| e.to_string())
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    if !benches.see(window.label(), id, &data, same) {
+        return Err("changed".into());
+    }
+    Ok(Response::new(data))
 }
 
 /// 저장할 폴더를 고르게 한다. 취소하면 바꾸지 않는다.
@@ -361,6 +384,11 @@ fn suffix(tool: &str) -> Option<&'static str> {
         "album" => "사진모음",
         "split" => "나눔",
         "image" => "그림",
+        "pad" => "여백",
+        "join" => "이어붙임",
+        "number" => "쪽번호",
+        "trim" => "여백자르기",
+        "steps" => "처리",
         _ => return None,
     })
 }
@@ -471,44 +499,74 @@ pub fn file_dates(window: WebviewWindow, benches: State<Benches>, ids: Vec<usize
         .collect()
 }
 
+/// 열어 둔 창은 옛 이름으로 노트를 저장하므로, 닫은 뒤에 바꾸게 한다.
+fn refuse_open(documents: &Documents, path: &Path) -> Result<(), String> {
+    match documents.window_showing(path) {
+        Some(_) => Err(format!("{}은(는) N-Vkit에서 열려 있습니다. 그 창을 먼저 닫아 주세요", name(path))),
+        None => Ok(()),
+    }
+}
+
+#[derive(Serialize)]
+pub struct Renamed {
+    names: Vec<(usize, String)>,
+    /// 바꾼 파일 수. 목록에서 뺀 파일도 센다.
+    count: usize,
+    /// 새 이름을 따라가지 못한 기록
+    behind: Vec<&'static str>,
+}
+
 /// 확장자는 두고 이름만 바꾼다. 바뀐 번호와 이름을 돌려준다.
 #[tauri::command(async)]
-pub fn rename_files(app: AppHandle, window: WebviewWindow, documents: State<Documents>, benches: State<Benches>, changes: Vec<(usize, String)>) -> Result<Vec<(usize, String)>, String> {
+pub fn rename_files(app: AppHandle, window: WebviewWindow, documents: State<Documents>, benches: State<Benches>, changes: Vec<(usize, String)>) -> Result<Renamed, String> {
     let mut plan = Vec::new();
     for (id, stem) in &changes {
         let from = benches.file(window.label(), *id).ok_or(NO_DOCUMENT)?;
-        if documents.window_showing(&from).is_some() {
-            return Err(format!("{}은(는) N-Vkit에서 열려 있습니다. 그 창을 먼저 닫아 주세요", name(&from)));
-        }
+        refuse_open(&documents, &from)?;
         plan.push((from.clone(), rename::target(&from, stem)?));
     }
     let done = rename::run(plan)?;
-    let changed = follow(&app, window.label(), &done);
+    let renamed = follow(&app, window.label(), &done.moves);
     benches.set_renamed(window.label(), done);
-    Ok(changed)
+    Ok(renamed)
 }
 
 /// 마지막으로 바꾼 이름을 되돌린다.
 #[tauri::command(async)]
-pub fn undo_rename(app: AppHandle, window: WebviewWindow, benches: State<Benches>) -> Result<Vec<(usize, String)>, String> {
+pub fn undo_rename(app: AppHandle, window: WebviewWindow, documents: State<Documents>, benches: State<Benches>) -> Result<Renamed, String> {
     let done = benches.0.lock().unwrap().get(window.label()).map(|bench| bench.renamed.clone()).unwrap_or_default();
-    let changed = follow(&app, window.label(), &rename::undo(&done)?);
-    benches.set_renamed(window.label(), Steps::new());
-    Ok(changed)
+    for (_, now) in &done.moves {
+        refuse_open(&documents, now)?;
+    }
+    let back = rename::undo(&done)?;
+    let renamed = follow(&app, window.label(), &back.moves);
+    benches.set_renamed(window.label(), Done::default());
+    Ok(renamed)
+}
+
+/// 따라가지 못한 기록을 다시 옮기고, 아직도 못 옮긴 것을 돌려준다.
+#[tauri::command(async)]
+pub fn retry_follow(app: AppHandle) -> Vec<&'static str> {
+    behind(&app, app.state::<Notes>().settle(), app.state::<Recent>().settle(), app.state::<Index>().settle())
 }
 
 /// 노트와 최근 문서와 색인이 새 이름을 따라가게 한다. 경로로 찾으므로, 그대로 두면 이름을 넘겨받은 다른 문서에 붙는다.
-fn follow(app: &AppHandle, label: &str, done: &Steps) -> Vec<(usize, String)> {
-    let moves = rename::moves(done);
-    // 이름은 이미 바뀌었다. 기록을 옮기지 못한 것은 실패로 알리지 않는다.
-    if let Err(error) = app.state::<Notes>().follow(&moves) {
-        eprintln!("노트를 옮기지 못함: {error}");
+/// 이름은 이미 바뀌었으므로, 기록을 옮기지 못한 것은 실패로 하지 않고 따로 알린다.
+fn follow(app: &AppHandle, label: &str, moves: &Steps) -> Renamed {
+    let behind = behind(app, app.state::<Notes>().follow(moves), app.state::<Recent>().follow(moves), app.state::<Index>().follow(moves));
+    Renamed { names: app.state::<Benches>().follow(label, moves), count: moves.len(), behind }
+}
+
+fn behind(app: &AppHandle, notes: io::Result<()>, recent: io::Result<()>, index: rusqlite::Result<()>) -> Vec<&'static str> {
+    let results = [("발표노트", notes.map_err(|e| e.to_string())), ("최근 문서", recent.map_err(|e| e.to_string())), ("전체 검색", library::changed(app, index))];
+    let mut behind = Vec::new();
+    for (what, result) in results {
+        if let Err(error) = result {
+            eprintln!("{what}을(를) 새 이름으로 옮기지 못함: {error}");
+            behind.push(what);
+        }
     }
-    if let Err(error) = app.state::<Recent>().follow(&moves) {
-        eprintln!("최근 문서를 옮기지 못함: {error}");
-    }
-    let _ = library::changed(app, app.state::<Index>().follow(&moves));
-    app.state::<Benches>().follow(label, &moves)
+    behind
 }
 
 /// 탐색기는 따옴표를 스스로 읽으므로, 경로를 규칙대로 감싸 넘긴다. 파일 이름에는 따옴표가 들 수 없다.
@@ -599,6 +657,18 @@ mod tests {
         let swap = vec![(folder.join("1"), folder.join("2")), (folder.join("2"), folder.join("1"))];
         assert_eq!(benches.follow("w", &swap), [(ids[0], "2".to_owned()), (ids[1], "1".to_owned())]);
         assert_eq!(benches.file("w", ids[0]).unwrap(), folder.join("2"));
+    }
+
+    #[test]
+    fn a_file_changed_after_the_preview_is_noticed() {
+        let benches = Benches::default();
+        benches.0.lock().unwrap().insert("w".into(), Bench::default());
+        assert!(benches.see("w", 1, b"a", true)); // 보여 준 적이 없다
+        assert!(benches.see("w", 1, b"a", true));
+        assert!(!benches.see("w", 1, b"b", true));
+        assert!(!benches.see("w", 1, b"b", true)); // 다시 보여 주기 전에는 계속 알린다
+        assert!(benches.see("w", 1, b"b", false));
+        assert!(benches.see("w", 1, b"b", true));
     }
 
     #[test]

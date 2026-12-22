@@ -118,18 +118,24 @@ impl Recent {
         })
     }
 
-    /// 이름을 바꾼 문서들을 한꺼번에 따라간다.
+    /// 이름을 바꾼 문서들을 한꺼번에 따라간다. 이름은 이미 바뀌었으므로, 파일에 쓰지 못해도 목록은 바꾼다.
     pub fn follow(&self, moves: &[(PathBuf, PathBuf)]) -> io::Result<()> {
-        self.change(|entries| {
-            let moved = |path: &PathBuf| moves.iter().any(|(from, _)| from == path);
-            // 그 이름을 쓰던 문서는 이제 없다.
-            entries.retain(|e| moved(&e.path) || moves.iter().all(|(_, to)| *to != e.path));
-            for entry in entries {
-                if let Some((_, to)) = moves.iter().find(|(from, _)| *from == entry.path) {
-                    entry.path = to.clone();
-                }
+        let mut entries = self.entries.lock().unwrap();
+        let moved = |path: &PathBuf| moves.iter().any(|(from, _)| from == path);
+        // 그 이름을 쓰던 문서는 이제 없다.
+        entries.retain(|e| moved(&e.path) || moves.iter().all(|(_, to)| *to != e.path));
+        for entry in entries.iter_mut() {
+            if let Some((_, to)) = moves.iter().find(|(from, _)| *from == entry.path) {
+                entry.path = to.clone();
             }
-        })
+        }
+        drop(entries);
+        self.settle()
+    }
+
+    /// 지금 목록을 파일에 다시 쓴다.
+    pub fn settle(&self) -> io::Result<()> {
+        self.change(|_| ())
     }
 
     pub fn remove(&self, path: &Path) -> io::Result<()> {
@@ -234,5 +240,17 @@ mod tests {
         recent.follow(&[("a", "b"), ("b", "옛")].map(|(from, to)| (from.into(), to.into()))).unwrap();
         assert_eq!(paths(&recent), [Path::new("옛"), Path::new("b")]);
         assert_eq!(recent.open(Path::new("b")).unwrap(), Some(VIEW));
+    }
+
+    #[test]
+    fn renamed_documents_are_followed_even_before_they_can_be_written() {
+        let recent = store("behind");
+        recent.open(Path::new("a")).unwrap();
+        fs::create_dir_all(recent.file.with_extension("tmp")).unwrap();
+        assert!(recent.follow(&[("a".into(), "b".into())]).is_err());
+        assert_eq!(paths(&recent), [Path::new("b")]);
+        fs::remove_dir(recent.file.with_extension("tmp")).unwrap();
+        recent.settle().unwrap();
+        assert_eq!(paths(&Recent::load(recent.file)), [Path::new("b")]);
     }
 }

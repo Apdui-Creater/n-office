@@ -176,6 +176,8 @@ pub struct Index {
     paused: AtomicBool,
     running: Mutex<HashMap<i64, Running>>,
     database: Mutex<Connection>,
+    /// 색인에 아직 적지 못한 이름 바꾸기
+    behind: Mutex<Vec<Vec<(PathBuf, PathBuf)>>>,
 }
 
 impl Index {
@@ -193,6 +195,7 @@ impl Index {
             managed,
             paused: AtomicBool::new(false),
             running: Mutex::default(),
+            behind: Mutex::default(),
             database: Mutex::new(database),
         })
     }
@@ -431,6 +434,21 @@ impl Index {
 
     /// 이름을 바꾼 문서들을 한꺼번에 따라간다. 이름을 서로 넘겨받아도 겹치지 않게 잠시 다른 자리에 둔다.
     pub fn follow(&self, moves: &[(PathBuf, PathBuf)]) -> Result<()> {
+        self.behind.lock().unwrap().push(moves.to_vec());
+        self.settle()
+    }
+
+    /// 적지 못한 이름 바꾸기를 바꾼 차례대로 다시 적는다.
+    pub fn settle(&self) -> Result<()> {
+        let mut behind = self.behind.lock().unwrap();
+        while let Some(moves) = behind.first() {
+            self.write_moves(moves)?;
+            behind.remove(0);
+        }
+        Ok(())
+    }
+
+    fn write_moves(&self, moves: &[(PathBuf, PathBuf)]) -> Result<()> {
         let mut database = self.database.lock().unwrap();
         let change = database.transaction()?;
         for (n, (from, _)) in moves.iter().enumerate() {
@@ -799,5 +817,19 @@ mod tests {
         index.follow(&[(at("1"), at("2")), (at("2"), at("1")), (at("없음"), at("3"))]).unwrap();
         let name_of = |wanted: &str| index.search(wanted, wanted).unwrap().into_iter().map(|found| found.name).collect::<Vec<_>>();
         assert_eq!((name_of("글1"), name_of("글2"), name_of("글3")), (vec!["2".to_owned()], vec!["1".to_owned()], vec![]));
+    }
+
+    #[test]
+    fn renaming_that_could_not_be_written_is_written_later() {
+        let (index, folder) = index("behind");
+        fs::write(folder.join("1"), "1").unwrap();
+        put(&index, &folder.join("1"), "hash1", &[page("글1")]);
+        let set = |on: &str| index.database.lock().unwrap().execute_batch(&format!("PRAGMA query_only = {on};")).unwrap();
+        set("ON");
+        assert!(index.follow(&[(folder.join("1"), folder.join("2"))]).is_err());
+        assert!(index.follow(&[(folder.join("2"), folder.join("3"))]).is_err());
+        set("OFF");
+        index.settle().unwrap();
+        assert_eq!(index.search("글1", "글1").unwrap()[0].name, "3");
     }
 }

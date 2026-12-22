@@ -44,31 +44,35 @@ export async function photoPdf(photos: PhotoPage[], paper: Paper): Promise<Array
   return made.slice().buffer;
 }
 
-/** 그림 앞에 붙은 조각들. 그림 자료가 시작되면 끝난다. */
+/** 파일을 이루는 조각들. 그림 자료는 앞 조각(SOS)에 붙이고, 그림이 끝나는 표시(EOI)까지만 본다. */
 function* segments(jpg: Uint8Array): Generator<{ marker: number; start: number; end: number }> {
-  for (let at = 2; at + 4 <= jpg.length && jpg[at] === 0xff; ) {
+  for (let at = 2; at + 2 <= jpg.length && jpg[at] === 0xff; ) {
     const marker = jpg[at + 1];
     if (marker === 0xff) {
       at++; // 사이를 채운 바이트
       continue;
     }
-    if (marker === 0xda) return;
-    const end = at + 2 + (jpg[at + 2] << 8) + jpg[at + 3];
+    if (marker === 0xd9) return yield { marker, start: at, end: at + 2 };
+    let end = at + 2 + (jpg[at + 2] << 8) + jpg[at + 3];
+    // 그림 자료 안의 FF 뒤에는 00 이나 되돌이 표시(D0~D7)만 온다. 여러 번 나눠 담은 사진은 이 조각이 되풀이된다.
+    if (marker === 0xda) while (end < jpg.length && !(jpg[end] === 0xff && jpg[end + 1] !== 0 && !(jpg[end + 1] >= 0xd0 && jpg[end + 1] <= 0xd7))) end++;
     yield { marker, start: at, end };
     at = end;
   }
 }
 
-/** 찍은 곳, 기기, 설명이 적힌 조각(EXIF, XMP, IPTC, 주석)을 뺀다. 색 정보는 남긴다. */
+/** 찍은 곳, 기기, 설명이 적힌 조각(EXIF, XMP, IPTC, 주석)과, 그림 뒤에 붙은 것(모션 포토의 영상 등)을 뺀다. 색 정보는 남긴다. */
 export function withoutInfo(jpg: Uint8Array): Uint8Array {
   const kept: Uint8Array[] = [];
   let from = 0;
+  let last = jpg.length;
   for (const { marker, start, end } of segments(jpg)) {
+    if (marker === 0xd9) last = end;
     if (marker !== 0xe1 && marker !== 0xed && marker !== 0xfe) continue;
     kept.push(jpg.subarray(from, start));
     from = end;
   }
-  kept.push(jpg.subarray(from));
+  kept.push(jpg.subarray(from, last));
   const made = new Uint8Array(kept.reduce((sum, part) => sum + part.length, 0));
   let at = 0;
   for (const part of kept) {

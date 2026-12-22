@@ -416,6 +416,7 @@ fn main() {
             images::file_dates,
             images::rename_files,
             images::undo_rename,
+            images::retry_follow,
             show::screens,
             show::place_show,
             show::end_show,

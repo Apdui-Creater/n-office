@@ -3,6 +3,7 @@ import { button, element } from '../dom.ts';
 import { DocumentError } from '../errors.ts';
 import { drawIcons } from '../icons.ts';
 import {
+  CHANGED,
   chooseOutput,
   closeBench,
   endBatch,
@@ -357,8 +358,9 @@ export class Tools {
     return { kind, quality: o.level, squeeze: true, maxBytes: kb > 0 ? kb * 1024 : undefined };
   }
 
-  private async load(entry: Entry): Promise<{ blob: Blob; kind: ImageKind }> {
-    const data = await readImage(entry.file.id).catch((error) => {
+  private async load(entry: Entry, same = false): Promise<{ blob: Blob; kind: ImageKind }> {
+    const data = await readImage(entry.file.id, same).catch((error) => {
+      if (error === CHANGED) throw new DocumentError('미리 본 뒤 내용이 바뀜. 눌러서 다시 확인해 주세요', '');
       console.error(error);
       throw new DocumentError('사진을 읽을 수 없습니다', '파일이 옮겨졌거나 읽을 권한이 없습니다.');
     });
@@ -513,7 +515,7 @@ export class Tools {
   }
 
   private async saveOne(entry: Entry, output: Output, signal: AbortSignal): Promise<string> {
-    const { blob, kind } = await this.load(entry);
+    const { blob, kind } = await this.load(entry, true);
     signal.throwIfAborted();
     if (this.tool === 'crop' && !entry.crop && this.options.ratio && !entry.size) {
       // 한 번도 보여 주지 않은 사진은 크기를 모른다.

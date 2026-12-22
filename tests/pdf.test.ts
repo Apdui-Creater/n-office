@@ -6,7 +6,7 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { assemble, openSource, type PageRef } from '../src/pdf/assemble.ts';
 import { every, moved, ranges } from '../src/pdf/order.ts';
 import { place } from '../src/pdf/paper.ts';
-import { orientationOf, photoPdf } from '../src/pdf/photos.ts';
+import { orientationOf, photoPdf, withoutInfo } from '../src/pdf/photos.ts';
 
 /** 쪽마다 "이름 번호" 라고 적힌 PDF. 모든 쪽에 다음 쪽으로 가는 링크와 양식 칸이 있다. */
 async function sample(name: string, count: number, turn = 0): Promise<ArrayBuffer> {
@@ -208,12 +208,14 @@ test('휴대폰으로 돌려 찍은 사진을 다시 압축하지 않고 PDF 로
   const way = orientationOf(jpg);
   assert.ok(way > 1);
   const bytes = (file: Buffer) => file.buffer.slice(file.byteOffset, file.byteOffset + file.length) as ArrayBuffer;
-  const album = await photoPdf([{ data: bytes(jpg), kind: 'jpg', size: { width: 800, height: 1200 } }, { data: bytes(png), kind: 'png', size: { width: 100, height: 100 } }], { size: 'photo', way: 'auto', margin: 0 });
+  // 모션 포토는 사진 뒤에 영상이 붙어 있다.
+  const album = await photoPdf([{ data: bytes(Buffer.concat([jpg, Buffer.from('ftypmp42 영상')])), kind: 'jpg', size: { width: 800, height: 1200 } }, { data: bytes(png), kind: 'png', size: { width: 100, height: 100 } }], { size: 'photo', way: 'auto', margin: 0 });
   const made = await make([['album', album]], [[0, 1], [0, 0]]);
   const out = Buffer.from(made.data);
   // 그림 자료는 한 바이트도 다르지 않고, 찍은 정보는 없다.
   assert.ok(out.includes(jpg.subarray(jpg.indexOf(Buffer.from([0xff, 0xdb])))));
-  assert.ok(jpg.includes('Exif') && !out.includes('Exif'));
+  assert.ok(jpg.includes('Exif') && !out.includes('Exif') && !out.includes('ftypmp42'));
+  assert.deepEqual(Buffer.from(withoutInfo(Buffer.concat([jpg, jpg]))), Buffer.from(withoutInfo(jpg)));
   const doc = await PDFDocument.load(made.data);
   assert.deepEqual(doc.getPages().map((page) => Math.round(page.getWidth())), [75, 600]);
   assert.equal(orientationOf(new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0, 20, 0x45, 0x78, 0x69, 0x66])), 1);

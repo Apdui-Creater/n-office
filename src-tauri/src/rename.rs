@@ -3,10 +3,50 @@
 use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-/// 한 번에 바꾼 것. 되돌릴 때는 거꾸로 한다.
+use file_id::FileId;
+
+/// 바꾼 차례대로 적은 옛 자리와 새 자리
 pub type Steps = Vec<(PathBuf, PathBuf)>;
+
+/// 한 번에 바꾼 것. 파일마다 처음 자리와 마지막 자리만 남긴다.
+#[derive(Clone, Debug, Default)]
+pub struct Done {
+    pub moves: Steps,
+    /// moves 와 같은 차례. 되돌릴 때 같은 파일인지 가린다.
+    marks: Vec<Option<Mark>>,
+}
+
+impl Done {
+    fn new(steps: &Steps) -> Self {
+        let moves = moves(steps);
+        let marks = moves.iter().map(|(_, now)| Mark::of(now)).collect();
+        Self { moves, marks }
+    }
+}
+
+/// 이름이 같아도 다른 파일인지 가리는 값. 내용을 고쳐도 같다.
+/// NTFS 는 번호를 다시 쓰지 않는다. 다른 드라이브는 다시 쓰기도 하므로 만든 때도 본다.
+#[derive(Clone, Debug, PartialEq)]
+struct Mark {
+    id: FileId,
+    created: Option<SystemTime>,
+}
+
+impl Mark {
+    fn of(path: &Path) -> Option<Self> {
+        let id = file_id::get_file_id(path).ok()?;
+        // 번호를 주지 않는 드라이브는 0을 돌려준다.
+        let known = match id {
+            FileId::Inode { inode_number, .. } => inode_number != 0,
+            FileId::LowRes { file_index, .. } => file_index != 0,
+            FileId::HighRes { file_id, .. } => file_id != 0,
+        };
+        let created = if matches!(id, FileId::HighRes { .. }) { None } else { path.metadata().and_then(|data| data.created()).ok() };
+        known.then_some(Self { id, created })
+    }
+}
 
 const RESERVED: &[&str] = &["CON", "PRN", "AUX", "NUL"];
 
@@ -41,7 +81,7 @@ pub fn target(from: &Path, stem: &str) -> Result<PathBuf, String> {
 }
 
 /// 모두 바꾸거나, 하나도 바꾸지 않는다. 서로 이름을 맞바꾸는 것도 된다.
-pub fn run(changes: Vec<(PathBuf, PathBuf)>) -> Result<Steps, String> {
+pub fn run(changes: Vec<(PathBuf, PathBuf)>) -> Result<Done, String> {
     let changes: Vec<_> = changes.into_iter().filter(|(from, to)| from != to).collect();
     let sources: HashSet<String> = changes.iter().map(|(from, _)| key(from)).collect();
     let mut targets = HashSet::new();
@@ -65,7 +105,7 @@ pub fn run(changes: Vec<(PathBuf, PathBuf)>) -> Result<Steps, String> {
             }
         }
     })?;
-    Ok(done)
+    Ok(Done::new(&done))
 }
 
 fn name(path: &Path) -> String {
@@ -112,17 +152,18 @@ fn back(done: &[(PathBuf, PathBuf)]) -> io::Result<()> {
     done.iter().rev().try_for_each(|(from, to)| step(to, from, &mut Steps::new()))
 }
 
-/// 옛 이름으로 되돌린다. 그사이 옮기거나 지운 파일은 빼고 나머지만 한다.
-pub fn undo(done: &Steps) -> Result<Steps, String> {
-    let back: Steps = moves(done).into_iter().filter(|(_, to)| to.symlink_metadata().is_ok()).map(|(from, to)| (to, from)).collect();
+/// 옛 이름으로 되돌린다. 그사이 옮기거나 지웠거나 다른 파일로 바뀐 것은 빼고 나머지만 한다.
+pub fn undo(done: &Done) -> Result<Done, String> {
+    let same = |((_, now), mark): &(&(PathBuf, PathBuf), &Option<Mark>)| mark.is_some() && Mark::of(now) == **mark;
+    let back: Steps = done.moves.iter().zip(&done.marks).filter(same).map(|((from, to), _)| (to.clone(), from.clone())).collect();
     if back.is_empty() {
-        return Err("되돌릴 파일이 없습니다".into());
+        return Err("되돌릴 파일이 없습니다. 그사이 옮기거나 지웠거나 다른 파일로 바뀌었습니다".into());
     }
     run(back)
 }
 
 /// 처음 이름에서 마지막 이름으로. 잠시 비켜 둔 것은 하나로 잇는다.
-pub fn moves(done: &Steps) -> Steps {
+fn moves(done: &Steps) -> Steps {
     let mut made = Steps::new();
     for (from, to) in done {
         match made.iter_mut().find(|(_, last)| last == from) {
@@ -184,8 +225,8 @@ mod tests {
         let folder = folder("swap", &["1", "2", "3", "a", "b"]);
         let done = run(plan(&folder, &[("1", "2"), ("2", "3"), ("3", "4"), ("a", "b"), ("b", "a")])).unwrap();
         assert_eq!(look(&folder), "2=1 3=2 4=3 a=b b=a");
-        assert_eq!(moves(&done).len(), 5);
-        assert!(moves(&done).contains(&(folder.join("a"), folder.join("b"))));
+        assert_eq!(done.moves.len(), 5);
+        assert!(done.moves.contains(&(folder.join("a"), folder.join("b"))));
         undo(&done).unwrap();
         assert_eq!(look(&folder), "1=1 2=2 3=3 a=a b=b");
     }
@@ -207,9 +248,22 @@ mod tests {
         let folder = folder("lost", &["1", "2", "3"]);
         let done = run(plan(&folder, &[("1", "2"), ("2", "3"), ("3", "1")])).unwrap();
         std::fs::remove_file(folder.join("3")).unwrap();
-        assert_eq!(undo(&done).unwrap().len(), 2);
+        assert_eq!(undo(&done).unwrap().moves.len(), 2);
         assert_eq!(look(&folder), "1=1 3=3");
-        assert!(undo(&vec![(folder.join("a"), folder.join("b"))]).is_err());
+        assert!(undo(&Done::new(&vec![(folder.join("a"), folder.join("b"))])).is_err());
+    }
+
+    #[test]
+    fn another_file_that_took_the_name_is_left_alone() {
+        let folder = folder("replaced", &["1", "2"]);
+        let done = run(plan(&folder, &[("1", "하나"), ("2", "둘")])).unwrap();
+        // 고쳐 쓴 파일은 같은 파일이다.
+        std::fs::write(folder.join("둘"), "고침").unwrap();
+        std::fs::remove_file(folder.join("하나")).unwrap();
+        std::fs::write(folder.join("하나"), "다른 파일").unwrap();
+        assert_eq!(undo(&done).unwrap().moves.len(), 1);
+        assert_eq!(look(&folder), "2=고침 하나=다른 파일");
+        assert!(undo(&done).is_err());
     }
 
     #[test]
