@@ -98,6 +98,8 @@ export interface Look {
   /** 글자 폭(%) */
   stretch?: number;
   spacing?: number;
+  /** 누르면 열리는 주소 */
+  link?: string;
 }
 
 export type Inline =

@@ -10,6 +10,10 @@ export interface Leaf {
   art: Box[];
   /** 쪽의 한 부분을 그림으로 떠낸다. */
   shoot(box: Box): Promise<{ data: Uint8Array; type: string }>;
+  /** 누르면 열리는 주소. 문서 안의 다른 쪽으로 가는 것은 url 이 비었다. */
+  links?: (Box & { url: string })[];
+  /** 무슨 글자인지 적혀 있지 않은 글자의 수 */
+  unread?: number;
 }
 
 export interface Box {
@@ -32,6 +36,11 @@ export interface Word {
   color: string;
   /** 글자 뒤에 칠한 색 */
   back?: string;
+  /** 비스듬하거나 세로로 놓여, 자리만 맞춰 바로 세운 글 */
+  turned?: boolean;
+  /** 화면에 보이지 않게 넣은 글. 스캔에서 읽어 둔 글자가 이렇게 들어 있다. */
+  hidden?: boolean;
+  link?: string;
   /** 이름이 없는 글꼴이면 문서 안에서 그 글꼴을 가리키는 표시와 먹의 진하기. 굵은 글꼴을 가려내는 데 쓴다. */
   nameless?: { key: string; ink: number };
 }
@@ -46,5 +55,11 @@ export interface Rule {
   color: string;
 }
 
-export type Fill = Box & { color: string };
+/** vague 는 그러데이션이나 무늬라 색을 어림한 것 */
+export type Fill = Box & { color: string; vague?: boolean };
 export type Image = Box & { data: Uint8Array; type: string };
+
+export const both = (a: Box, b: Box): Box => {
+  const [x, y] = [Math.min(a.x, b.x), Math.min(a.y, b.y)];
+  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
+};

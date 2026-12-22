@@ -1,5 +1,5 @@
 import { OPS, Util, type PDFDocumentProxy } from 'pdfjs-dist';
-import type { Box, Fill, Image, Leaf, Rule, Word } from './leaf.ts';
+import { both, type Box, type Fill, type Image, type Leaf, type Rule, type Word } from './leaf.ts';
 import type { Painter } from './painter.ts';
 
 type Matrix = number[];
@@ -7,18 +7,21 @@ type Matrix = number[];
 /** 선으로 볼 네모의 굵기 */
 const THIN = 2.5;
 
-export async function readLeaf(doc: PDFDocumentProxy, index: number, turns: number, painter: Painter): Promise<Leaf> {
+export async function readLeaf(doc: PDFDocumentProxy, index: number, turns: number, painter: Painter, again = false): Promise<Leaf> {
   const page = await doc.getPage(index + 1);
   const rotation = (page.rotate + turns * 90) % 360;
   const view = page.getViewport({ scale: 1, rotation });
   // 글꼴 이름은 그리는 차례를 읽은 뒤에야 알 수 있다.
   const list = await page.getOperatorList();
   const fonts = new Map<string, Font>();
-  const { rules, fills, art, pictures, words } = drawn(list.fnArray, list.argsArray, view.transform, view, (name) => {
+  const { unread, across, ...found } = drawn(list.fnArray, list.argsArray, view.transform, view, (name) => {
     let font = fonts.get(name);
     if (!font) fonts.set(name, (font = fontOf(name, page.commonObjs.has(name) ? page.commonObjs.get(name) : undefined)));
     return font;
   });
+  // 종이를 돌려 쓴 쪽은 바로 돌려서 읽는다.
+  if (across && !again) return readLeaf(doc, index, turns + across, painter, true);
+  const { rules, fills, art, pictures, words } = found;
   const nameless = words.filter((word) => word.nameless);
   if (nameless.length) for (const [i, ink] of (await painter.weigh(page, rotation, nameless)).entries()) nameless[i].nameless!.ink = ink;
   const images: Image[] = [];
@@ -30,9 +33,10 @@ export async function readLeaf(doc: PDFDocumentProxy, index: number, turns: numb
     }
     images.push(made ? { ...box, ...made } : { ...seen, ...(await painter.shoot(page, rotation, seen)) });
   }
+  const links = (await page.getAnnotations()).flatMap(({ subtype, url, dest, rect }) => (subtype === 'Link' && (url || dest) ? [{ ...around([view.convertToViewportPoint(rect[0], rect[1]), view.convertToViewportPoint(rect[2], rect[3])] as [number, number][]), url: (url as string) ?? '' }] : []));
   painter.close();
   page.cleanup();
-  return { width: view.width, height: view.height, words, rules, fills, art, images, shoot: (box) => painter.shoot(page, rotation, box) };
+  return { width: view.width, height: view.height, words, rules, fills, art, images, links, unread, shoot: (box) => painter.shoot(page, rotation, box) };
 }
 
 interface Font {
@@ -106,6 +110,8 @@ interface State {
   stroke: string;
   width: number;
   clip: Box;
+  /** 네모가 아닌 모양으로 잘랐는지 */
+  shaped: boolean;
   font: string;
   size: number;
   /** 글자 사이, 낱말 사이, 가로 배율, 줄 간격, 올린 높이 */
@@ -130,13 +136,18 @@ const STROKES = new Set<number>([OPS.stroke, OPS.closeStroke, OPS.fillStroke, OP
 /** 그리는 차례를 따라가며 선과 바탕과 그림을 모은다. */
 function drawn(fns: number[], args: unknown[][], start: Matrix, page: { width: number; height: number }, fontNamed: (name: string) => Font) {
   const words: Word[] = [];
-  const near = new Map<string, Word[]>();
+  const near = new Map<string, { x: number; y: number; word: Word }[]>();
+  let unread = 0;
+  // 세로로 쓰거나 돌린 글. 다음 글자가 올 자리에 오면 잇는다.
+  let leaning: { word: Word; box: Box; x: number; y: number; dx: number; dy: number } | undefined;
+  const facing = [0, 0, 0, 0];
   const rules: Rule[] = [];
   const fills: Fill[] = [];
   const art: Box[] = [];
   // 돌리거나 뒤집거나 잘라 쓴 그림은 원본 없이, 보이는 대로 떠내게 한다.
   const pictures: { box: Box; seen: Box; source: unknown }[] = [];
-  let now: State = { matrix: start, fill: '000000', stroke: '000000', width: 1, clip: { x: 0, y: 0, w: page.width, h: page.height }, font: '', size: 1, between: 0, space: 0, stretch: 1, leading: 0, rise: 0, mode: 0 };
+  const plain: State = { matrix: start, fill: '000000', stroke: '000000', width: 1, clip: { x: 0, y: 0, w: page.width, h: page.height }, shaped: false, font: '', size: 1, between: 0, space: 0, stretch: 1, leading: 0, rise: 0, mode: 0 };
+  let now = { ...plain };
   let [text, line]: Matrix[] = [[1, 0, 0, 1, 0, 0], [1, 0, 0, 1, 0, 0]];
   let clipping = false;
   const saved: State[] = [];
@@ -145,10 +156,19 @@ function drawn(fns: number[], args: unknown[][], start: Matrix, page: { width: n
   const picture = (source: unknown) => {
     const box = around([[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => place(now.matrix, x, y)));
     const inside = within(box, now.clip);
-    if (inside.w <= 6 || inside.h <= 6) return;
+    if (inside.w < 0 || inside.h < 0) return;
+    // 글자를 한 자씩 작은 그림으로 넣은 문서도 있다. 묶어서 떠낸다.
+    if (inside.w <= 6 || inside.h <= 6) return void art.push(inside);
     const [a, b, c, d] = now.matrix;
     const whole = a > 0 && d < 0 && Math.abs(b) + Math.abs(c) < a * 0.01 && inside.w * inside.h > box.w * box.h * 0.97;
     pictures.push({ box, seen: inside, source: whole ? source : undefined });
+  };
+  // 작은 그림 여럿을 한꺼번에 그린 것
+  const many = (placed: Matrix[]) => {
+    for (const each of placed) {
+      const box = within(around([[0, 0], [1, 0], [0, 1], [1, 1]].map(([x, y]) => place(Util.transform(now.matrix, each), x, y))), now.clip);
+      if (box.w > 0 && box.h > 0) art.push(box);
+    }
   };
   const move = (x: number, y: number) => {
     line = Util.transform(line, [1, 0, 0, 1, x, y]);
@@ -157,6 +177,7 @@ function drawn(fns: number[], args: unknown[][], start: Matrix, page: { width: n
   const write = (glyphs: (Glyph | number)[]) => {
     const font = fontNamed(now.font);
     const { size } = now;
+    const way = Math.sign(size) || 1;
     let word: Word | undefined;
     const forward = (by: number) => (text = Util.transform(text, font.upright ? [1, 0, 0, 1, 0, by] : [1, 0, 0, 1, by * now.stretch, 0]));
     for (const glyph of glyphs) {
@@ -168,7 +189,10 @@ function drawn(fns: number[], args: unknown[][], start: Matrix, page: { width: n
       const wide = (font.upright ? (glyph.vmetric?.[0] ?? -1000) : glyph.width) * font.unit * size;
       forward(wide + (font.upright ? -1 : 1) * (now.between + (glyph.isSpace ? now.space : 0)));
       const letter = glyph.unicode.normalize('NFC').replace(/[\ufb00-\ufb06]/g, (each) => each.normalize('NFKC')).replace(/[\0-\x1f\u00ad\ufeff]/g, '');
-      if (!letter) continue;
+      if (!letter) {
+        if (wide && !/[\u00ad\ufeff]/.test(glyph.unicode)) unread++;
+        continue;
+      }
       if (!letter.trim()) {
         // 글과 띄어쓰기를 따로 그리는 문서도 있다.
         const last = word ?? words.at(-1);
@@ -177,29 +201,50 @@ function drawn(fns: number[], args: unknown[][], start: Matrix, page: { width: n
         word = undefined;
         continue;
       }
-      const tall = Math.hypot(c, d) * size;
-      const turned = Math.abs(b) > Math.abs(a) * 0.1;
-      const long = font.upright || turned ? tall : wide * now.stretch * Math.hypot(a, b);
-      const [x, y] = font.upright ? [e - tall / 2, f + tall * 0.88] : turned ? [Math.min(e, e + c * size), f] : [e + c * now.rise, f + d * now.rise];
+      const tall = Math.hypot(c, d) * Math.abs(size);
+      const flat = Math.hypot(a, b) || 1;
+      const [dx, dy] = font.upright ? [-c, -d].map((side) => side / (Math.hypot(c, d) || 1)) : [(a / flat) * way, (b / flat) * way];
+      facing[Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 0 : 2) : font.upright ? 0 : dy < 0 ? 1 : 3]++;
+      const turned = font.upright || dx < 0.995;
+      const long = Math.abs(wide) * (font.upright ? Math.hypot(c, d) : now.stretch * flat);
+      const [x, y] = turned ? [e, f] : [e + c * now.rise, f + d * now.rise];
       if (x > page.width || x + long < 0 || y < 0 || y - tall > page.height) continue;
       // 굵게 보이려고 조금 비껴 여러 번 쓴 글자
-      const spot = `${letter} ${Math.round(y / 4)}`;
-      const again = near.get(spot)?.find((each) => Math.abs(each.y - y) < tall * 0.08 && x > each.x - tall * 0.08 && x < each.x + each.w + tall * 0.08 && [...each.text].some((each_, n) => each_ === letter && Math.abs(each.x + (each.w * n) / Math.max(1, each.text.trimEnd().length) - x) < tall * 0.08));
+      const hidden = now.mode === 3 || now.mode === 7;
+      const spots = [-1, 0, 1].map((step) => `${letter}${hidden ? ' ' : ''}${Math.round(y / 4) + step}`);
+      const again = spots.flatMap((spot) => near.get(spot) ?? []).find((each) => Math.hypot(each.x - x, each.y - y) < tall * 0.08)?.word;
       if (again) {
         again.bold = true;
         word = undefined;
         continue;
       }
-      const color = now.mode === 3 || now.mode === 7 ? '000000' : now.mode === 1 ? now.stroke : (now.fill ?? '000000');
-      if (word && !turned && Math.abs(word.x + word.w - x) < tall * 0.15) {
+      const color = hidden ? '000000' : now.mode === 1 ? now.stroke : (now.fill ?? '000000');
+      const looks = { size: tall, font: font.font, bold: font.bold || now.mode === 2, color, ...(hidden && { hidden }), ...(font.nameless && { nameless: { key: font.nameless, ink: 0 } }) };
+      if (turned) {
+        // 가운데를 놓인 자리에 맞춰 가로로 눕힌다.
+        const [ux, uy] = font.upright ? [0, 0] : [c, d].map((side) => (side / (Math.hypot(c, d) || 1)) * way * tall * 0.8);
+        const half = font.upright ? tall / 2 : 0;
+        let box = around([[x - half, y], [x + half, y], [x + dx * long, y + dy * long], [x + ux, y + uy], [x + ux + dx * long, y + uy + dy * long]]);
+        const ahead = leaning ? (x - leaning.x) * dx + (y - leaning.y) * dy : 0;
+        const aside = leaning ? Math.abs((x - leaning.x) * dy - (y - leaning.y) * dx) : 0;
+        if (leaning && leaning.dx * dx + leaning.dy * dy > 0.99 && Math.abs(ahead) < tall * 1.2 && aside < tall * 0.2 && !leaning.word.hidden === !hidden) {
+          ({ word } = leaning);
+          box = both(leaning.box, box);
+          word.text += (ahead > tall * 0.15 ? ' ' : '') + letter;
+        } else {
+          word = { text: letter, x, y, w: 0, italic: font.italic, turned, ...looks };
+          words.push(word);
+        }
+        [word.x, word.w, word.y] = [box.x, box.w, box.y + box.h / 2 + word.size * 0.35];
+        leaning = { word, box, x: x + dx * long, y: y + dy * long, dx, dy };
+      } else if (word && Math.abs(word.x + word.w - x) < tall * 0.15) {
         word.text += letter;
         word.w = x + long - word.x;
       } else {
-        word = { text: letter, x, y, w: long, size: tall, font: font.font, bold: font.bold || now.mode === 2, italic: font.italic || (!turned && Math.abs(c) > Math.abs(d) * 0.15), color };
-        if (font.nameless) word.nameless = { key: font.nameless, ink: 0 };
+        word = { text: letter, x, y, w: long, italic: font.italic || Math.abs(c) > Math.abs(d) * 0.15, ...looks };
         words.push(word);
       }
-      near.set(spot, [...(near.get(spot) ?? []), word]);
+      near.set(spots[1], [...(near.get(spots[1]) ?? []), { x, y, word }]);
     }
   };
   for (const [i, fn] of fns.entries()) {
@@ -220,6 +265,22 @@ function drawn(fns: number[], args: unknown[][], start: Matrix, page: { width: n
         break;
       case OPS.paintFormXObjectEnd:
         now = saved.pop() ?? now;
+        break;
+      case OPS.beginAnnotation: {
+        // 도장이나 채운 양식처럼 문서 위에 얹은 것. 앞에서 그리던 것과 상관없이 새로 시작한다.
+        const [, rect, placed, matrix] = own as [string, number[] | null, Matrix, Matrix];
+        saved.length = 0;
+        now = { ...plain, matrix: Util.transform(Util.transform(start, placed), matrix) };
+        if (rect) now.clip = within(around([[rect[0], rect[1]], [rect[2], rect[3]]].map(([x, y]) => place(start, x, y))), plain.clip);
+        break;
+      }
+      case OPS.endAnnotation:
+        now = { ...plain };
+        break;
+      case OPS.shadingFill:
+        if (now.clip.w < 0 || now.clip.h < 0) break;
+        if (now.shaped) art.push(now.clip);
+        else fills.push({ ...now.clip, color: 'D9D9D9', vague: true });
         break;
       case OPS.beginText:
         text = line = [1, 0, 0, 1, 0, 0];
@@ -278,8 +339,25 @@ function drawn(fns: number[], args: unknown[][], start: Matrix, page: { width: n
         now.stroke = hex(own[0]) ?? '000000';
         break;
       case OPS.paintImageMaskXObject:
+      case OPS.paintSolidColorImageMask:
         picture(undefined);
         break;
+      case OPS.paintImageMaskXObjectGroup:
+        many((own[0] as { transform: Matrix }[]).map(({ transform }) => transform));
+        break;
+      case OPS.paintInlineImageXObjectGroup:
+        many((own[1] as { transform: Matrix }[]).map(({ transform }) => transform));
+        break;
+      case OPS.paintImageMaskXObjectRepeat: {
+        const [, scaleX, skewX = 0, skewY = 0, scaleY, at] = own as [unknown, number, number, number, number, ArrayLike<number>];
+        many(Array.from({ length: at.length / 2 }, (_, i) => [scaleX, skewX, skewY, scaleY, at[i * 2], at[i * 2 + 1]]));
+        break;
+      }
+      case OPS.paintImageXObjectRepeat: {
+        const [, scaleX, scaleY, at] = own as [unknown, number, number, ArrayLike<number>];
+        many(Array.from({ length: at.length / 2 }, (_, i) => [scaleX, 0, 0, scaleY, at[i * 2], at[i * 2 + 1]]));
+        break;
+      }
       case OPS.paintImageXObject:
       case OPS.paintInlineImageXObject:
         picture(own[0]);
@@ -288,7 +366,9 @@ function drawn(fns: number[], args: unknown[][], start: Matrix, page: { width: n
         const [op, [data]] = own as [number, [ArrayLike<number> | null]];
         if (clipping) {
           clipping = false;
-          const points = data ? paths(data, (x, y) => place(now.matrix, x, y)).flatMap(({ points }) => points) : [];
+          const cut = data ? paths(data, (x, y) => place(now.matrix, x, y)) : [];
+          const points = cut.flatMap(({ points }) => points);
+          now.shaped ||= cut.some(({ curved, points }) => curved || points.length > 6);
           now.clip = points.length ? within(around(points), now.clip) : { x: 0, y: 0, w: -1, h: -1 };
         }
         if (!data || !(FILLS.has(op) || STROKES.has(op))) break;
@@ -303,7 +383,7 @@ function drawn(fns: number[], args: unknown[][], start: Matrix, page: { width: n
               const color = now.fill ?? 'D9D9D9';
               if (box.h <= THIN && box.w > box.h * 2) rules.push({ x1: seen.x, x2: seen.x + seen.w, y1: box.y + box.h / 2, y2: box.y + box.h / 2, width: box.h, color });
               else if (box.w <= THIN && box.h > box.w * 2) rules.push({ x1: box.x + box.w / 2, x2: box.x + box.w / 2, y1: seen.y, y2: seen.y + seen.h, width: box.w, color });
-              else fills.push({ ...seen, color });
+              else fills.push({ ...seen, color, ...(!now.fill && { vague: true }) });
             } else art.push(seen);
           } else if (FILLS.has(op) && straight && path.points.length <= 6 && box.w > THIN && box.h > THIN) fills.push({ ...seen, color: 'FFFFFF' });
           if (STROKES.has(op) && now.stroke !== 'FFFFFF') {
@@ -326,7 +406,10 @@ function drawn(fns: number[], args: unknown[][], start: Matrix, page: { width: n
       }
     }
   }
-  return { rules, fills, art, pictures, words };
+  // 글이 거의 다 한쪽으로 누웠으면 쪽을 돌려야 바로 읽힌다.
+  const most = facing.indexOf(Math.max(...facing));
+  const across = facing[most] > facing.reduce((sum, count) => sum + count, 0) * 0.7 ? most : 0;
+  return { rules, fills, art, pictures, words, unread, across };
 }
 
 /** pdf.js 는 길을 (종류, 좌표…) 로 이어 적는다. 0 옮기기, 1 곧은 선, 2 굽은 선, 3 덜 굽은 선, 4 닫기 */

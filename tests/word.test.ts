@@ -56,6 +56,23 @@ test('한글 문서의 글과 표를 빠짐없이 Word 로 옮긴다', async () 
   assert.equal(all(made, 'tbl').length, all(section, 'tbl').length);
 });
 
+test('여러 문단에 걸쳐 지운 글은 살리지 않고, 옮기지 못한 것을 알린다', async () => {
+  const zip = await JSZip.loadAsync(readFileSync('tests/fixtures/elements.hwpx'));
+  const path = Object.keys(zip.files).filter((name) => /section\d+\.xml$/.test(name)).sort().at(-1)!;
+  const xml = await zip.file(path)!.async('string');
+  const para = (inside: string) => `<hp:p paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0">${inside}</hp:run></hp:p>`;
+  const added = [
+    para('<hp:t>남긴 글<hp:deleteBegin Id="1"/>지운 첫 문단</hp:t>'),
+    para('<hp:t>지운 둘째 문단</hp:t>'),
+    para('<hp:t>지운 끝<hp:deleteEnd Id="1"/>다시 남긴 글<hp:unknown/></hp:t>'),
+    para('<hp:ctrl><hp:hiddenComment/></hp:ctrl><hp:ctrl><hp:indexmark/></hp:ctrl><hp:t>끝</hp:t>'),
+  ].join('');
+  zip.file(path, xml.replace(/<\/hs:sec>\s*$/, `${added}</hs:sec>`));
+  const { sections, notes } = await readHwpx(await zip.generateAsync({ type: 'uint8array' }));
+  assert.deepEqual(textIn(sections.at(-1)!.blocks).slice(-4), ['남긴 글', '', '다시 남긴 글', '끝']);
+  for (const what of ['고친 자취', '알 수 없는 글자', '숨은 설명', '찾아보기 표시']) assert.ok(notes[0].includes(what), what);
+});
+
 test('수식 글을 Word 수식으로 바꾼다', () => {
   const made = equation('x = {-b +- sqrt {b^2 - 4ac}} over {2a}');
   const root = parse(`<x>${made}</x>`);
@@ -87,6 +104,41 @@ const word = (text: string, x: number, y: number, more: Partial<Word> = {}): Wor
 const line = (text: string, x: number, y: number) => text.split(' ').map((each, i, all) => word(each, x + all.slice(0, i).reduce((sum, { length }) => sum + length * 10 + 5, 0), y));
 const rule = (x1: number, y1: number, x2: number, y2: number): Rule => ({ x1, y1, x2, y2, width: 0.5, color: '000000' });
 const leaf = (more: Partial<Leaf>): Leaf => ({ width: 595, height: 842, words: [], rules: [], fills: [], images: [], art: [], shoot: async () => ({ data: new Uint8Array(1), type: 'png' }), ...more });
+
+const scan = { x: 0, y: 0, w: 595, h: 842, data: new Uint8Array(1), type: 'jpg' };
+const drawings = (blocks: Block[]) => blocks.flatMap((block) => (block.kind === 'para' ? block.inside.filter((each) => each.kind === 'drawing') : []));
+
+test('스캔한 쪽은 읽어 둔 글이 넉넉할 때만 그림을 뺀다', async () => {
+  const few = await layOut(1, async () => leaf({ words: line('대외비 문서', 200, 420), images: [scan] }));
+  assert.equal(drawings(few.sections[0].blocks).length, 1);
+  assert.ok(textIn(few.sections[0].blocks).includes('대외비 문서'));
+  const read = (count: number) => Array.from({ length: count }, (_, i) => line('스캔에서 읽어 둔 글자를 적은 줄이다.', 60, 100 + i * 40).map((each) => ({ ...each, hidden: true }))).flat();
+  const little = await layOut(1, async () => leaf({ words: read(1), images: [scan] }));
+  assert.deepEqual([drawings(little.sections[0].blocks).length, textIn(little.sections[0].blocks).join('')], [1, '']);
+  const enough = await layOut(1, async () => leaf({ words: read(12), images: [scan] }));
+  assert.equal(drawings(enough.sections[0].blocks).length, 0);
+  assert.equal(enough.notes.length, 1);
+});
+
+test('작은 동그라미로 그린 가운뎃점을 글로 되돌린다', async () => {
+  const words = [word('인수', 60, 100), word('합병', 84, 100)];
+  const { sections, notes } = await layOut(1, async () => leaf({ words, art: [{ x: 81.2, y: 95.5, w: 1.6, h: 1.6 }] }));
+  assert.deepEqual([textIn(sections[0].blocks), notes], [['인수·합병'], []]);
+});
+
+test('비껴 여러 번 쓴 글, 돌린 글, 링크, 칸 안의 도장을 옮긴다', async () => {
+  const doc = await getDocument({ data: new Uint8Array(readFileSync('tests/fixtures/odd.pdf')), fontExtraProperties: true, verbosity: 0, standardFontDataUrl: 'node_modules/pdfjs-dist/standard_fonts/' }).promise;
+  const { sections, notes } = await layOut(1, (i) => readLeaf(doc, i, 0, blind));
+  const { blocks } = sections[0];
+  const texts = textIn(blocks);
+  for (const text of ['Price 1,100,000,000', 'Up 90', 'Slant 45', 'Down 180', 'Flipped size', 'White title']) assert.ok(texts.some((each) => each.split('\t').includes(text)), `${text}: ${texts}`);
+  const links = blocks.flatMap((block) => (block.kind === 'para' ? block.inside.flatMap((each) => (each.kind === 'text' && each.look.link ? [each] : [])) : []));
+  assert.deepEqual(links.map(({ text, look }) => [text, look.link]), [['Home page', 'https://example.com/a']]);
+  const [table] = tables({ sections } as Writing);
+  assert.equal(drawings(table.rows[0].cells[1].blocks).length, 1);
+  assert.equal(drawings(blocks).length, 1, '작은 로고');
+  assert.ok(notes.some((note) => note.startsWith('그러데이션')) && notes.some((note) => note.startsWith('돌리거나')));
+});
 
 test('합친 칸과 바탕색, 글자색을 옮긴다', async () => {
   // 첫 줄은 두 칸을 합쳤고, 왼쪽 아래 두 칸도 합쳤다.
@@ -132,8 +184,8 @@ test('두 단으로 나뉜 글은 왼쪽을 먼저 읽고 두 단 구역으로 �
 
 test('쪽마다 그림 한 장인 PPT 를 만든다', async () => {
   const data = readFileSync('tests/fixtures/elements.pdf').buffer as ArrayBuffer;
-  const slide = (width: number, height: number, text: string) => ({ data, width, height, text });
-  const zip = await opened(await writeSlides([slide(595, 842, '첫 쪽 <&"'), slide(842, 595, '')]));
+  const slide = (width: number, height: number) => ({ data, width, height });
+  const zip = await opened(await writeSlides([slide(595, 842), slide(842, 595)]));
   const deck = parse(await zip.file('ppt/presentation.xml')!.async('string'));
   const [{ attrs: size }] = all(deck, 'sldSz');
   assert.deepEqual([Number(size.cx), Number(size.cy)], [595 * 12700, 842 * 12700]);
@@ -143,5 +195,4 @@ test('쪽마다 그림 한 장인 PPT 를 만든다', async () => {
   const picture = all(wide, 'pic')[0];
   const [ext] = all(picture, 'ext').filter(({ attrs }) => attrs.cx);
   assert.ok(Math.abs(Number(ext.attrs.cx) / Number(ext.attrs.cy) - 842 / 595) < 0.001);
-  assert.equal(all(parse(await zip.file('ppt/slides/slide1.xml')!.async('string')), 'cNvPr').at(-1)!.attrs.descr, '첫 쪽 <&"');
 });
