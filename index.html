@@ -31,6 +31,7 @@
           <button id="search-open" type="button" data-icon="search" title="문서 안 검색 (Ctrl+F)"><span>검색</span></button>
           <button id="library-open" type="button" data-icon="library" title="열었던 문서 전체에서 찾기 (Ctrl+Shift+F)"><span>전체 검색</span></button>
           <button id="notes-toggle" type="button" data-icon="notes" title="쪽마다 발표노트를 씁니다"><span>노트</span></button>
+          <button id="pdf-edit" type="button" data-icon="arrange" title="쪽을 옮기고, 돌리고, 지우고, 나눕니다" hidden><span>쪽 정리</span></button>
           <button id="copy" type="button" data-icon="copy" title="지금 보는 쪽의 글을 복사합니다"><span id="copy-label">글 복사</span></button>
         </span>
         <span id="photo-box" hidden>
@@ -48,12 +49,31 @@
       <section id="start" hidden>
         <h1>문서도 사진도 바로 열어 보세요</h1>
         <p class="lead">한글, PowerPoint, PDF, Word 문서와 사진을 한곳에서 보고, 찾고, 발표합니다.</p>
-        <div class="drop">
-          <div id="formats"></div>
-          <button id="open-big" class="primary" type="button" data-icon="open">파일 열기</button>
-          <p>또는 파일을 이 창에 끌어다 놓으세요</p>
+        <div id="areas">
+          <section class="area-card" aria-labelledby="area-view">
+            <h2 id="area-view">문서 보기</h2>
+            <p>받은 한글, PPT, PDF, Word 파일과 사진을 바로 엽니다.</p>
+            <div id="formats"></div>
+            <button id="open-big" class="primary" type="button" data-icon="open">파일 열기</button>
+            <p class="hint">파일을 이 창에 끌어다 놓아도 됩니다.</p>
+          </section>
+          <section class="area-card" aria-labelledby="area-show">
+            <h2 id="area-show">발표</h2>
+            <p>PPT, 한글, PDF를 전체 화면으로 넘기며 노트를 봅니다.</p>
+            <button id="present-big" type="button" data-icon="show">발표할 파일 고르기</button>
+            <p class="hint">모니터가 두 대면 노트는 내 화면에만 보입니다.</p>
+          </section>
+          <section class="area-card" aria-labelledby="area-pdf">
+            <h2 id="area-pdf">PDF 도구</h2>
+            <p>계약서와 별첨을 한 파일로 묶거나, 필요한 쪽만 뽑습니다.</p>
+            <div id="pdf-cards" class="tool-grid"></div>
+          </section>
+          <section class="area-card" aria-labelledby="area-photo">
+            <h2 id="area-photo">사진 도구</h2>
+            <p>사진 여러 장의 크기와 용량을 한꺼번에 줄입니다.</p>
+            <div id="tool-cards" class="tool-grid"></div>
+          </section>
         </div>
-        <section id="tool-cards" aria-label="사진 도구"><h2>사진 도구</h2><div></div></section>
         <div id="library" hidden></div>
         <div id="recent" hidden></div>
       </section>
@@ -61,7 +81,8 @@
       <div id="pages" hidden></div>
       <section id="photo" aria-label="사진" hidden></section>
       <p id="photo-hint" hidden>← → 넘기기 · Space 저절로 넘기기 · Esc 끝내기</p>
-      <section id="tools" hidden></section>
+      <section id="tools" class="bench" aria-label="사진 도구" hidden></section>
+      <section id="pdf-tools" class="bench" aria-label="PDF 도구" hidden></section>
     </main>
     <aside id="notes" aria-label="발표노트" hidden></aside>
     </div>

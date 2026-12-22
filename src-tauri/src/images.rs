@@ -1,4 +1,4 @@
-//! 사진 넘겨 보기와 사진 도구. 도구는 원본을 고치지 않고 늘 새 파일을 만든다.
+//! 사진 넘겨 보기, 사진 도구와 PDF 도구. 도구는 원본을 고치지 않고 늘 새 파일을 만든다.
 //! 화면 쪽은 경로를 모르고 번호로만 읽고 쓴다.
 
 use std::cmp::Ordering;
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering as Atomic};
 use std::sync::Mutex;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
@@ -55,14 +55,14 @@ fn name(path: &Path) -> String {
     path.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
-/// 폴더 바로 아래의 사진을 이름 순서로
-fn images_in(folder: &Path) -> io::Result<Vec<PathBuf>> {
+/// 폴더 바로 아래의 파일을 이름 순서로
+fn files_in(folder: &Path, kind: Kind) -> io::Result<Vec<PathBuf>> {
     let mut found: Vec<PathBuf> = std::fs::read_dir(folder)?
         .filter_map(|entry| entry.ok())
         // 폴더를 읽을 때 함께 온 정보만 본다. 파일마다 물으면 네트워크 폴더에서 느리다.
         .filter(|entry| entry.file_type().is_ok_and(|kind| !kind.is_dir()))
         .map(|entry| entry.path())
-        .filter(|path| is_image(path))
+        .filter(|path| kind.takes(path))
         .collect();
     found.sort_by(|a, b| natural(&name(a), &name(b)).then_with(|| a.cmp(b)));
     Ok(found)
@@ -96,7 +96,7 @@ pub struct Place {
 
 /// 확장자가 달라 목록에 없더라도 지금 보는 파일은 자리를 갖는다.
 fn album(path: &Path) -> (Vec<PathBuf>, usize) {
-    let mut album = path.parent().and_then(|folder| images_in(folder).ok()).unwrap_or_default();
+    let mut album = path.parent().and_then(|folder| files_in(folder, Kind::Photo).ok()).unwrap_or_default();
     let index = album.iter().position(|other| other == path).unwrap_or_else(|| {
         album.insert(0, path.to_owned());
         0
@@ -127,12 +127,31 @@ pub fn fill_screen(window: WebviewWindow, on: bool) -> tauri::Result<()> {
     window.set_fullscreen(on)
 }
 
-/// 도구를 연 창마다 고른 사진과 저장할 폴더
+/// 도구가 다루는 파일
+#[derive(Clone, Copy, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    #[default]
+    Photo,
+    Pdf,
+}
+
+impl Kind {
+    fn takes(self, path: &Path) -> bool {
+        match self {
+            Kind::Photo => is_image(path),
+            Kind::Pdf => path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf")),
+        }
+    }
+}
+
+/// 도구를 연 창마다 고른 파일과 저장할 폴더
 #[derive(Default)]
 pub struct Benches(Mutex<HashMap<String, Bench>>);
 
 #[derive(Default)]
 struct Bench {
+    kind: Kind,
     files: Vec<(usize, PathBuf)>,
     /// 없으면 원본과 같은 폴더
     output: Option<PathBuf>,
@@ -150,6 +169,10 @@ pub struct Item {
 impl Benches {
     pub fn is_open(&self, label: &str) -> bool {
         self.0.lock().unwrap().contains_key(label)
+    }
+
+    fn kind(&self, label: &str) -> Option<Kind> {
+        self.0.lock().unwrap().get(label).map(|bench| bench.kind)
     }
 
     pub fn forget(&self, label: &str) {
@@ -191,21 +214,21 @@ impl Benches {
     }
 }
 
-/// 끌어다 놓은 것에서 사진만 고른다. 폴더는 그 안의 사진을 모두 담는다.
-pub fn images_from(paths: &[PathBuf]) -> Vec<PathBuf> {
+/// 끌어다 놓은 것에서 도구가 다루는 파일만 고른다. 폴더는 그 안의 것을 모두 담는다.
+fn files_from(paths: &[PathBuf], kind: Kind) -> Vec<PathBuf> {
     paths
         .iter()
-        .flat_map(|path| if path.is_dir() { images_in(path).unwrap_or_default() } else { vec![path.clone()] })
-        .filter(|path| is_image(path))
+        .flat_map(|path| if path.is_dir() { files_in(path, kind).unwrap_or_default() } else { vec![path.clone()] })
+        .filter(|path| kind.takes(path))
         .collect()
 }
 
-/// 도구를 연다. 이 창에 사진이 떠 있으면 그 사진부터 담는다.
+/// 도구를 연다. `own` 이면 이 창에 떠 있는 파일부터 담는다.
 #[tauri::command(async)]
-pub fn open_bench(window: WebviewWindow, documents: State<Documents>, benches: State<Benches>) -> Vec<Item> {
+pub fn open_bench(window: WebviewWindow, documents: State<Documents>, benches: State<Benches>, kind: Kind, own: bool) -> Vec<Item> {
     let label = window.label();
-    benches.0.lock().unwrap().insert(label.to_owned(), Bench::default());
-    benches.add(label, documents.of(label).into_iter().collect())
+    benches.0.lock().unwrap().insert(label.to_owned(), Bench { kind, ..Bench::default() });
+    benches.add(label, documents.of(label).filter(|_| own).into_iter().collect())
 }
 
 #[tauri::command]
@@ -221,11 +244,17 @@ pub fn remove_image(window: WebviewWindow, benches: State<Benches>, id: usize) {
 /// 고른 사진은 `images-added` 로 알려 준다. 끌어다 놓았을 때와 같다.
 #[tauri::command(async)]
 pub fn pick_images(app: AppHandle, window: WebviewWindow, folder: bool) {
+    let Some(kind) = app.state::<Benches>().kind(window.label()) else { return };
     let dialog = app.dialog().file().set_parent(&window);
     let picked: Vec<PathBuf> = if folder {
-        dialog.set_title("사진이 든 폴더").blocking_pick_folder().into_iter().collect()
+        dialog.set_title("담을 폴더").blocking_pick_folder().into_iter().collect()
     } else {
-        dialog.add_filter("사진", EXTENSIONS).blocking_pick_files().unwrap_or_default()
+        match kind {
+            Kind::Photo => dialog.add_filter("사진", EXTENSIONS),
+            Kind::Pdf => dialog.add_filter("PDF", &["pdf"]),
+        }
+        .blocking_pick_files()
+        .unwrap_or_default()
     }
     .into_iter()
     .filter_map(|file| file.into_path().ok())
@@ -234,7 +263,9 @@ pub fn pick_images(app: AppHandle, window: WebviewWindow, folder: bool) {
 }
 
 pub fn add_to_bench(app: &AppHandle, label: &str, paths: &[PathBuf]) {
-    let added = app.state::<Benches>().add(label, images_from(paths));
+    let benches = app.state::<Benches>();
+    let Some(kind) = benches.kind(label) else { return };
+    let added = benches.add(label, files_from(paths, kind));
     let _ = app.emit_to(label, "images-added", added);
 }
 
@@ -267,6 +298,9 @@ fn suffix(tool: &str) -> Option<&'static str> {
         "mark" => "워터마크",
         "tone" => "보정",
         "hide" => "가림",
+        "merge" => "합치기",
+        "arrange" => "정리",
+        "pick" => "고른쪽",
         _ => return None,
     })
 }
@@ -290,14 +324,22 @@ fn write_new(folder: &Path, stem: &str, extension: &str, data: &[u8]) -> io::Res
     unreachable!()
 }
 
-/// 본문은 새 사진의 내용, 머리글은 `id`, `tool`, `kind` 다. 저장한 파일의 이름을 돌려준다.
+/// 나눈 PDF 의 이름에 붙일 쪽 번호
+fn pages(from: usize, to: usize) -> String {
+    if from == to { format!("{from}쪽") } else { format!("{from}-{to}쪽") }
+}
+
+/// 본문은 새 파일의 내용, 머리글은 `id`, `tool`, `kind` 이고, 나눈 PDF 에는 `from` 과 `to` 도 있다. 저장한 파일의 이름을 돌려준다.
 #[tauri::command(async)]
 pub fn save_image(window: WebviewWindow, benches: State<Benches>, request: Request) -> Result<String, String> {
     let InvokeBody::Raw(data) = request.body() else { return Err("내용이 없음".into()) };
     let header = |key: &str| request.headers().get(key).and_then(|value| value.to_str().ok()).unwrap_or_default();
     let id = header("id").parse::<usize>().map_err(|e| e.to_string())?;
-    let suffix = suffix(header("tool")).ok_or("모르는 도구")?;
-    let kind = ["jpg", "png", "webp"].into_iter().find(|kind| *kind == header("kind")).ok_or("모르는 형식")?;
+    let suffix = match (header("from").parse(), header("to").parse()) {
+        (Ok(from), Ok(to)) => pages(from, to),
+        _ => suffix(header("tool")).ok_or("모르는 도구")?.to_owned(),
+    };
+    let kind = ["jpg", "png", "webp", "pdf"].into_iter().find(|kind| *kind == header("kind")).ok_or("모르는 형식")?;
     let source = benches.file(window.label(), id).ok_or(NO_DOCUMENT)?;
     let output = benches.0.lock().unwrap().get(window.label()).and_then(|bench| bench.output.clone());
     let folder = output.as_deref().or(source.parent()).ok_or("저장할 폴더가 없음")?;
@@ -369,13 +411,21 @@ mod tests {
     }
 
     #[test]
+    fn pdf_tools_take_only_pdf() {
+        let folder = folder("pdf", &["10.pdf", "2.PDF", "1.jpg"]);
+        let found = files_from(&[folder.clone(), folder.join("1.jpg")], Kind::Pdf);
+        assert_eq!(found.iter().map(|path| name(path)).collect::<Vec<_>>(), ["2.PDF", "10.pdf"]);
+        assert_eq!((pages(3, 3), pages(1, 12)), ("3쪽".to_owned(), "1-12쪽".to_owned()));
+    }
+
+    #[test]
     fn bench_takes_each_photo_once_and_only_while_open() {
         let folder = folder("bench", &["1.jpg", "2.png", "글.hwp"]);
         let benches = Benches::default();
         assert!(benches.add("doc-0", vec![folder.join("1.jpg")]).is_empty());
         benches.0.lock().unwrap().insert("doc-0".into(), Bench::default());
-        let first = benches.add("doc-0", images_from(&[folder.join("1.jpg")]))[0].id;
-        let added = benches.add("doc-0", images_from(&[folder.clone(), folder.join("글.hwp")]));
+        let first = benches.add("doc-0", files_from(&[folder.join("1.jpg")], Kind::Photo))[0].id;
+        let added = benches.add("doc-0", files_from(&[folder.clone(), folder.join("글.hwp")], Kind::Photo));
         assert_eq!(added.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(), ["2.png"]);
         assert_eq!(benches.file("doc-0", added[0].id), Some(folder.join("2.png")));
         assert_eq!(benches.file("doc-1", first), None);

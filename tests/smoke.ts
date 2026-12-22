@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { PDFDocument } from '@cantoo/pdf-lib';
 
 const PORT = 9222;
 const EXPECTED: Record<string, number> = {
@@ -168,6 +169,39 @@ async function drawArea(target: Target): Promise<void> {
   await mouse('mousePressed', 0.6, 0.1);
   await mouse('mouseMoved', 0.8, 0.3);
   await mouse('mouseReleased', 0.9, 0.4);
+}
+
+/** 열어 둔 PDF 에서 쪽을 지우고 돌려 저장하고, 두 파일로 나눈다. */
+async function pdfTools(): Promise<void> {
+  const folder = mkdtempSync(join(tmpdir(), 'pdf-'));
+  const original = readFileSync('tests/fixtures/elements.pdf');
+  const file = join(folder, '쪽 시험.pdf');
+  writeFileSync(file, original);
+  run([file]);
+  const target = await windowOf('쪽 시험.pdf');
+  await until('PDF 열기', async () => (await evaluate<string>(target, 'document.body.dataset.state')) === 'complete' || undefined);
+  await evaluate(target, `document.getElementById('page').value = '3'; document.getElementById('page').dispatchEvent(new Event('change')); document.getElementById('pdf-edit').click()`);
+  const cards = `[...document.querySelectorAll('.cards:not([hidden]) .card')]`;
+  await until('쪽 그림', async () => (await evaluate<number>(target, `${cards}.filter((card) => card.querySelector('canvas')).length`)) === 6 || undefined);
+  const save = async (made: string[]) => {
+    await evaluate(target, `document.querySelector('#pdf-tools .tool-save').click()`);
+    await until(`${made} 저장`, async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-result').textContent`)).includes('저장했습니다') || undefined);
+    return Promise.all(made.map(async (name) => (await PDFDocument.load(readFileSync(join(folder, name)))).getPages().map((page) => page.getRotation().angle)));
+  };
+  await evaluate(target, `${cards}[1].click(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete' })); ${cards}[0].click()`);
+  await press(target, '오른쪽으로 돌리기');
+  await shoot(target, 'pdf-tools');
+  const [arranged] = await save(['쪽 시험_정리.pdf']);
+  check(arranged.join() === '90,0,0,0,0', 'PDF 쪽을 지우고 돌려 저장', arranged);
+  await press(target, '나누기');
+  await press(target, '몇 쪽씩');
+  await evaluate(target, `const size = document.querySelector('#pdf-tools .tool-options input'); size.value = '3'; size.dispatchEvent(new Event('input'))`);
+  const split = await save(['쪽 시험_1-3쪽.pdf', '쪽 시험_4-5쪽.pdf']);
+  check(split.map((pages) => pages.length).join() === '3,2', 'PDF 나누기', split);
+  check(readFileSync(file).equals(original), 'PDF 원본은 그대로임');
+  await evaluate(target, `document.querySelector('#pdf-tools .tool-back').click()`);
+  await sleep(500);
+  check((await evaluate<string>(target, `document.getElementById('page').value`)) === '3', 'PDF 도구를 닫으면 보던 쪽으로 돌아옴');
 }
 
 /** 사진을 넘겨 보고, 도구로 새 파일을 만든다. 원본이 그대로인지도 본다. */
@@ -417,6 +451,7 @@ try {
   const revived = await evaluate<string>(reopened, `document.querySelector('#notes textarea').value`);
   check(revived !== '지울 노트' && revived !== NOTE, '모두 지운 뒤 노트가 되살아나지 않음', revived);
   await photos();
+  await pdfTools();
   // 덮어 설치와 제거 시험에 쓸 노트를 남긴다.
   await evaluate(
     reopened,

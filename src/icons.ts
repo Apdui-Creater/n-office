@@ -1,6 +1,6 @@
 import {
   ArrowLeftRight, BookOpen, ChevronLeft, ChevronRight, CircleQuestionMark, Copy, FolderOpen, Library, Maximize, Minus,
-  NotebookPen, PanelLeft, Plus, Presentation, Search, Settings, createElement,
+  Files, LayoutGrid, NotebookPen, Split, Trash2, PanelLeft, Plus, Presentation, Search, Settings, createElement,
   Crop, Expand, EyeOff, Minimize2, Pencil, RefreshCcw, RotateCw, Scaling, Stamp, SunMedium, type IconNode,
 } from 'lucide';
 import { element } from './dom.ts';
@@ -32,6 +32,10 @@ const ICONS: Record<string, IconNode> = {
   mark: Stamp,
   tone: SunMedium,
   hide: EyeOff,
+  merge: Files,
+  arrange: LayoutGrid,
+  split: Split,
+  erase: Trash2,
 };
 
 /** HTML 에 data-icon 으로 적어 둔 자리에 그림을 넣는다. */

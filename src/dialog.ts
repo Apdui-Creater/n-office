@@ -15,4 +15,30 @@ export function ask(title: string, text: string, ...choices: string[]): Promise<
   });
 }
 
+/** 암호를 묻는다. 그만두면 undefined. */
+export function askSecret(title: string, text: string): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const input = element('input', { type: 'password', autocomplete: 'off', ariaLabel: '암호' });
+    const close = (answer?: string) => {
+      dialog.remove();
+      resolve(answer);
+    };
+    const form = element(
+      'form',
+      {},
+      input,
+      element('div', { className: 'buttons' }, button('취소', () => close()), element('button', { type: 'submit', className: 'primary' }, '열기')),
+    );
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      close(input.value);
+    };
+    const dialog = element('dialog', { className: 'ask' }, element('h2', {}, title), element('p', {}, text), form);
+    dialog.oncancel = () => close();
+    document.body.append(dialog);
+    dialog.showModal();
+    input.focus();
+  });
+}
+
 export const dialogOpen = (): boolean => !!document.querySelector('dialog[open]');

@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { degrees, PDFDocument, PDFHexString, PDFName, PDFString, StandardFonts } from '@cantoo/pdf-lib';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { assemble, openSource, type PageRef } from '../src/pdf/assemble.ts';
+import { every, moved, ranges } from '../src/pdf/order.ts';
+
+/** 쪽마다 "이름 번호" 라고 적힌 PDF. 모든 쪽에 다음 쪽으로 가는 링크와 양식 칸이 있다. */
+async function sample(name: string, count: number, turn = 0): Promise<ArrayBuffer> {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const pages = Array.from({ length: count }, () => doc.addPage([300, 400]));
+  const form = doc.getForm();
+  for (const [i, page] of pages.entries()) {
+    page.drawText(`${name} ${i + 1}`, { x: 40, y: 300, size: 24, font });
+    if (turn) page.setRotation(degrees(turn));
+    const field = form.createTextField(`field${i + 1}`);
+    field.setText(`${name} value ${i + 1}`);
+    field.addToPage(page, { x: 40, y: 200, width: 120, height: 20 });
+    const link = doc.context.obj({ Type: 'Annot', Subtype: 'Link', Rect: [0, 0, 50, 50], Dest: [pages[(i + 1) % count].ref, 'Fit'] });
+    page.node.addAnnot(doc.context.register(link));
+  }
+  const root = doc.context.nextRef();
+  const items = pages.map(() => doc.context.nextRef());
+  for (const [i, ref] of items.entries()) {
+    const item = doc.context.obj({ Parent: root, Dest: [pages[i].ref, 'Fit'] });
+    item.set(PDFName.of('Title'), PDFString.of(`${name} mark ${i + 1}`));
+    if (items[i + 1]) item.set(PDFName.of('Next'), items[i + 1]);
+    if (i) item.set(PDFName.of('Prev'), items[i - 1]);
+    doc.context.assign(ref, item);
+  }
+  doc.context.assign(root, doc.context.obj({ First: items[0], Last: items[count - 1], Count: count }));
+  doc.catalog.set(PDFName.of('Outlines'), root);
+  return (await doc.save()).slice().buffer;
+}
+
+async function make(files: [string, ArrayBuffer][], pages: [source: number, index: number, turns?: number][]) {
+  const sources = await Promise.all(files.map(([name, data]) => openSource(data.slice(0), name, '')));
+  return assemble(sources, pages.map(([source, index, turns = 0]): PageRef => ({ source, index, turns })));
+}
+
+/** 만든 파일을 다른 프로그램(PDF.js)으로 읽어 본다. */
+async function read(data: Uint8Array) {
+  const doc = await getDocument({ data: data.slice(), verbosity: 0 }).promise;
+  const pages = [];
+  for (let i = 1; i <= doc.numPages; i++) {
+    const page = await doc.getPage(i);
+    const { items } = await page.getTextContent();
+    const annotations = await page.getAnnotations();
+    const links = [];
+    for (const { subtype, dest } of annotations) if (subtype === 'Link' && Array.isArray(dest)) links.push((await doc.getPageIndex(dest[0])) + 1);
+    pages.push({
+      text: items.map((item) => ('str' in item ? item.str : '')).join(''),
+      rotate: page.rotate,
+      links,
+      fields: annotations.filter(({ subtype }) => subtype === 'Widget').map(({ fieldName, fieldValue }) => `${fieldName}=${fieldValue}`),
+    });
+  }
+  const outline = (await doc.getOutline()) ?? [];
+  await doc.loadingTask.destroy();
+  return { pages, outline };
+}
+
+test('PDF 를 고른 순서와 방향으로 모은다', async () => {
+  const { data } = await make([['가.pdf', await sample('A', 3)], ['나.pdf', await sample('B', 2, 90)]], [[1, 1, 1], [0, 2], [0, 0, 3], [1, 0]]);
+  const { pages, outline } = await read(data);
+  assert.deepEqual(pages.map(({ text }) => text), ['B 2', 'A 3', 'A 1', 'B 1']);
+  assert.deepEqual(pages.map(({ rotate }) => rotate), [180, 0, 270, 90]);
+  // 여러 파일이면 파일마다 책갈피를 하나 두고 그 아래에 원래 것을 넣는다.
+  assert.deepEqual(outline.map(({ title, items }) => [title, items.map((item: { title: string }) => item.title)]), [
+    ['나.pdf', ['B mark 1', 'B mark 2']],
+    ['가.pdf', ['A mark 1', 'A mark 3']],
+  ]);
+});
+
+test('링크는 새 자리를 가리키고, 뺀 쪽으로 가던 링크는 없앤다', async () => {
+  const { data } = await make([['가.pdf', await sample('A', 4)]], [[0, 3], [0, 0], [0, 1]]);
+  assert.deepEqual((await read(data)).pages.map(({ links }) => links), [[2], [3], []]);
+});
+
+test('같은 이름의 양식 칸이 있는 파일을 합쳐도 값이 섞이지 않는다', async () => {
+  const { data } = await make([['가.pdf', await sample('A', 1)], ['나.pdf', await sample('B', 1)]], [[0, 0], [1, 0]]);
+  const fields = (await read(data)).pages.map((page) => page.fields[0]);
+  assert.deepEqual(fields.map((field) => field.split('=')[1]), ['A value 1', 'B value 1']);
+  assert.notEqual(fields[0].split('=')[0], fields[1].split('=')[0]);
+});
+
+test('뺀 쪽의 내용은 새 파일에 남지 않는다', async () => {
+  const { data } = await make([['가.pdf', await sample('A', 3)]], [[0, 0]]);
+  const doc = await PDFDocument.load(data);
+  const all = doc.context.enumerateIndirectObjects().map(([, object]) => object.toString()).join('\n');
+  const written = (text: string) => all.includes(PDFHexString.fromText(text).toString()) || all.includes(PDFString.of(text).toString());
+  assert.ok(written('A value 1') && written('A mark 1'));
+  assert.ok(!written('A value 2') && !written('A mark 2'));
+  assert.equal(doc.getPageCount(), 1);
+});
+
+test('한 쪽을 여러 번 나누어 만들어도 서로 섞이지 않는다', async () => {
+  const sources = [await openSource(readFileSync(new URL('fixtures/elements.pdf', import.meta.url)).slice().buffer, '가', '')];
+  const all = (await read((await assemble(sources, Array.from({ length: 6 }, (_, index) => ({ source: 0, index, turns: 0 })))).data)).pages;
+  for (const index of [0, 5, 0]) {
+    const { pages } = await read((await assemble(sources, [{ source: 0, index, turns: 0 }])).data);
+    assert.deepEqual(pages.map(({ text }) => text), [all[index].text]);
+  }
+});
+
+test('나눌 범위를 읽는다', () => {
+  const read = (text: string) => {
+    const found = ranges(text, 10);
+    return typeof found === 'string' ? found : found.map(({ range }) => range);
+  };
+  assert.deepEqual(read('1-3, 5 ,8-'), [[1, 3], [5, 5], [8, 10]]);
+  assert.deepEqual(read('2~4\n9–10'), [[2, 4], [9, 10]]);
+  assert.match(read('') as string, /적어 주세요/);
+  assert.match(read('3-11') as string, /1부터 10까지/);
+  assert.match(read('0') as string, /1부터 10까지/);
+  assert.match(read('5-2') as string, /앞 숫자가 더 큽니다/);
+  assert.match(read('셋') as string, /읽을 수 없습니다/);
+  assert.deepEqual(every(4, 10).map(({ at }) => at.length), [4, 4, 2]);
+  assert.deepEqual(every(4, 10).at(-1)!.range, [9, 10]);
+});
+
+test('고른 것은 순서를 지킨 채 함께 옮겨진다', () => {
+  const move = (chosen: string, to: number) => moved([...'ABCDEF'], new Set(chosen), to).join('');
+  assert.equal(move('BE', 0), 'BEACDF');
+  assert.equal(move('BE', 6), 'ACDFBE');
+  assert.equal(move('BE', 3), 'ACBEDF');
+  assert.equal(move('B', 1), 'ABCDEF');
+});

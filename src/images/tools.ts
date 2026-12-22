@@ -155,7 +155,7 @@ export class Tools {
     return !this.host.hidden;
   }
 
-  async show(tool: Tool): Promise<void> {
+  async show(tool: Tool, own: boolean): Promise<void> {
     this.host.hidden = false;
     this.entries = [];
     this.chosen = undefined;
@@ -164,7 +164,7 @@ export class Tools {
     this.list.replaceChildren();
     this.result.replaceChildren();
     this.choose(tool);
-    this.add(await openBench());
+    this.add(await openBench('photo', own));
   }
 
   async close(): Promise<void> {
@@ -659,14 +659,4 @@ function tiffPages(data: ArrayBuffer): number {
   } catch {
     return 1; // 읽지 못하는 까닭은 일꾼이 알려 준다
   }
-}
-
-/** 시작 화면의 도구 단추 */
-export function toolCards(open: (tool: Tool) => void): HTMLElement[] {
-  return TOOLS.map(({ tool, name, what }) => {
-    const card = button('', () => open(tool), { className: 'tool-card' });
-    card.dataset.icon = tool;
-    card.append(element('span', {}, element('b', {}, name), element('small', {}, what)));
-    return card;
-  });
 }

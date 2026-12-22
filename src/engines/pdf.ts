@@ -6,6 +6,23 @@ import type { Engine, OpenOptions, PageSize } from './types.ts';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
+/** 한글 PDF 에 필요한 글자표와 글꼴은 프로그램 안에서 찾는다. */
+export const loadPdf = (data: ArrayBuffer): pdfjs.PDFDocumentLoadingTask =>
+  pdfjs.getDocument({
+    data,
+    cMapUrl: '/pdfjs/cmaps/',
+    standardFontDataUrl: '/pdfjs/standard_fonts/',
+    wasmUrl: '/pdfjs/wasm/',
+  });
+
+export const wrongPassword = (reason: number): boolean => reason === pdfjs.PasswordResponses.INCORRECT_PASSWORD;
+
+/** 인쇄, 복사, 편집 가운데 하나라도 막아 둔 문서인가 */
+export async function isRestricted(doc: pdfjs.PDFDocumentProxy): Promise<boolean> {
+  const allowed = await doc.getPermissions();
+  return !!allowed && !Object.values(pdfjs.PermissionFlag).every((flag) => allowed.has(flag));
+}
+
 /** PDF 의 1pt 는 1/72인치, 화면의 1px 는 1/96인치다. */
 const PX_PER_PT = 96 / 72;
 
@@ -61,15 +78,10 @@ async function outlineOf(doc: pdfjs.PDFDocumentProxy): Promise<Heading[]> {
 }
 
 export async function openPdf(data: ArrayBuffer, { signal, askPassword }: OpenOptions): Promise<Engine> {
-  const task = pdfjs.getDocument({
-    data,
-    cMapUrl: '/pdfjs/cmaps/',
-    standardFontDataUrl: '/pdfjs/standard_fonts/',
-    wasmUrl: '/pdfjs/wasm/',
-  });
+  const task = loadPdf(data);
   signal.addEventListener('abort', () => void task.destroy(), { once: true });
   task.onPassword = (answer: (password: string) => void, reason: number) => {
-    void askPassword(reason === pdfjs.PasswordResponses.INCORRECT_PASSWORD).then(answer, () => task.destroy());
+    void askPassword(wrongPassword(reason)).then(answer, () => task.destroy());
   };
   const doc = await task.promise;
 

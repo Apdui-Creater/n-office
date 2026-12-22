@@ -323,23 +323,25 @@ fn data_folder(app: AppHandle) -> Result<PathBuf, String> {
     app.path().app_local_data_dir().map_err(|e| e.to_string())
 }
 
+/// 고른 파일이 있으면 참
 #[tauri::command]
-fn pick_files(app: AppHandle, window: WebviewWindow) {
+async fn pick_files(app: AppHandle, window: WebviewWindow) -> bool {
     let label = window.label().to_owned();
-    app.dialog()
+    let paths: Vec<_> = app
+        .dialog()
         .file()
         .set_parent(&window)
         .add_filter("문서와 사진", &openable())
         .add_filter("모든 파일", &["*"])
-        .pick_files(move |picked| {
-            let paths = picked
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(|file| file.into_path().ok())
-                .collect();
-            // 창 만들기는 다른 스레드에서 해야 Windows 에서 멈추지 않는다.
-            std::thread::spawn(move || open_paths(&app, paths, Some(&label)));
-        });
+        .blocking_pick_files()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|file| file.into_path().ok())
+        .collect();
+    let picked = !paths.is_empty();
+    // 창 만들기는 다른 스레드에서 해야 Windows 에서 멈추지 않는다.
+    std::thread::spawn(move || open_paths(&app, paths, Some(&label)));
+    picked
 }
 
 fn main() {

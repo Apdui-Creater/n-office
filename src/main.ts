@@ -1,6 +1,6 @@
 import { Content } from './content.ts';
 import { dialogOpen } from './dialog.ts';
-import { button, element } from './dom.ts';
+import { button, element, toolCards } from './dom.ts';
 import { detectImage, type ImageKind } from './detect.ts';
 import { openDocument } from './engines/index.ts';
 import type { Limit } from './engines/types.ts';
@@ -11,7 +11,7 @@ import { drawIcons, fileIcon } from './icons.ts';
 import { Indexer } from './indexer.ts';
 import { bytes, type Tool } from './images/edit.ts';
 import { Photo } from './images/photo.ts';
-import { toolCards, Tools } from './images/tools.ts';
+import { Tools, TOOLS } from './images/tools.ts';
 import { Library } from './library.ts';
 import { NotesPane } from './notes-pane.ts';
 import { Notebook } from './notebook.ts';
@@ -34,6 +34,7 @@ import {
   type Jump,
   type ViewState,
 } from './platform.ts';
+import { Organizer, PDF_TOOLS, type PdfTool } from './pdf/organizer.ts';
 import { applyListSize, prefs, savePrefs } from './prefs.ts';
 import { showRecent } from './recent.ts';
 import { showSettings } from './settings.ts';
@@ -68,10 +69,10 @@ function jump({ page, query }: Jump): void {
   side.search.find(query, page);
 }
 
-type Part = 'start' | 'message' | 'pages' | 'photo' | 'tools';
+type Part = 'start' | 'message' | 'pages' | 'photo' | 'tools' | 'pdf-tools';
 
 function showPart(part: Part): void {
-  for (const id of ['start', 'message', 'pages', 'photo', 'tools']) $(id).hidden = id !== part;
+  for (const id of ['start', 'message', 'pages', 'photo', 'tools', 'pdf-tools']) $(id).hidden = id !== part;
   $('tool-box').hidden = $('side-toggle').hidden = $('show-start').hidden = $('fit-width').hidden = part !== 'pages';
   $('page-box').hidden = $('zoom-box').hidden = part !== 'pages' && part !== 'photo';
   $('photo-box').hidden = part !== 'photo';
@@ -265,15 +266,44 @@ function openTools(tool: Tool): void {
   void fillWithPhoto(false);
   status.replaceChildren();
   showPart('tools');
-  void tools.show(tool).catch(console.error);
+  void tools.show(tool, !!place).catch(console.error);
 }
 tools.onClose = () => {
   showPart(place ? 'photo' : 'start');
   if (place) photo.fit();
 };
 
+const organizer = new Organizer($('pdf-tools'));
+
+/** 문서를 보다가 열었으면 닫을 때 보던 쪽과 아래 안내로 돌아간다. */
+function openPdfTools(tool: PdfTool): void {
+  const own = document.body.dataset.part === 'pages';
+  const page = view?.current ?? 0;
+  const notes = [...status.childNodes];
+  status.replaceChildren();
+  showPart('pdf-tools');
+  organizer.onClose = () => {
+    showPart(own ? 'pages' : 'start');
+    if (!own) return;
+    status.replaceChildren(...notes);
+    view?.goTo(page);
+  };
+  void organizer.show(tool, own, own ? source?.password : '').catch(console.error);
+}
+
+/** 시작 화면에서 발표할 파일을 골랐으면, 그 문서가 열린 뒤 발표를 시작한다. */
+let presentNext = false;
+
+async function pickToPresent(): Promise<void> {
+  presentNext = true;
+  if (!(await pickFiles())) presentNext = false;
+}
+
 async function load(): Promise<void> {
   if (tools.open) await tools.close();
+  if (organizer.open) await organizer.close();
+  const present = presentNext;
+  presentNext = false;
   const name = await documentName();
   if (!name) {
     showPart('start');
@@ -320,6 +350,7 @@ async function load(): Promise<void> {
     if (signal.aborted) return engine.close();
     if (to && saved) saved.page = 0;
     showPart('pages');
+    $('pdf-edit').hidden = !name.toLowerCase().endsWith('.pdf');
     const current = (view = new PageView(scroller, $('pages'), engine));
     const words = (content = new Content(engine));
     const panel = (side = new Side($('side'), current, engine, words, name));
@@ -382,6 +413,7 @@ async function load(): Promise<void> {
     refresh();
     scroller.focus();
     if (to) jump(to);
+    if (present) void startShow('dialog');
   } catch (error) {
     if (signal.aborted) return;
     const known = error instanceof DocumentError;
@@ -453,6 +485,8 @@ $('zoom-out').onclick = () => place ? photo.zoom(photo.scale / 1.25) : view?.set
 $('fit-width').onclick = () => view?.setFit('width');
 $('fit-page').onclick = () => place ? photo.fit() : view?.setFit('page');
 $('photo-edit').onclick = () => openTools('resize');
+$('pdf-edit').onclick = () => openPdfTools('arrange');
+$('present-big').onclick = () => void pickToPresent().catch(console.error);
 $('photo-full').onclick = () => void fillWithPhoto(!filled);
 $('side-toggle').onclick = () => side?.toggle();
 $('search-open').onclick = () => side?.open('search');
@@ -531,7 +565,8 @@ window.addEventListener('keydown', (event) => {
     else library.focus();
     return;
   }
-  if (place && !tools.open) return photoKey(event);
+  if (tools.open || organizer.open) return;
+  if (place) return photoKey(event);
   if (!view || !side) return;
   if (event.ctrlKey && event.key.toLowerCase() === 'f') {
     event.preventDefault();
@@ -576,8 +611,9 @@ onCleared(() => {
 onCloseAsked(() => void show?.askClose());
 drawIcons(document);
 $('formats').append(...['hwp', 'hwpx', 'pptx', 'pdf', 'docx', 'jpg'].map((kind) => fileIcon(`.${kind}`)));
-for (const card of toolCards(openTools)) $('tool-cards').querySelector('div')!.append(card);
-drawIcons($('tool-cards'));
+$('tool-cards').append(...toolCards(TOOLS, openTools));
+$('pdf-cards').append(...toolCards(PDF_TOOLS, openPdfTools));
+drawIcons($('start'));
 applyListSize();
 void load();
 

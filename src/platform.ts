@@ -31,7 +31,7 @@ export const documentName = (): Promise<string | null> =>
 export const readDocument = async (): Promise<ArrayBuffer> =>
   isTauri() ? invoke('read_document') : (await fetch(encodeURI(devFile()!))).arrayBuffer();
 
-export const pickFiles = async (): Promise<void> => (isTauri() ? invoke('pick_files') : undefined);
+export const pickFiles = async (): Promise<boolean> => (isTauri() ? invoke('pick_files') : false);
 
 /** 창에서 문서를 떼어 낸다. 그 뒤에 여는 문서는 이 창에 열린다. */
 export const releaseDocument = async (): Promise<void> => (isTauri() ? invoke('release_document') : undefined);
@@ -230,7 +230,7 @@ export const goToImage = async (index: number): Promise<{ index: number; total: 
 
 export const fillScreen = async (on: boolean): Promise<void> => (isTauri() ? invoke('fill_screen', { on }) : undefined);
 
-/** 도구에 담은 사진. 경로 대신 번호로 읽고 쓴다. */
+/** 도구에 담은 사진이나 PDF. 경로 대신 번호로 읽고 쓴다. */
 export interface ImageFile {
   id: number;
   name: string;
@@ -238,8 +238,8 @@ export interface ImageFile {
   size: number;
 }
 
-/** 도구를 연다. 이 창에 사진이 떠 있으면 그 사진을 담아 준다. */
-export const openBench = async (): Promise<ImageFile[]> => (isTauri() ? invoke('open_bench') : []);
+/** 도구를 연다. `own` 이면 이 창에 떠 있는 파일을 담아 준다. */
+export const openBench = async (kind: 'photo' | 'pdf', own: boolean): Promise<ImageFile[]> => (isTauri() ? invoke('open_bench', { kind, own }) : []);
 export const closeBench = async (): Promise<void> => (isTauri() ? invoke('close_bench') : undefined);
 export const pickImages = (folder: boolean): Promise<void> => invoke('pick_images', { folder });
 export const removeImage = (id: number): Promise<void> => invoke('remove_image', { id });
@@ -249,6 +249,9 @@ export const chooseOutput = (): Promise<string | null> => invoke('choose_output'
 /** 원본은 그대로 두고 새 파일로 저장한 뒤 그 이름을 돌려준다. */
 export const saveImage = (id: number, tool: string, kind: string, data: ArrayBuffer): Promise<string> =>
   invoke('save_image', data, { headers: { id: String(id), tool, kind } });
+/** 나눈 PDF 는 이름 뒤에 쪽 번호가 붙는다. */
+export const savePdf = (id: number, tool: string, data: ArrayBuffer, range?: [number, number]): Promise<string> =>
+  invoke('save_image', data, { headers: { id: String(id), tool, kind: 'pdf', ...(range && { from: String(range[0]), to: String(range[1]) }) } });
 export const showSaved = (): Promise<void> => invoke('show_saved');
 
 /** 고르거나 끌어다 놓아 도구에 더해진 사진 */
