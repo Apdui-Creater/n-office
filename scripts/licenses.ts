@@ -1,6 +1,6 @@
 // 프로그램에 들어가는 오픈소스의 이름, 주소, 사용 조건 전문을 public/licenses.txt 로 모은다.
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 
 interface Part {
@@ -67,6 +67,7 @@ for (const { name, folder } of parts) {
 }
 
 const line = '='.repeat(72);
+mkdirSync('public', { recursive: true });
 writeFileSync(
   'public/licenses.txt',
   [
