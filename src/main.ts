@@ -278,15 +278,15 @@ const organizer = new Organizer($('pdf-tools'));
 /** 문서를 보다가 열었으면 닫을 때 보던 쪽과 아래 안내로 돌아간다. */
 function openPdfTools(tool: PdfTool): void {
   const own = document.body.dataset.part === 'pages';
-  const page = view?.current ?? 0;
   const notes = [...status.childNodes];
   status.replaceChildren();
+  if (own) view?.leave();
   showPart('pdf-tools');
   organizer.onClose = () => {
     showPart(own ? 'pages' : 'start');
     if (!own) return;
     status.replaceChildren(...notes);
-    view?.goTo(page);
+    view?.comeBack();
   };
   void organizer.show(tool, own, own ? source?.password : '').catch(console.error);
 }

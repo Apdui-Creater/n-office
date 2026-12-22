@@ -105,8 +105,9 @@ fn new_window(app: &AppHandle, path: Option<PathBuf>) -> tauri::Result<()> {
     window.set_focus()
 }
 
-/// 이미 열린 문서는 그 창을 앞으로 가져온다. 아니면 비어 있는 `from` 창에, 그것도 아니면 새 창에 연다.
-fn open_paths(app: &AppHandle, paths: Vec<PathBuf>, from: Option<&str>) {
+/// 이미 열린 문서는 그 창을 앞으로 가져온다. 아니면 비어 있는 `from` 창에, 그것도 아니면 새 창에 연다. `from` 창에 열었으면 참
+fn open_paths(app: &AppHandle, paths: Vec<PathBuf>, from: Option<&str>) -> bool {
+    let mut here = false;
     let documents = app.state::<Documents>();
     let benches = app.state::<Benches>();
     for path in images::one_per_folder(paths) {
@@ -124,6 +125,7 @@ fn open_paths(app: &AppHandle, paths: Vec<PathBuf>, from: Option<&str>) {
             Some(label) => {
                 documents.assign(label, path);
                 let _ = app.emit_to(label, "document", ());
+                here = true;
             }
             None => {
                 if let Err(error) = new_window(app, Some(path)) {
@@ -132,6 +134,7 @@ fn open_paths(app: &AppHandle, paths: Vec<PathBuf>, from: Option<&str>) {
             }
         }
     }
+    here
 }
 
 /// 실행할 때 넘어온 파일. 첫 항목은 프로그램 자신이다.
@@ -323,7 +326,7 @@ fn data_folder(app: AppHandle) -> Result<PathBuf, String> {
     app.path().app_local_data_dir().map_err(|e| e.to_string())
 }
 
-/// 고른 파일이 있으면 참
+/// 고른 파일이 이 창에 열리면 참
 #[tauri::command]
 async fn pick_files(app: AppHandle, window: WebviewWindow) -> bool {
     let label = window.label().to_owned();
@@ -338,10 +341,8 @@ async fn pick_files(app: AppHandle, window: WebviewWindow) -> bool {
         .into_iter()
         .filter_map(|file| file.into_path().ok())
         .collect();
-    let picked = !paths.is_empty();
     // 창 만들기는 다른 스레드에서 해야 Windows 에서 멈추지 않는다.
-    std::thread::spawn(move || open_paths(&app, paths, Some(&label)));
-    picked
+    std::thread::spawn(move || open_paths(&app, paths, Some(&label))).join().unwrap_or(false)
 }
 
 fn main() {

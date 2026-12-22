@@ -31,6 +31,7 @@ export const documentName = (): Promise<string | null> =>
 export const readDocument = async (): Promise<ArrayBuffer> =>
   isTauri() ? invoke('read_document') : (await fetch(encodeURI(devFile()!))).arrayBuffer();
 
+/** 고른 파일이 이 창에 열리면 참 */
 export const pickFiles = async (): Promise<boolean> => (isTauri() ? invoke('pick_files') : false);
 
 /** 창에서 문서를 떼어 낸다. 그 뒤에 여는 문서는 이 창에 열린다. */

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { degrees, PDFDocument, PDFHexString, PDFName, PDFString, StandardFonts } from '@cantoo/pdf-lib';
+import { degrees, PDFDocument, PDFHexString, PDFName, PDFRawStream, PDFString, StandardFonts } from '@cantoo/pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { assemble, openSource, type PageRef } from '../src/pdf/assemble.ts';
 import { every, moved, ranges } from '../src/pdf/order.ts';
@@ -94,6 +94,49 @@ test('뺀 쪽의 내용은 새 파일에 남지 않는다', async () => {
   assert.ok(written('A value 1') && written('A mark 1'));
   assert.ok(!written('A value 2') && !written('A mark 2'));
   assert.equal(doc.getPageCount(), 1);
+});
+
+test('그림 목록을 함께 쓰는 문서에서 뺀 쪽의 그림과 글꼴은 옮기지 않는다', async () => {
+  const doc = await PDFDocument.create();
+  const { context } = doc;
+  const stream = (text: string, dict = {}) => context.register(context.flateStream(text, dict));
+  const image = (mark: string) => context.register(context.stream(mark, { Type: 'XObject', Subtype: 'Image', Width: 1, Height: 1, BitsPerComponent: 8, ColorSpace: 'DeviceGray' }));
+  const form = { Type: 'XObject', Subtype: 'Form', BBox: [0, 0, 9, 9] };
+  const shared = context.nextRef();
+  const [first, second, third] = ['q /Gs1 gs /Im1 Do /Fm1 Do /Fm#32 Do Q', 'q /Im2 Do Q', 'q /Im3 Do Q'].map((text) => {
+    const page = doc.addPage([100, 100]);
+    page.node.set(PDFName.of('Contents'), stream(text));
+    page.node.set(PDFName.of('Resources'), shared);
+    return page;
+  });
+  assert.ok(first && second && third);
+  context.assign(
+    shared,
+    context.obj({
+      XObject: {
+        Im1: image('IMAGE-1'),
+        Im2: image('IMAGE-2'),
+        Im3: image('IMAGE-3'),
+        Im4: image('IMAGE-4'),
+        Im5: image('IMAGE-5'),
+        Im6: image('IMAGE-6'),
+        Fm1: stream('/Im4 Do', form), // 제 목록이 없어 쪽의 목록을 쓴다
+        Fm2: stream('/Im5 Do', { ...form, Resources: shared }),
+      },
+      ExtGState: { Gs1: { SMask: { S: 'Luminosity', G: stream('/Im6 Do', form) } } },
+    }),
+  );
+  const file = (await doc.save()).slice().buffer;
+  const marks = async (...pages: number[]) => {
+    const { data } = await make([['가.pdf', file]], pages.map((index) => [0, index]));
+    const { context } = await PDFDocument.load(data);
+    const all = context.enumerateIndirectObjects().map(([, object]) => (object instanceof PDFRawStream ? new TextDecoder('latin1').decode(object.contents) : ''));
+    return [...all.join().matchAll(/IMAGE-(\d)/g)].map(([, number]) => number).sort().join('');
+  };
+  assert.equal(await marks(0), '1456');
+  assert.equal(await marks(1), '2');
+  assert.equal(await marks(2, 1), '23');
+  assert.equal(await marks(0, 1, 2), '123456');
 });
 
 test('한 쪽을 여러 번 나누어 만들어도 서로 섞이지 않는다', async () => {

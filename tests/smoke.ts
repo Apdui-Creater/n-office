@@ -182,7 +182,9 @@ async function pdfTools(): Promise<void> {
   await until('PDF 열기', async () => (await evaluate<string>(target, 'document.body.dataset.state')) === 'complete' || undefined);
   await evaluate(target, `document.getElementById('page').value = '3'; document.getElementById('page').dispatchEvent(new Event('change')); document.getElementById('pdf-edit').click()`);
   const cards = `[...document.querySelectorAll('.cards:not([hidden]) .card')]`;
-  await until('쪽 그림', async () => (await evaluate<number>(target, `${cards}.filter((card) => card.querySelector('canvas')).length`)) === 6 || undefined);
+  // 그림은 보이는 쪽만 그리므로, 작은 창에서도 보이는 첫 쪽만 기다린다.
+  await until('쪽 그림', async () => (await evaluate<boolean>(target, `${cards}.length === 6 && !!${cards}[0].querySelector('canvas')`)) || undefined);
+  check((await evaluate<number>(target, `document.getElementById('notes').offsetWidth`)) === 0, 'PDF 도구에서는 노트 칸을 감춤');
   const save = async (made: string[]) => {
     await evaluate(target, `document.querySelector('#pdf-tools .tool-save').click()`);
     await until(`${made} 저장`, async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-result').textContent`)).includes('저장했습니다') || undefined);

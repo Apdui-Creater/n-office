@@ -128,6 +128,8 @@ button[aria-pressed='true'] { background: var(--soft); border-color: var(--accen
 .marks { position: absolute; inset: 0; pointer-events: none; }
 .mark { position: absolute; background: #ffe066; mix-blend-mode: multiply; }
 .mark.strong { background: #ff9f43; outline: 1px solid #c45f00; }
+/* 도구를 쓰는 동안에는 문서 옆 칸을 감춘다. */
+[data-part='pdf-tools'] :is(#side, #notes) { display: none; }
 #notes { flex: none; width: min(300px, 45vw); display: flex; flex-direction: column; gap: 6px; padding: 8px; background: #fff; border-left: 1px solid var(--line); }
 #notes header { display: flex; align-items: center; gap: 4px; }
 #notes h3 { margin: 0; font-size: 14px; }

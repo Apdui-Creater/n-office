@@ -22,6 +22,8 @@ export class PageView {
   /** 여러 쪽이 한 화면에 보이면 스크롤 자리만으로는 어느 쪽을 골랐는지 알 수 없다. */
   private chosen: { page: number; top: number } | undefined;
   private resize: ResizeObserver;
+  /** 다른 화면에 가려진 동안 보던 쪽. 가려지면 스크롤 자리가 사라져 쪽을 셀 수 없다. */
+  private away: number | undefined;
   /** 창 크기에 맞추는 중이면 그 방식, 직접 고른 확대율이면 undefined */
   fit: Fit = 'width';
   scale = 1;
@@ -46,7 +48,7 @@ export class PageView {
       this.onFirstDraw?.();
       this.onFirstDraw = undefined;
     };
-    this.resize = new ResizeObserver(() => this.fit && this.setFit(this.fit));
+    this.resize = new ResizeObserver(() => this.away === undefined && this.fit && this.setFit(this.fit));
     this.addPages();
     this.setFit('width');
     this.choose(0);
@@ -55,6 +57,7 @@ export class PageView {
   }
 
   private scrolled = () => {
+    if (this.away !== undefined) return;
     if (this.chosen && Math.abs(this.scroller.scrollTop - this.chosen.top) > 1) this.chosen = undefined;
     this.onChange?.();
   };
@@ -71,6 +74,7 @@ export class PageView {
 
   /** 골라서 간 쪽. 고르지 않았으면 화면 가운데에 걸린 쪽(0부터) */
   get current(): number {
+    if (this.away !== undefined) return this.away;
     if (this.chosen) return this.chosen.page;
     const middle = this.scroller.scrollTop + this.scroller.clientHeight / 2;
     let low = 0;
@@ -96,6 +100,20 @@ export class PageView {
     this.list.append(added);
     this.center();
     this.onChange?.();
+  }
+
+  /** 다른 화면이 이 화면을 가리기 전에 부른다. */
+  leave(): void {
+    this.away = this.current;
+  }
+
+  /** 다시 보인 뒤에 부른다. 그사이 창 크기가 바뀌었을 수 있다. */
+  comeBack(): void {
+    const page = this.current;
+    this.away = undefined;
+    this.chosen = { page, top: this.scroller.scrollTop };
+    if (this.fit) this.setFit(this.fit);
+    this.goTo(page);
   }
 
   goTo(page: number): void {

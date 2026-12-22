@@ -1,5 +1,5 @@
 import {
-  PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNull, PDFNumber, PDFPageLeaf, PDFRef, PDFStream, PDFString,
+  decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNull, PDFNumber, PDFPageLeaf, PDFRawStream, PDFRef, PDFStream, PDFString,
   type PDFContext, type PDFObject,
 } from '@cantoo/pdf-lib';
 
@@ -22,6 +22,11 @@ export interface Source {
 export type Loss = 'signature' | 'attachment';
 
 const N = (name: string) => PDFName.of(name);
+
+/** 쪽이 이름으로 불러 쓰는 것. 여러 쪽이 목록 하나를 함께 쓰는 문서가 많다. */
+const NAMED = ['XObject', 'Font', 'ExtGState', 'ColorSpace', 'Pattern', 'Shading', 'Properties'].map(N);
+/** 이름을 적지 않아도 쓰이는 색 */
+const DEFAULTS = ['DefaultGray', 'DefaultRGB', 'DefaultCMYK'].map(N);
 
 export async function openSource(data: ArrayBuffer, name: string, password: string): Promise<Source> {
   const doc = await PDFDocument.load(data, { password, updateMetadata: false, throwOnInvalidObject: false, parseSpeed: Infinity });
@@ -125,13 +130,15 @@ class Part {
     // 위쪽 마디에서 물려받던 값은 쪽에 직접 적는다.
     for (const name of PDFPageLeaf.InheritableEntries) {
       const value = leaf.getInheritableAttribute(N(name));
-      if (value) made.set(N(name), this.copy(value));
+      if (value && name !== 'Resources') made.set(N(name), this.copy(value));
     }
     for (const [key, value] of leaf.entries()) {
-      // StructParents 와 B 는 옮기지 않는 문서 전체 구조를 가리킨다.
-      if (['Parent', 'Annots', 'StructParents', 'B'].some((name) => key === N(name))) continue;
+      // StructParents 와 B 는 옮기지 않는 문서 전체 구조를, PieceInfo 는 만든 프로그램만 아는 내용을 가리킨다.
+      if (['Parent', 'Annots', 'StructParents', 'B', 'PieceInfo', 'Resources'].some((name) => key === N(name))) continue;
       made.set(key, this.copy(value));
     }
+    const resources = this.from.lookup(leaf.getInheritableAttribute(N('Resources')));
+    if (resources instanceof PDFDict) made.set(N('Resources'), this.used(resources, [leaf.get(N('Contents'))]));
     const rotate = leaf.getInheritableAttribute(N('Rotate'));
     const before = rotate && this.from.lookup(rotate);
     made.set(N('Rotate'), PDFNumber.of(((((before instanceof PDFNumber ? before.asNumber() : 0) + turns * 90) % 360) + 360) % 360));
@@ -140,6 +147,61 @@ class Part {
     const to = this.moved.get(ref)!;
     this.to.assign(to, made);
     return to;
+  }
+
+  /** 내용에서 부르는 것만 남긴 목록. 그러지 않으면 뺀 쪽의 그림이 함께 옮겨진다. */
+  private used(resources: PDFDict, contents: (PDFObject | undefined)[]): PDFDict {
+    const names = new Set<PDFName>();
+    // 읽지 못하는 내용이 있으면 무엇을 쓰는지 알 수 없으므로 모두 남긴다.
+    const known = this.collect(resources, contents, names, new Set());
+    const made = PDFDict.withContext(this.to);
+    for (const [kind, value] of resources.entries()) {
+      const items = this.from.lookup(value);
+      if (!known || !NAMED.includes(kind) || !(items instanceof PDFDict)) {
+        made.set(kind, this.copy(value));
+        continue;
+      }
+      const list = PDFDict.withContext(this.to);
+      for (const [name, item] of items.entries()) if (names.has(name) || DEFAULTS.includes(name)) list.set(name, this.copy(item));
+      made.set(kind, list);
+    }
+    return made;
+  }
+
+  /**
+   * 내용에 적힌 이름을 모은다. 글이나 그림 자료 안의 우연한 이름까지 세므로 넉넉하게 남을 뿐, 쓰는 것을 빠뜨리지 않는다.
+   * 제 목록이 없는 그림은 부른 쪽의 목록을 쓰므로 그 안까지 본다.
+   */
+  private collect(resources: PDFDict, contents: (PDFObject | undefined)[], names: Set<PDFName>, seen: Set<PDFObject>): boolean {
+    for (const entry of contents) {
+      const content = entry && this.from.lookup(entry);
+      if (!content || seen.has(content)) continue;
+      seen.add(content);
+      if (content instanceof PDFArray) {
+        if (!this.collect(resources, content.asArray(), names, seen)) return false;
+        continue;
+      }
+      if (!(content instanceof PDFRawStream)) return false;
+      let text: string;
+      try {
+        text = new TextDecoder('latin1').decode(decodePDFRawStream(content).decode());
+      } catch {
+        return false;
+      }
+      const found = new Set<PDFName>();
+      for (const [, name] of text.matchAll(/\/([^\0\s()<>[\]{}/%]+)/g)) found.add(N(name));
+      for (const name of found) names.add(name);
+      for (const kind of ['XObject', 'Pattern', 'Font', 'ExtGState']) {
+        const items = resources.lookup(N(kind));
+        if (!(items instanceof PDFDict)) continue;
+        for (const name of found) {
+          const item = kind === 'ExtGState' ? maskOf(items.lookup(name)) : items.lookup(name);
+          const own = item instanceof PDFStream ? item.dict : item;
+          if (own instanceof PDFDict && !own.has(N('Resources')) && !this.collect(resources, drawing(item), names, seen)) return false;
+        }
+      }
+    }
+    return true;
   }
 
   /** 문서 안의 링크는 새 파일에서도 같은 쪽을 가리키게 한다. 그 쪽을 뺐으면 링크도 뺀다. */
@@ -265,7 +327,8 @@ class Part {
     if (!to) form.set(N('DR'), (to = PDFDict.withContext(this.to)));
     for (const [kind, value] of from.entries()) {
       const items = this.from.lookup(value);
-      if (!(items instanceof PDFDict)) continue;
+      // 칸은 글꼴만 쓴다. 문서 전체의 그림 목록까지 옮기면 뺀 쪽의 그림이 남는다.
+      if (!(items instanceof PDFDict) || kind === N('XObject')) continue;
       let list = to.lookup(kind) as PDFDict | undefined;
       if (!list) to.set(kind, (list = PDFDict.withContext(this.to)));
       for (const [key, item] of items.entries()) if (!list.has(key)) list.set(key, this.copy(item));
@@ -339,12 +402,13 @@ class Part {
     if (value instanceof PDFRef) return this.move(value);
     if (value instanceof PDFStream) {
       const made = value.clone(this.to);
-      for (const [key, entry] of value.dict.entries()) made.dict.set(key, this.copy(entry));
+      for (const [key, entry] of value.dict.entries()) if (key !== N('PieceInfo')) made.dict.set(key, this.entry(value, key, entry));
+      made.dict.delete(N('PieceInfo'));
       return made;
     }
     if (value instanceof PDFDict) {
       const made = PDFDict.withContext(this.to);
-      for (const [key, entry] of value.entries()) made.set(key, this.copy(entry));
+      for (const [key, entry] of value.entries()) made.set(key, this.entry(value, key, entry));
       return made;
     }
     if (value instanceof PDFArray) {
@@ -353,6 +417,16 @@ class Part {
       return made;
     }
     return value.clone();
+  }
+
+  /** 그림이나 글꼴이 가진 목록도 쪽처럼 쓰는 것만 옮긴다. */
+  private entry(owner: PDFDict | PDFStream, key: PDFName, value: PDFObject): PDFObject {
+    if (key === N('Resources')) {
+      const resources = this.from.lookup(value);
+      const contents = drawing(owner);
+      if (resources instanceof PDFDict && contents.length) return this.used(resources, contents);
+    }
+    return this.copy(value);
   }
 
   /** 가리키는 것은 자리만 잡아 두고 finish 에서 옮긴다. 깊게 얽힌 문서에서도 호출이 쌓이지 않는다. */
@@ -373,6 +447,19 @@ class Part {
       if (value) this.to.assign(this.moved.get(ref)!, this.copy(value));
     }
   }
+}
+
+/** 비치는 정도를 정하는 그림 */
+function maskOf(state: PDFObject | undefined): PDFObject | undefined {
+  const mask = state instanceof PDFDict ? state.lookup(N('SMask')) : undefined;
+  return mask instanceof PDFDict ? mask.lookup(N('G')) : undefined;
+}
+
+/** 제 목록을 갖고 그리는 것(묶음 그림, 무늬, 그림으로 된 글꼴)의 내용. 다른 것이면 비어 있다. */
+function drawing(item: PDFObject | undefined): PDFObject[] {
+  if (item instanceof PDFStream) return item.dict.lookup(N('Subtype')) === N('Form') || item.dict.has(N('PatternType')) ? [item] : [];
+  const glyphs = item instanceof PDFDict ? item.lookup(N('CharProcs')) : undefined;
+  return glyphs instanceof PDFDict ? glyphs.values() : [];
 }
 
 function nameOf(field: PDFObject | undefined): string {

@@ -479,6 +479,7 @@ export class Organizer {
     let failure = '';
     try {
       for (const [n, { at, range }] of groups.entries()) {
+        signal.throwIfAborted(); // 닫고 다시 연 화면에 글을 남기지 않는다
         this.result.textContent = groups.length > 1 ? `${groups.length}개 중 ${n + 1}번째를 만드는 중…` : '새 PDF를 만드는 중…';
         const chosen = at.map((i) => pages[i]);
         for (const { entry } of chosen) {
