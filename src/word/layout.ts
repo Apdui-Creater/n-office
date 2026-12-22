@@ -360,7 +360,7 @@ async function piecesOf(leaf: Leaf, body: Span, base: Omit<Setting, 'underlines'
     const own = [image];
     items.push({ x: image.x, y: image.y, w: image.w, h: image.h, row: own, make: (span) => pictures(own, span) });
   }
-  return inOrder(words, items, body).flatMap(({ words, items, span, gap }) => flow(words, items, span, setting).map((piece) => (gap ? { ...piece, gap } : piece)));
+  return besides(words, items, body).flatMap(({ words, items, span, gap }) => flow(words, items, span, setting).map((piece) => (gap ? { ...piece, gap } : piece)));
 }
 
 /** 표나 그림. 놓일 단이 정해진 뒤에 만든다. */
@@ -390,6 +390,25 @@ interface Zone {
   items: Item[];
   span: Span;
   gap?: number;
+}
+
+/** 두 단 옆에 따로 둔 세 번째 단은 떼어 내어 그 뒤에 읽는다. */
+function besides(words: Word[], items: Item[], body: Span): Zone[] {
+  const wide = body.right - body.left;
+  for (const part of Array.from({ length: 21 }, (_, i) => 0.6 + i * 0.01).flatMap((right) => [right, 1 - right])) {
+    const x = body.left + wide * part;
+    if (words.some((word) => word.x < x + 4 && word.x + word.w > x - 4) || items.some((item) => item.x < x - 4 && item.x + item.w > x + 4)) continue;
+    const split = [true, false].map((left) => ({ words: words.filter((word) => word.x < x === left), items: items.filter((item) => item.x + item.w / 2 < x === left) }));
+    const main = split[part > 0.5 ? 0 : 1];
+    const side = split[part > 0.5 ? 1 : 0];
+    if (linesOf(side.words).length < 6) continue;
+    const reach = main.words.map((word) => [word.x, word.x + word.w]);
+    const zones = inOrder(main.words, main.items, { left: Math.min(...reach.map(([from]) => from)), right: Math.max(...reach.map(([, to]) => to)) });
+    if (!zones.some(({ gap }) => gap)) continue;
+    const from = Math.min(...side.words.map((word) => word.x));
+    return [...zones, { ...side, span: { left: from, right: Math.max(body.left + wide * (part > 0.5 ? 1 : 0), ...side.words.map((word) => word.x + word.w)) } }];
+  }
+  return inOrder(words, items, body);
 }
 
 /** 읽는 차례로 나눈다. 두 단으로 나뉜 글이면 왼쪽을 다 읽고 오른쪽으로 간다. */

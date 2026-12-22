@@ -189,6 +189,14 @@ test('두 단으로 나뉜 글은 왼쪽을 먼저 읽고 두 단 구역으로 �
   assert.ok(text.indexOf('왼11') < text.indexOf('오0'));
 });
 
+test('세 단이면 두 단을 먼저 읽고 옆 단을 나중에 읽는다', async () => {
+  const side = (name: string, x: number, wide: number) => Array.from({ length: 12 }, (_, i) => line(`${name}${i} ${'가나다라마바사아자차카타파하'.slice(0, wide)}`, x, 150 + i * 16)).flat();
+  const { sections } = await layOut(1, async () => leaf({ width: 900, words: [...side('왼', 60, 14), ...side('중', 330, 14), ...side('옆', 660, 12)] }));
+  const text = sections.flatMap(({ blocks }) => textIn(blocks)).join(' ');
+  const order = ['왼0', '왼11', '중0', '중11', '옆0', '옆11'].map((each) => text.indexOf(each));
+  assert.deepEqual(order, [...order].sort((a, b) => a - b));
+});
+
 test('쪽마다 그림 한 장인 PPT 를 만든다', async () => {
   const data = readFileSync('tests/fixtures/elements.pdf').buffer as ArrayBuffer;
   const slide = (width: number, height: number) => ({ data, width, height });

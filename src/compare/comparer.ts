@@ -162,7 +162,7 @@ export class Comparer {
       };
       await content.read();
       if (signal.aborted) return;
-      if (content.empty) throw new DocumentError('글자가 없는 문서라 비교할 수 없음(스캔한 그림)', '');
+      if (content.empty) throw new DocumentError('글자가 없는 문서라 비교할 수 없음. 스캔한 PDF는 [글자 인식]부터 하세요', '');
       version.content = content;
       version.state = content.unread.length ? `글을 읽지 못한 쪽: ${pageList(content.unread)}` : `${engine.pages.length}쪽`;
     } catch (error) {

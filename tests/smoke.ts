@@ -248,6 +248,32 @@ async function pdfTools(): Promise<void> {
   check((await evaluate<string>(target, `document.getElementById('page').value`)) === '3', 'PDF 도구를 닫으면 보던 쪽으로 돌아옴');
 }
 
+/** 스캔한 PDF 의 글자를 읽어, 찾을 수 있는 PDF 와 고칠 수 있는 Word 로 만든다. */
+async function readScan(): Promise<void> {
+  const folder = mkdtempSync(join(tmpdir(), 'scan-'));
+  const file = join(folder, '스캔.pdf');
+  cpSync('tests/fixtures/scan.pdf', file);
+  run([file]);
+  const target = await windowOf('스캔.pdf');
+  await until('스캔 열기', async () => (await evaluate<string>(target, 'document.body.dataset.state')) === 'complete' || undefined);
+  await evaluate(target, `document.getElementById('pdf-edit').click()`);
+  await until('스캔 쪽', async () => (await evaluate<boolean>(target, `!!document.querySelector('.cards:not([hidden]) .card canvas')`)) || undefined);
+  const save = async (tab: string) => {
+    await press(target, tab);
+    const began = Date.now();
+    await evaluate(target, `document.querySelector('#pdf-tools .tool-result').textContent = ''; document.querySelector('#pdf-tools .tool-save').click()`);
+    await until(`${tab} 저장`, async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-result').textContent`)).includes('저장했습니다') || undefined);
+    return `${Date.now() - began}ms`;
+  };
+  const took = await save('글자 인식');
+  await shoot(target, 'scan');
+  const text = (await textOf(join(folder, '스캔_글자인식.pdf'))).join('').replace(/\s/g, '');
+  check(['업무위탁계약서', '매달1,250,000원을지급한다', '홍길동', '2026년12월31일'].every((part) => text.includes(part)), '스캔에서 글자 읽기', took, text.slice(0, 60));
+  await save('Word·PPT로');
+  const word = await (await JSZip.loadAsync(readFileSync(join(folder, '스캔.docx')))).file('word/document.xml')!.async('string');
+  check(word.includes('<w:tbl>') && word.includes('홍길동'), '스캔을 Word로');
+}
+
 /** 쪽 위에 글을 얹고, 한 쪽을 가리고, 암호를 건다. */
 async function onPages(target: Target, folder: string, before: string[]): Promise<void> {
   const made = async (tab: string, name: string, act: () => Promise<unknown>) => {
@@ -713,6 +739,7 @@ try {
   check(revived !== '지울 노트' && revived !== NOTE, '모두 지운 뒤 노트가 되살아나지 않음', revived);
   await photos();
   await pdfTools();
+  await readScan();
   await bundle(empty, bundled);
   await versus(empty);
   // 덮어 설치와 제거 시험에 쓸 노트를 남긴다.
