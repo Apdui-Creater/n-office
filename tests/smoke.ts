@@ -90,6 +90,7 @@ try {
   await windowOf('elements.hwp ');
   run(files.slice(1)); // 두 번째 실행은 파일을 먼저 켜진 프로그램에 넘겨야 한다
 
+  let copies = 0;
   for (const [name, pages] of Object.entries(EXPECTED)) {
     const target = await windowOf(`${name} `);
     const state = await until(`${name} 열기`, () =>
@@ -116,16 +117,22 @@ try {
       ),
     );
     check(search.marks > 0, name, '검색', search);
-    const copied = await evaluate<string>(
-      target,
-      `document.getElementById('copy').click();
-       new Promise((done) => setTimeout(() => done(document.getElementById('copy').textContent), 700))`,
-    );
-    check(copied === '복사함', name, copied);
+    // 클립보드는 앞에 있는 창에서만 쓸 수 있다.
+    if (await evaluate<boolean>(target, 'document.hasFocus()')) {
+      const copied = await evaluate<string>(
+        target,
+        `document.getElementById('copy').click();
+         new Promise((done) => setTimeout(() => done(document.getElementById('copy').textContent), 700))`,
+      );
+      check(copied === '복사함', name, copied);
+      copies++;
+    }
     const { data } = await command<{ data: string }>(target, 'Page.captureScreenshot', { format: 'png' });
     writeFileSync(join('smoke-out', `${name}.png`), Buffer.from(data, 'base64'));
     check(state.state === 'complete' && state.pages === String(pages), name, state);
   }
+
+  check(copies > 0, `글 복사를 창 ${copies}개에서 확인`);
 
   run(files.slice(0, 1));
   await sleep(3000);
