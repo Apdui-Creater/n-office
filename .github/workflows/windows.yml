@@ -7,7 +7,7 @@ on:
   pull_request:
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write # 시험판을 비공개 Releases 에 올린다
 jobs:
   build:
     runs-on: windows-latest
@@ -47,17 +47,6 @@ jobs:
           "설치 파일 {0:N1}MB, 설치 후 {1:N1}MB" -f ($setup.Length / 1MB), ($size / 1MB)
       - name: 문서 열기
         run: node tests/smoke.ts
-      - name: 실패한 화면 남기기
-        if: failure()
-        shell: pwsh
-        run: |
-          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
-          [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
-          New-Item -ItemType Directory -Force smoke-out | Out-Null
-          $image.Save("$PWD/smoke-out/desktop.png")
-          Get-CimInstance Win32_Process | Where-Object Name -match 'n-office|msedgewebview2' | Format-List Name, CommandLine
       - name: 제거
         shell: pwsh
         run: |
@@ -69,3 +58,14 @@ jobs:
         with:
           name: smoke-screens
           path: smoke-out/
+      - name: 시험판 올리기
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(node -p "require('./package.json').version")
+          tag="v$VER-build.$GITHUB_RUN_NUMBER"
+          gh release create "$tag" --prerelease --target "$GITHUB_SHA" --title "N-office $VER 시험판 $GITHUB_RUN_NUMBER" \
+            --notes "실제 Windows 에서 설치, 시험 문서 열기, 제거를 확인한 시험판입니다." \
+            src-tauri/target/release/bundle/nsis/*-setup.exe smoke-out/*.png

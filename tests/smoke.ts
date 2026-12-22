@@ -1,5 +1,5 @@
 // 설치된 N-office 로 시험 문서를 열어 보고, 창마다 끝까지 열렸는지 확인한다. Windows 에서만 돈다.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -57,6 +57,22 @@ const windowOf = (name: string) =>
     return undefined;
   });
 
+/** 프로그램이 떠 있는 동안의 프로세스와 화면(base64 JPEG)을 로그에 남긴다. */
+function describeFailure(): void {
+  const script = `
+    Get-CimInstance Win32_Process | Where-Object Name -match 'n-office|msedgewebview2' | ForEach-Object { $_.Name + ' ' + $_.CommandLine }
+    Get-Process | Where-Object MainWindowTitle | ForEach-Object { 'window: ' + $_.ProcessName + ' / ' + $_.MainWindowTitle }
+    Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+    $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+    [System.Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
+    $small = New-Object System.Drawing.Bitmap $image, 800, 600
+    $stream = New-Object System.IO.MemoryStream
+    $small.Save($stream, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+    'screen: ' + [Convert]::ToBase64String($stream.ToArray())`;
+  console.log(execFileSync('pwsh', ['-NoProfile', '-Command', script]).toString());
+}
+
 mkdirSync('smoke-out', { recursive: true });
 const app = run(files.slice(0, 1));
 app.on('exit', (code) => console.log('프로그램 종료', code));
@@ -89,8 +105,8 @@ try {
   console.log(count === files.length ? '통과' : '실패', `이미 열린 문서를 다시 열어도 창은 ${count}개`);
   failed ||= count !== files.length;
 } catch (error) {
-  for (const target of await targets()) console.log(target.title, target.type, target.webSocketDebuggerUrl);
-  throw error; // 화면을 남길 수 있게 프로그램은 켜 둔다
+  describeFailure();
+  throw error;
 }
 app.kill();
 process.exit(failed ? 1 : 0);
