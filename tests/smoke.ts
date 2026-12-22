@@ -324,7 +324,7 @@ async function bundle(start: Target, folder: string): Promise<void> {
     for (const name of names) {
       const file = join(folder, `${name}.${kind}`);
       const inside = await (await JSZip.loadAsync(readFileSync(file))).file(part)?.async('string');
-      check(!!inside?.includes('시험') && (kind === 'pptx' || inside.includes('<w:tbl>') || name === '발표'), `${target}로 바꾸기`, name, `${statSync(file).size}바이트`);
+      check(kind === 'pptx' ? !!inside?.includes('<p:pic>') : !!inside?.includes('시험') && (inside.includes('<w:tbl>') || name === '발표'), `${target}로 바꾸기`, name, `${statSync(file).size}바이트`);
       cpSync(file, join('smoke-out', `${name}.${kind}`));
     }
   }
