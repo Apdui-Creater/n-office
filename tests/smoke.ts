@@ -51,20 +51,25 @@ async function command<T>(target: Target, method: string, params: object): Promi
   return result;
 }
 
-const evaluate = async <T>(target: Target, expression: string): Promise<T> =>
-  (await command<{ result: { value: T } }>(target, 'Runtime.evaluate', {
+const evaluate = async <T>(target: Target, expression: string): Promise<T> => {
+  const { result, exceptionDetails } = await command<{ result: { value: T }; exceptionDetails?: { exception?: { description?: string } } }>(target, 'Runtime.evaluate', {
     expression,
     returnByValue: true,
     awaitPromise: true,
     userGesture: true, // 복사처럼 사용자가 눌러야 되는 기능도 시험한다
-  })).result.value;
+  });
+  if (exceptionDetails) throw new Error(`화면에서 난 오류: ${exceptionDetails.exception?.description}\n${expression}`);
+  return result.value;
+};
 
 async function until<T>(what: string, check: () => Promise<T | undefined>, most = 60_000): Promise<T> {
+  let problem: unknown;
   for (const end = Date.now() + most; Date.now() < end; await sleep(500)) {
-    const value = await check();
+    // 화면이 아직 덜 그려져 난 오류일 수 있으므로 기다려 본다.
+    const value = await check().catch((error) => void (problem = error));
     if (value !== undefined) return value;
   }
-  throw new Error(`시간 초과: ${what}`);
+  throw new Error(`시간 초과: ${what}`, { cause: problem });
 }
 
 const windowOf = (name: string) =>
@@ -485,6 +490,11 @@ async function photos(): Promise<void> {
     await until(`${tab} 끝`, async () => (await evaluate<string>(first, `document.querySelector('.tool-result').textContent`)).startsWith('1장을') || undefined);
     check(true, '사진 도구', made, `${readFileSync(join(folder, made)).length}바이트`);
   }
+  await press(first, '폴더에서 보기');
+  await until('탐색기', async () =>
+    execFileSync('pwsh', ['-NoProfile', '-Command', '(New-Object -ComObject Shell.Application).Windows() | ForEach-Object LocationURL']).toString().includes(basename(folder)) || undefined);
+  check(true, '저장한 폴더를 탐색기로 보여 줌');
+
   // 모델을 돌리는 도구. 설치된 프로그램이 모델을 읽고 끝까지 해내는지 본다.
   const settled = (tab: string, pattern: string) =>
     until(tab, async () => (await evaluate<boolean>(first, `/${pattern}/.test(document.querySelector('.tool-result').textContent)`)) || undefined, 300_000);
@@ -513,10 +523,6 @@ async function photos(): Promise<void> {
   check(sizes.join() === '600x400,800x800,800x1200,1200x800,1200x800,1280x1280,640x640,1200x800,2400x1600', '저장한 사진의 크기', sizes);
   check(readFileSync(join(folder, '1_압축.jpg')).length < readFileSync(join(folder, '1.jpg')).length, '압축하면 작아짐');
   check(contents() === original, '사진 원본은 그대로임');
-  await press(first, '폴더에서 보기');
-  await until('탐색기', async () =>
-    execFileSync('pwsh', ['-NoProfile', '-Command', '(New-Object -ComObject Shell.Application).Windows() | ForEach-Object LocationURL']).toString().includes(basename(folder)) || undefined);
-  check(true, '저장한 폴더를 탐색기로 보여 줌');
 
   // 1200×800 사진은 96dpi 로 900×600pt 다.
   await evaluate(first, `document.querySelector('#tools .tool-back').click()`);

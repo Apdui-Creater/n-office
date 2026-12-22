@@ -26,6 +26,12 @@ export class Areas {
     this.draw();
   }
 
+  /** 뒤에 더한다. 그리는 중이어도 그리던 네모는 남는다. */
+  add(rects: Rect[]): void {
+    this.rects = [...this.rects, ...rects];
+    this.draw();
+  }
+
   private draw(): void {
     this.box.replaceChildren(
       ...this.rects.map((rect, i) => {
@@ -73,8 +79,7 @@ export class Areas {
     const hit = target.closest<HTMLElement>('.area');
     let index = hit ? Number(hit.dataset.index) : -1;
     const part: Part = hit ? ((target.dataset.part as Part | undefined) ?? 'move') : 'se';
-    const before = this.rects.map((rect) => ({ ...rect }));
-    const own = hit ? before[index] : { x: from.x, y: from.y, w: 0, h: 0 };
+    const own = hit ? { ...this.rects[index] } : { x: from.x, y: from.y, w: 0, h: 0 };
 
     this.box.setPointerCapture(event.pointerId);
     this.box.onpointermove = (move) => {
@@ -93,7 +98,7 @@ export class Areas {
       }
       if (next.w < SMALLEST || next.h < SMALLEST) return;
       if (index < 0) {
-        this.rects = this.many ? [...before, next] : [next];
+        this.rects = this.many ? [...this.rects, next] : [next];
         index = this.rects.length - 1;
       } else this.rects[index] = next;
       this.draw();

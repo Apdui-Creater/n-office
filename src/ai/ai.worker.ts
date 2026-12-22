@@ -9,7 +9,7 @@ export type AiJob =
   /** 화면을 멈추지 않게 사진을 여기서 푼다. */
   | { do: 'open'; from: Source }
   | { do: 'grow'; tile: Photo };
-export type AiReply = { mask: ImageBitmap } | { faces: Box[]; width: number; height: number } | { image: ImageBitmap } | { tile: Photo } | { failed: string; unreadable?: boolean };
+export type AiReply = { mask: ImageBitmap | null } | { faces: Box[]; width: number; height: number } | { image: ImageBitmap } | { tile: Photo } | { failed: string; unreadable?: boolean };
 
 declare const self: Worker;
 
@@ -35,12 +35,17 @@ function look(image: ImageBitmap, { x, y, w, h }: Box, side: number, ground: str
   return pen.getImageData(0, 0, side, side);
 }
 
-async function cut(image: ImageBitmap, isFine: boolean): Promise<ImageBitmap> {
+async function cut(image: ImageBitmap, isFine: boolean): Promise<ImageBitmap | null> {
   const side = isFine ? 512 : 320;
   const run = await (isFine ? fine : fast)();
   const [{ data }] = await run({ data: planes(look(image, { x: 0, y: 0, w: image.width, h: image.height }, side, '#fff'), MEAN, DEVIATION), dims: [1, 3, side, side] });
-  let [least, most] = [Infinity, -Infinity];
-  for (const each of data) (least = Math.min(least, each)), (most = Math.max(most, each));
+  let [least, most, sure] = [Infinity, -Infinity, 0];
+  for (const each of data) {
+    least = Math.min(least, each);
+    most = Math.max(most, each);
+    if (each > (isFine ? 0 : 0.5)) sure++;
+  }
+  if (sure < data.length / 2000) return null;
   const mask = new ImageData(side, side);
   for (const [i, each] of data.entries()) {
     const kept = isFine ? 1 / (1 + Math.exp(-each)) : (each - least) / (most - least || 1);
@@ -78,7 +83,7 @@ async function answer(job: AiJob): Promise<[AiReply, Transferable[]]> {
   try {
     if (job.do === 'faces') return [{ faces: await faces(image), width: image.width, height: image.height }, []];
     const mask = await cut(image, job.fine);
-    return [{ mask }, [mask]];
+    return [{ mask }, mask ? [mask] : []];
   } finally {
     image.close();
   }

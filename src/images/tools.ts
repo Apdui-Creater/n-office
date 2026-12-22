@@ -109,7 +109,7 @@ interface Entry {
   crop?: Rect;
   hidden: Rect[];
   /** 남길 곳을 찾은 것. of 는 어느 내용에서 어떻게 찾았는지다. */
-  cut?: { of: string; mask: Promise<ImageBitmap>; done?: boolean };
+  cut?: { of: string; mask: Promise<ImageBitmap | null>; done?: boolean };
   /** 움직이는 사진이라 첫 장면만 저장된다. */
   moving?: boolean;
   /** 여러 쪽인 TIFF 의 쪽 수. 읽기 전에는 모른다. */
@@ -149,6 +149,8 @@ export class Tools {
   private output = '';
   private urls: string[] = [];
   private areas: Areas | undefined;
+  /** 가릴 곳을 그리는 판에 올라 있는 사진 */
+  private framed: Entry | undefined;
   onClose?: () => void;
 
   private tabs = element('div', { className: 'tool-tabs', role: 'tablist', ariaLabel: '사진 도구' });
@@ -493,7 +495,9 @@ export class Tools {
     }
     const { cut } = entry;
     if (!cut.done) await waiting?.();
-    return { cut: { mask: await cut.mask, color: paint ? cutColor : undefined } };
+    const mask = await cut.mask;
+    if (!mask) throw new DocumentError('남길 것을 찾지 못함', '');
+    return { cut: { mask, color: paint ? cutColor : undefined } };
   }
 
   private clearStage(): void {
@@ -648,16 +652,19 @@ export class Tools {
 
   /** 그림과 똑같은 크기의 틀에 네모 그리는 판을 덮는다. */
   private frame(image: HTMLImageElement, entry: Entry): HTMLElement {
-    const areas = (this.areas = new Areas(this.tool === 'hide'));
-    areas.box.dataset.look = this.tool === 'crop' ? 'crop' : this.options.how;
+    // 도구를 바꾼 뒤에도 새 미리보기가 나올 때까지는 이 판이 남아 있다.
+    const { tool } = this;
+    const areas = (this.areas = new Areas(tool === 'hide'));
+    this.framed = tool === 'hide' ? entry : undefined;
+    areas.box.dataset.look = tool === 'crop' ? 'crop' : this.options.how;
     this.applyRatio(entry);
     areas.onChange = () => {
-      if (this.tool === 'crop') entry.crop = areas.rects[0];
+      if (tool === 'crop') entry.crop = areas.rects[0];
       else {
         entry.hidden = areas.rects;
         if (entry.note.className === 'recent-place') entry.note.textContent = this.noteFor(entry);
       }
-      this.captionAreas(entry);
+      if (tool === this.tool) this.captionAreas(entry);
     };
     return element('div', { className: 'tool-frame' }, image, areas.box);
   }
@@ -816,7 +823,9 @@ export class Tools {
         const { blob, kind } = await this.load(entry);
         const faces = await this.finder.faces({ source: await ready(blob, kind), from: kind });
         const fresh = faces.filter((face) => !covered(face, entry.hidden));
-        entry.hidden = [...entry.hidden, ...fresh];
+        // 판에 바로 올리지 않으면, 다시 그리기 전에 사용자가 그린 네모 하나가 찾은 얼굴을 모두 덮어쓴다.
+        if (entry === this.framed) this.areas!.add(fresh);
+        entry.hidden = entry === this.framed ? this.areas!.rects : [...entry.hidden, ...fresh];
         found += fresh.length;
         if (!faces.length) none++;
         entry.note.className = 'recent-place';
@@ -835,10 +844,14 @@ export class Tools {
     this.stopSaving();
     this.choose(this.tool);
     this.result.textContent = [
-      found ? `얼굴 ${found}곳에 네모를 그렸습니다. 놓치거나 잘못 찾은 곳이 있을 수 있으니 저장하기 전에 사진마다 확인해 주세요.` : '새로 찾은 얼굴이 없습니다. 있다면 직접 그려 주세요.',
+      found
+        ? `얼굴 ${found}곳에 네모를 그렸습니다. 놓치거나 잘못 찾은 곳이 있을 수 있으니 저장하기 전에 사진마다 확인해 주세요.`
+        : stopped
+          ? '얼굴 찾기를 그만두었습니다.'
+          : '새로 찾은 얼굴이 없습니다. 있다면 직접 그려 주세요.',
       found && none && `${none}장에서는 얼굴을 찾지 못했습니다.`,
       failed && `${failed}장은 읽지 못했습니다.`,
-      stopped && '나머지는 그만두었습니다.',
+      found && stopped && '나머지는 그만두었습니다.',
     ].filter(Boolean).join(' ');
   }
 

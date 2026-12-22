@@ -25,8 +25,8 @@ export class Finder {
   private waiting = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
 
-  /** 남길 곳만 불투명한 작은 그림. 기다리는 사이 wanted 가 아니라고 하면 하지 않는다. */
-  async cut(from: Source, fine: boolean, wanted: () => boolean): Promise<ImageBitmap> {
+  /** 남길 곳만 불투명한 작은 그림. 남길 것이 없으면 null. 기다리는 사이 wanted 가 아니라고 하면 하지 않는다. */
+  async cut(from: Source, fine: boolean, wanted: () => boolean): Promise<ImageBitmap | null> {
     const reply = await this.ask({ do: 'cut', from, fine }, wanted);
     return 'mask' in reply ? reply.mask : failed(reply);
   }
