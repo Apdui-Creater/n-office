@@ -326,20 +326,23 @@ class Part {
     this.moveResources(own, form);
     const list = form.lookup(N('Fields'), PDFArray);
     const taken = new Set(list.asArray().map((ref) => nameOf(this.to.lookup(ref))));
+    const renamed = new Map<string, string>();
+    const used = new Set([...taken, ...fields.map((ref) => nameOf(this.from.lookup(ref)))]);
     for (const ref of fields) {
       const made = this.copy(ref);
       this.finish();
       list.push(made);
       const field = this.to.lookup(made);
       if (!(field instanceof PDFDict)) continue;
-      // 이름이 같은 칸은 값을 나눠 갖는다. 다른 문서에서 온 칸끼리 섞이지 않게 한다.
+      // 이름이 같은 칸은 값을 나눠 갖는다. 다른 문서에서 온 칸끼리 섞이지 않게 하되, 한 문서 안에서 나눠 갖던 것은 그대로 둔다.
       const name = nameOf(field);
       if (taken.has(name)) {
-        let number = 2;
-        while (taken.has(`${name} ${number}`)) number++;
-        field.set(N('T'), PDFHexString.fromText(`${name} ${number}`));
+        let again = renamed.get(name);
+        for (let number = 2; !again; number++) if (!used.has(`${name} ${number}`)) again = `${name} ${number}`;
+        renamed.set(name, again);
+        used.add(again);
+        field.set(N('T'), PDFHexString.fromText(again));
       }
-      taken.add(nameOf(field));
       this.dropSignature(field, losses, 0);
     }
   }

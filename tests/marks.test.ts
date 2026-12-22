@@ -115,6 +115,64 @@ test('양식을 채우면 값과 보이는 모양이 함께 바뀐다', async ()
   assert.deepEqual(states, ['/Off', '/1']);
 });
 
+test('이름이 같은 칸은 모두 채운다', async () => {
+  const doc = await formDoc();
+  const page = doc.getPage(0);
+  const twin = doc.getForm().createTextField('twin');
+  twin.addToPage(page, { x: 300, y: 200, width: 100, height: 20 });
+  twin.acroField.dict.set(N('T'), PDFHexString.fromText('memo'));
+  const pdf = await open(await run(doc, { answers: new Map([['memo', '같은 글']]) }));
+  const values = (await fieldsOf({ doc: pdf, index: 0, turns: 0 })).filter(({ name }) => name === 'memo').map(({ value }) => value);
+  assert.deepEqual(values, ['같은 글', '같은 글']);
+});
+
+test('이름이 같고 값이 다른 체크 칸은 고른 것만 켠다', async () => {
+  const doc = await formDoc();
+  const page = doc.getPage(0);
+  for (const [i, on] of ['A', 'B'].entries()) {
+    const box = doc.getForm().createCheckBox(`box${i}`);
+    box.addToPage(page, { x: 300 + i * 30, y: 200, width: 16, height: 16 });
+    box.acroField.dict.set(N('T'), PDFHexString.fromText('box'));
+    const looks = box.acroField.getWidgets()[0].dict.lookup(N('AP'), PDFDict).lookup(N('N'), PDFDict);
+    looks.set(N(on), looks.get(N('Yes'))!);
+    looks.delete(N('Yes'));
+  }
+  const pdf = await open(await run(doc, { answers: new Map([['box', 'B']]) }));
+  const values = (await fieldsOf({ doc: pdf, index: 0, turns: 0 })).filter(({ name }) => name === 'box').map(({ on, value }) => [on, value]);
+  assert.deepEqual(values, [['A', ''], ['B', 'B']]);
+  await assert.rejects(run(doc, { answers: new Map([['box', 'C']]) }), { title: /채우지 못함/ });
+});
+
+test('손대지 않은 칸에 문제가 있어도 다른 칸을 채운다', async () => {
+  const doc = await formDoc();
+  const code = doc.getForm().createTextField('code');
+  code.setText('123456789');
+  code.addToPage(doc.getPage(0), { x: 300, y: 200, width: 100, height: 20 });
+  code.acroField.setMaxLength(4);
+  const odd = doc.getForm().createTextField('odd');
+  odd.addToPage(doc.getPage(0), { x: 300, y: 240, width: 100, height: 20 });
+  odd.acroField.dict.set(N('V'), PDFHexString.fromText('웃음 😀'));
+  const pdf = await open(await run(doc, { answers: new Map([['memo', '새 글']]) }));
+  const value = async (name: string) => (await fieldsOf({ doc: pdf, index: 0, turns: 0 })).find((field) => field.name === name)!.value;
+  assert.deepEqual([await value('memo'), await value('code'), await value('odd')], ['새 글', '123456789', '웃음 😀']);
+  await assert.rejects(run(doc, { answers: new Map([['code', '12345']]) }), { title: /4자/ });
+});
+
+test('목록 칸은 고른 항목이 보이게 그린다', async () => {
+  const doc = await PDFDocument.create();
+  const list = doc.getForm().createOptionList('list');
+  list.addOptions(Array.from({ length: 20 }, (_, i) => `item ${i + 1}`));
+  list.addToPage(doc.addPage([300, 300]), { x: 20, y: 20, width: 100, height: 60 });
+  for (const dict of [list.acroField.dict, ...list.acroField.getWidgets().map((widget) => widget.dict)]) dict.set(N('DA'), PDFString.of('0 g /Helv 0 Tf'));
+  for (const [item, top] of [[2, 0], [10, 9], [20, 18]]) {
+    const made = await PDFDocument.load(await run(doc, { answers: new Map([['list', [`item ${item}`]]]) }));
+    const field = made.getForm().getOptionList('list');
+    assert.equal(field.getOptions().length, 20);
+    assert.deepEqual(field.getSelected(), [`item ${item}`]);
+    assert.equal(String(field.acroField.dict.get(N('TI'))), String(top));
+  }
+});
+
 test('돌아간 쪽에서도 양식 칸의 자리를 찾는다', async () => {
   const doc = await formDoc();
   doc.getPage(0).setRotation(degrees(90));

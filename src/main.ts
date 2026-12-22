@@ -705,11 +705,7 @@ async function openSettings(): Promise<void> {
   if (!$('start').hidden) showPart('start');
 }
 
-/** 문서를 열면 도구가 닫히므로, 저장하지 않은 표시가 있으면 먼저 묻는다. */
-async function openOther(): Promise<void> {
-  if (!dialogOpen() && (await organizer.settle())) await pickFiles();
-}
-$('open').onclick = $('open-big').onclick = () => void openOther().catch(console.error);
+$('open').onclick = $('open-big').onclick = () => void pickFiles();
 $('page-previous').onclick = () => place ? stepPhoto(-1) : view?.goTo(view.current - 1);
 $('page-next').onclick = () => place ? stepPhoto(1) : view?.goTo(view.current + 1);
 $('zoom-in').onclick = () => place ? photo.zoom(photo.scale * 1.25) : view?.setScale(view.scale * 1.1);
@@ -786,7 +782,7 @@ window.addEventListener('keydown', (event) => {
   if (dialogOpen()) return;
   if (event.ctrlKey && event.key.toLowerCase() === 'o') {
     event.preventDefault();
-    void openOther().catch(console.error);
+    void pickFiles();
     return;
   }
   if (event.key === 'F1') {
