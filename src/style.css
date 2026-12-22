@@ -131,3 +131,7 @@ dialog .buttons { justify-content: flex-end; margin-top: 18px; }
 .panes .screen { position: relative; width: min(100cqw, 100cqh * var(--ratio)); aspect-ratio: var(--ratio); }
 .presenter .note-state { color: #a9b4c3; }
 .presenter textarea { flex: 1; min-height: 0; background: #11151b; border-color: #454f5e; color: #fff; }
+.summary h4 { margin: 14px 6px 4px; font-size: 13px; }
+.summary .buttons { padding: 2px 6px; }
+.summary .buttons button { padding: 3px 8px; font-size: 12px; }
+.exception { color: #7a4b00; font-size: 12px; }

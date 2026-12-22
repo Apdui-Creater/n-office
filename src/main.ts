@@ -158,7 +158,7 @@ async function load(): Promise<void> {
     showPart('pages');
     const current = (view = new PageView(scroller, $('pages'), engine));
     const words = (content = new Content(engine));
-    const panel = (side = new Side($('side'), current, engine, words));
+    const panel = (side = new Side($('side'), current, engine, words, name));
     const memory = new ViewMemory(current, panel, saved);
     const notebook = new Notebook(engine, words, name, hash);
     const pane = (notes = new NotesPane($('notes'), current, notebook));

@@ -5,13 +5,14 @@ import { LazyPages } from './lazy.ts';
 import type { Heading } from './outline.ts';
 import type { Pane } from './platform.ts';
 import { find, fold, snippet, type Match } from './search.ts';
+import { SummaryPane } from './summary-pane.ts';
 import type { Mark, PageView } from './viewer.ts';
 
 const THUMBNAIL_WIDTH = 132;
 /** 목록이 너무 길면 화면이 느려진다. 넘는 결과도 다음·이전으로는 갈 수 있다. */
 const MAX_LISTED = 300;
 const TYPING_DELAY = 200;
-const PANES: Record<Pane, string> = { outline: '목차', pages: '쪽', search: '검색' };
+const PANES: Record<Pane, string> = { outline: '목차', pages: '쪽', search: '검색', summary: '요약' };
 
 /** 왼쪽 칸. 한 창은 문서 하나만 보여 주므로 창이 닫힐 때까지 그대로 쓴다. */
 export class Side {
@@ -31,14 +32,20 @@ export class Side {
   private outline: OutlinePane;
   private thumbnails: ThumbnailPane;
   readonly search: SearchPane;
+  private summary: SummaryPane;
 
-  constructor(host: HTMLElement, view: PageView, engine: Engine, content: Content) {
+  constructor(host: HTMLElement, view: PageView, engine: Engine, content: Content, name: string) {
     this.host = host;
     this.content = content;
     this.outline = new OutlinePane(view, content);
     this.thumbnails = new ThumbnailPane(view, engine);
     this.search = new SearchPane(view, content);
-    this.bodies = { outline: this.outline.body, pages: this.thumbnails.body, search: this.search.body };
+    this.summary = new SummaryPane(view, content, name, (word) => {
+      this.open('search');
+      this.search.find(word);
+    });
+    view.marksOn = async (page) => [...(await this.search.marksOn(page)), ...(await this.summary.marksOn(page))];
+    this.bodies = { outline: this.outline.body, pages: this.thumbnails.body, search: this.search.body, summary: this.summary.body };
     const tabs = element('div', { className: 'side-tabs' });
     tabs.setAttribute('role', 'tablist');
     for (const [pane, label] of Object.entries(PANES) as [Pane, string][]) {
@@ -52,6 +59,7 @@ export class Side {
     content.onProgress = () => {
       this.search.refresh();
       this.outline.refresh();
+      this.summary.refresh();
     };
     this.show(undefined);
   }
@@ -207,7 +215,7 @@ class ThumbnailPane {
   }
 }
 
-const NO_TEXT = '그림으로 된 문서라 볼 수만 있습니다. 검색과 목차는 쓸 수 없습니다.';
+export const NO_TEXT = '그림으로 된 문서라 볼 수만 있습니다. 검색, 목차, 요약은 쓸 수 없습니다.';
 
 class SearchPane {
   private input = element('input', { type: 'search', placeholder: '찾을 내용, 또는 15조', ariaLabel: '찾을 내용' });
@@ -246,12 +254,16 @@ class SearchPane {
       if (this.input.value === this.query) this.step(event.shiftKey ? -1 : 1);
       else this.start();
     };
-    view.marksOn = (page) => this.marksOn(page);
   }
 
   focus(): void {
     this.input.focus();
     this.input.select();
+  }
+
+  find(query: string): void {
+    this.input.value = query;
+    this.start();
   }
 
   step(by: number): void {
@@ -305,7 +317,7 @@ class SearchPane {
     this.view.refreshMarks();
   }
 
-  private async marksOn(page: number): Promise<Mark[]> {
+  async marksOn(page: number): Promise<Mark[]> {
     const here = this.matches.filter((match) => match.page === page);
     if (!here.length) return [];
     const text = await this.content.textOf(page);

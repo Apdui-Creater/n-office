@@ -3,7 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { Fit } from './viewer.ts';
 
 /** 왼쪽 칸에서 고를 수 있는 것 */
-export type Pane = 'outline' | 'pages' | 'search';
+export type Pane = 'outline' | 'pages' | 'search' | 'summary';
 
 /** 문서마다 되살릴 보기 상태 */
 export interface ViewState {
