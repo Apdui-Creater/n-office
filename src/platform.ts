@@ -220,5 +220,39 @@ export function onDocument(callback: () => void): void {
   if (isTauri()) void getCurrentWindow().listen('document', callback);
 }
 
+/** 폴더 안에서 지금 사진의 자리. index 는 0부터 */
+export const imagePlace = async (): Promise<{ index: number; total: number } | null> =>
+  isTauri() ? invoke('image_place') : { index: 0, total: 1 };
+
+/** 같은 폴더의 그 사진을 이 창의 문서로 삼는다. 없으면 false */
+export const goToImage = async (index: number): Promise<boolean> => (isTauri() ? invoke('go_to_image', { index }) : false);
+
+export const fillScreen = async (on: boolean): Promise<void> => (isTauri() ? invoke('fill_screen', { on }) : undefined);
+
+/** 도구에 담은 사진. 경로 대신 번호로 읽고 쓴다. */
+export interface ImageFile {
+  id: number;
+  name: string;
+  folder: string;
+  size: number;
+}
+
+/** 도구를 연다. 이 창에 사진이 떠 있으면 그 사진을 담아 준다. */
+export const openBench = async (): Promise<ImageFile[]> => (isTauri() ? invoke('open_bench') : []);
+export const closeBench = async (): Promise<void> => (isTauri() ? invoke('close_bench') : undefined);
+export const pickImages = (folder: boolean): Promise<void> => invoke('pick_images', { folder });
+export const readImage = (id: number): Promise<ArrayBuffer> => invoke('read_image', { id });
+/** 고른 폴더. 고른 적이 없으면 null 이고 원본과 같은 폴더에 저장한다. */
+export const chooseOutput = (): Promise<string | null> => invoke('choose_output');
+/** 원본은 그대로 두고 새 파일로 저장한 뒤 그 이름을 돌려준다. */
+export const saveImage = (id: number, tool: string, kind: string, data: ArrayBuffer): Promise<string> =>
+  invoke('save_image', data, { headers: { id: String(id), tool, kind } });
+export const showSaved = (): Promise<void> => invoke('show_saved');
+
+/** 고르거나 끌어다 놓아 도구에 더해진 사진 */
+export function onImagesAdded(callback: (files: ImageFile[]) => void): void {
+  if (isTauri()) void getCurrentWindow().listen<ImageFile[]>('images-added', ({ payload }) => callback(payload));
+}
+
 /** 자동 시험에서만 쓴다: 개발 서버 주소 뒤에 ?file= 로 문서를 준다. */
 const devFile = () => (import.meta.env.DEV ? new URLSearchParams(location.search).get('file') : null);

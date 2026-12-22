@@ -35,7 +35,7 @@ jobs:
       - run: npx tauri build
       - uses: actions/upload-artifact@v4
         with:
-          name: N-office-setup
+          name: N-Vkit-setup
           path: src-tauri/target/release/bundle/nsis/*-setup.exe
           if-no-files-found: error
       - uses: actions/cache/save@v4
@@ -43,10 +43,24 @@ jobs:
         with: *cache
       - name: 설치
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          # 이름을 바꾸기 전 판을 쓰던 사람도 노트를 잃지 않고 프로그램이 하나만 남아야 한다.
+          gh release download v0.7.0-build.18 --pattern '*-setup.exe' --dir old
+          Start-Process (Get-Item old/*-setup.exe) -ArgumentList '/S' -Wait
+          if (-not (Test-Path "$env:LOCALAPPDATA/N-office/n-office.exe")) { throw '옛 판이 설치되지 않음' }
+          $kept = New-Item "$env:LOCALAPPDATA/kr.n-office.viewer/notes/kept.json" -Value '{}' -Force
           $setup = Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe
           Start-Process $setup -ArgumentList '/S' -Wait
-          $size = (Get-ChildItem "$env:LOCALAPPDATA/N-office" -Recurse | Measure-Object Length -Sum).Sum
+          if (Test-Path "$env:LOCALAPPDATA/N-office") { throw '옛 이름의 프로그램이 남아 있음' }
+          if (Test-Path 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/N-office') { throw '프로그램 목록에 옛 이름이 남아 있음' }
+          $links = Get-ChildItem "$env:APPDATA/Microsoft/Windows/Start Menu", ([Environment]::GetFolderPath('Desktop')) -Recurse -Filter 'N-*.lnk'
+          $links.Name
+          if ($links.Name -contains 'N-office.lnk' -or $links.Name -notcontains 'N-Vkit.lnk') { throw '바로가기가 새 이름이 아님' }
+          if (-not (Test-Path $kept)) { throw '새 이름으로 설치하면서 노트가 사라짐' }
+          Remove-Item $kept
+          $size = (Get-ChildItem "$env:LOCALAPPDATA/N-Vkit" -Recurse | Measure-Object Length -Sum).Sum
           "설치 파일 {0:N1}MB, 설치 후 {1:N1}MB" -f ($setup.Length / 1MB), ($size / 1MB)
       - name: 문서 열기
         shell: pwsh
@@ -54,7 +68,7 @@ jobs:
           # 관리자로 도는 프로그램은 WebView2 환경 변수를 무시하므로, 시험용 포트는 정책으로 연다.
           $key = 'HKLM:/SOFTWARE/Policies/Microsoft/Edge/WebView2/AdditionalBrowserArguments'
           New-Item $key -Force | Out-Null
-          Set-ItemProperty $key 'n-office.exe' '--remote-debugging-port=9222'
+          Set-ItemProperty $key 'n-vkit.exe' '--remote-debugging-port=9222'
           node tests/smoke.ts
       - name: 덮어 설치와 제거
         shell: pwsh
@@ -70,9 +84,9 @@ jobs:
           if (-not (Test-Path "$data/window.json")) { throw '창 자리가 저장되지 않음' }
           Start-Process (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe) -ArgumentList '/S' -Wait
           if (Compare-Object $before @(Get-Records)) { throw '덮어 설치한 뒤 기록이 달라짐' }
-          Start-Process "$env:LOCALAPPDATA/N-office/uninstall.exe" -ArgumentList '/S' -Wait
+          Start-Process "$env:LOCALAPPDATA/N-Vkit/uninstall.exe" -ArgumentList '/S' -Wait
           Start-Sleep 5
-          if (Test-Path "$env:LOCALAPPDATA/N-office/n-office.exe") { throw '제거 뒤에도 프로그램이 남아 있음' }
+          if (Test-Path "$env:LOCALAPPDATA/N-Vkit/n-vkit.exe") { throw '제거 뒤에도 프로그램이 남아 있음' }
           if (Compare-Object $before @(Get-Records)) { throw '지우겠다고 고르지 않았는데 제거한 뒤 기록이 달라짐' }
       - uses: actions/upload-artifact@v4
         if: always()
@@ -87,6 +101,6 @@ jobs:
         run: |
           VER=$(node -p "require('./package.json').version")
           tag="v$VER-build.$GITHUB_RUN_NUMBER"
-          gh release create "$tag" --prerelease --target "$GITHUB_SHA" --title "N-office $VER 시험판 $GITHUB_RUN_NUMBER" \
+          gh release create "$tag" --prerelease --target "$GITHUB_SHA" --title "N-Vkit $VER 시험판 $GITHUB_RUN_NUMBER" \
             --notes "실제 Windows 에서 설치, 시험 문서 열기, 제거를 확인한 시험판입니다." \
             src-tauri/target/release/bundle/nsis/*-setup.exe smoke-out/*.png

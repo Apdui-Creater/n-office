@@ -211,7 +211,7 @@ export class NotesPane {
     const { notebook } = this;
     const file = await notebook.pickFile();
     if (file === null) return '';
-    if (!file) return 'N-office에서 내보낸 노트 파일이 아닙니다.';
+    if (!file) return 'N-Vkit에서 내보낸 노트 파일이 아닙니다.';
     if (!notebook.isFromHere(file)) {
       const answer = await ask(
         '다른 문서에서 쓴 노트입니다',

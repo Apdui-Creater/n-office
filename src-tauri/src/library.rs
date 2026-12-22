@@ -23,10 +23,10 @@ pub struct Jump {
     query: String,
 }
 
-/// 회사 관리자가 색인을 늘 끄게 하는 파일: `%ProgramData%\N-office\policy.json` 의 `{"index": false}`
+/// 회사 관리자가 색인을 늘 끄게 하는 파일: `%ProgramData%\N-Vkit\policy.json` 의 `{"index": false}`
 pub fn turned_off_by_policy() -> bool {
     let Some(folder) = std::env::var_os("ProgramData") else { return false };
-    let Ok(data) = std::fs::read(PathBuf::from(folder).join("N-office").join("policy.json")) else { return false };
+    let Ok(data) = std::fs::read(PathBuf::from(folder).join("N-Vkit").join("policy.json")) else { return false };
     serde_json::from_slice::<serde_json::Value>(&data).is_ok_and(|policy| policy["index"] == false)
 }
 
@@ -62,7 +62,7 @@ pub fn index_status(index: State<Index>) -> Answer<Status> {
 pub fn enable_index(app: AppHandle, index: State<Index>, recent: State<Recent>, on: bool) -> Answer<()> {
     plain(index.enable(on))?;
     if on {
-        for path in recent.paths() {
+        for path in recent.paths().into_iter().filter(|path| !crate::images::is_image(path)) {
             plain(index.add(&path))?;
         }
     }

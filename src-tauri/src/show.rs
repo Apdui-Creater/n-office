@@ -138,7 +138,7 @@ fn place(app: &AppHandle, window: &WebviewWindow, main: &str, audience: Option<&
         }
         (Some(monitor), None) => {
             let made = WebviewWindowBuilder::new(app, audience_label(label), WebviewUrl::App("audience.html".into()))
-                .title("N-office 청중 화면")
+                .title("N-Vkit 청중 화면")
                 .decorations(false)
                 .skip_taskbar(true)
                 .focused(false)

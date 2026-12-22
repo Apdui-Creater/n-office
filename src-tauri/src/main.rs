@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bounds;
+mod images;
 mod index;
 mod library;
 mod notes;
@@ -22,12 +23,18 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt;
 
 use bounds::LastBounds;
+use images::Benches;
 use index::{Index, Stamp};
 use notes::{Loaded, Notes};
 use recent::{Listing, Recent, View};
 use show::Shows;
 
 const EXTENSIONS: &[&str] = &["hwp", "hwpx", "show", "pptx", "pdf", "docx"];
+/// 열기 창에 보일 형식. 문서와 사진을 함께 고를 수 있다.
+fn openable() -> Vec<&'static str> {
+    [EXTENSIONS, images::EXTENSIONS].concat()
+}
+
 const NO_DOCUMENT: &str = "이 창에 문서가 없음";
 
 /// 창 이름마다 그 창이 보여 주는 문서. 화면 쪽은 자기 창의 문서만 읽을 수 있다.
@@ -78,7 +85,7 @@ fn new_window(app: &AppHandle, path: Option<PathBuf>) -> tauri::Result<()> {
         app.state::<Documents>().assign(&label, path);
     }
     let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::default())
-        .title("N-office")
+        .title("N-Vkit")
         .inner_size(1100.0, 800.0)
         .min_inner_size(480.0, 360.0)
         // 자리와 크기를 맞춘 뒤에 보여야 창이 튀지 않는다.
@@ -101,7 +108,7 @@ fn new_window(app: &AppHandle, path: Option<PathBuf>) -> tauri::Result<()> {
 /// 이미 열린 문서는 그 창을 앞으로 가져온다. 아니면 비어 있는 `from` 창에, 그것도 아니면 새 창에 연다.
 fn open_paths(app: &AppHandle, paths: Vec<PathBuf>, from: Option<&str>) {
     let documents = app.state::<Documents>();
-    for path in paths {
+    for path in images::one_per_folder(paths) {
         let path = std::path::absolute(&path).unwrap_or(path);
         if let Some(window) = documents
             .window_showing(&path)
@@ -138,7 +145,7 @@ fn files_in(args: impl IntoIterator<Item = String>, cwd: &Path) -> Vec<PathBuf> 
 fn document_name(window: WebviewWindow, documents: State<Documents>) -> Option<String> {
     let path = documents.of(window.label())?;
     let name = path.file_name()?.to_string_lossy().into_owned();
-    let _ = window.set_title(&format!("{name} - N-office"));
+    let _ = window.set_title(&format!("{name} - N-Vkit"));
     Some(name)
 }
 
@@ -153,7 +160,7 @@ fn read_document(window: WebviewWindow, documents: State<Documents>) -> Result<R
 #[tauri::command]
 fn release_document(window: WebviewWindow, documents: State<Documents>) {
     documents.forget(window.label());
-    let _ = window.set_title("N-office");
+    let _ = window.set_title("N-Vkit");
 }
 
 /// 기록을 끄면(`keep` 이 false) 목록에 올리지 않는다. 목록에 없는 문서는 보던 쪽도 저장하지 않는다.
@@ -205,7 +212,7 @@ fn relocate_recent(app: AppHandle, window: WebviewWindow, path: PathBuf) {
         .file()
         .set_parent(&window)
         .set_title(format!("{name} 위치 다시 지정"))
-        .add_filter("문서", EXTENSIONS)
+        .add_filter("문서와 사진", &openable())
         .add_filter("모든 파일", &["*"])
         .pick_file(move |picked| {
             let Some(found) = picked.and_then(|file| file.into_path().ok()) else { return };
@@ -262,7 +269,7 @@ fn remove_notes(window: WebviewWindow, documents: State<Documents>, notes: State
 /// 사용자가 고른 자리에 노트를 쓴다. 취소하면 false.
 #[tauri::command(async)]
 fn export_notes(app: AppHandle, window: WebviewWindow, name: String, text: String) -> Result<bool, String> {
-    let kind = if name.ends_with(".txt") { ("텍스트", "txt") } else { ("N-office 노트", "json") };
+    let kind = if name.ends_with(".txt") { ("텍스트", "txt") } else { ("N-Vkit 노트", "json") };
     let picked = app
         .dialog()
         .file()
@@ -282,7 +289,7 @@ fn import_notes(app: AppHandle, window: WebviewWindow) -> Result<Option<String>,
         .dialog()
         .file()
         .set_parent(&window)
-        .add_filter("N-office 노트", &["json"])
+        .add_filter("N-Vkit 노트", &["json"])
         .blocking_pick_file();
     let Some(path) = picked.and_then(|file| file.into_path().ok()) else { return Ok(None) };
     std::fs::read_to_string(path).map(Some).map_err(|e| e.to_string())
@@ -320,7 +327,7 @@ fn pick_files(app: AppHandle, window: WebviewWindow) {
     app.dialog()
         .file()
         .set_parent(&window)
-        .add_filter("문서", EXTENSIONS)
+        .add_filter("문서와 사진", &openable())
         .add_filter("모든 파일", &["*"])
         .pick_files(move |picked| {
             let paths = picked
@@ -350,6 +357,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Documents::default())
         .manage(Shows::default())
+        .manage(Benches::default())
         .invoke_handler(tauri::generate_handler![
             document_name,
             read_document,
@@ -386,6 +394,16 @@ fn main() {
             library::open_indexed,
             library::take_jump,
             library::open_library,
+            images::image_place,
+            images::go_to_image,
+            images::fill_screen,
+            images::open_bench,
+            images::close_bench,
+            images::pick_images,
+            images::read_image,
+            images::choose_output,
+            images::save_image,
+            images::show_saved,
             show::screens,
             show::place_show,
             show::end_show,
@@ -403,11 +421,17 @@ fn main() {
             WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) if !show::is_audience(window.label()) => {
                 let app = window.app_handle().clone();
                 let label = window.label().to_owned();
+                if app.state::<Benches>().is_open(&label) {
+                    let paths = paths.clone();
+                    std::thread::spawn(move || images::add_to_bench(&app, &label, &paths));
+                    return;
+                }
                 let files = paths.iter().filter(|p| p.is_file()).cloned().collect();
                 std::thread::spawn(move || open_paths(&app, files, Some(&label)));
             }
             WindowEvent::Destroyed => {
                 window.state::<Documents>().forget(window.label());
+                window.state::<Benches>().forget(window.label());
                 window.state::<Index>().forget_window(window.label());
                 show::forget(window.app_handle(), window.label());
             }
@@ -430,7 +454,7 @@ fn main() {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("N-office 를 시작하지 못함");
+        .expect("N-Vkit 를 시작하지 못함");
 }
 
 #[cfg(test)]
@@ -442,7 +466,7 @@ mod tests {
         let dir = std::env::temp_dir();
         let file = dir.join("n-office-start-test.hwp");
         std::fs::write(&file, b"x").unwrap();
-        let args = ["n-office.exe", "n-office-start-test.hwp", "없는 파일.hwp"].map(String::from);
+        let args = ["n-vkit.exe", "n-office-start-test.hwp", "없는 파일.hwp"].map(String::from);
         assert_eq!(files_in(args, &dir), vec![file.clone()]);
         std::fs::remove_file(file).unwrap();
     }

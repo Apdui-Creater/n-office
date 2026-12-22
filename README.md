@@ -1,4 +1,4 @@
-# N-office
+# N-Vkit
 
 한글(HWP·HWPX), 발표(PPTX), PDF, Word(DOCX) 문서를 한곳에서 여는 Windows 프로그램입니다.
 문서는 PC 안에서만 처리하고 외부로 보내지 않습니다.
@@ -21,7 +21,7 @@
 
 ## 색인 끄기(관리자)
 
-`%ProgramData%\N-office\policy.json` 에 `{"index": false}` 를 두면 모든 사용자의 색인이 꺼지고 켤 수 없습니다.
+`%ProgramData%\N-Vkit\policy.json` 에 `{"index": false}` 를 두면 모든 사용자의 색인이 꺼지고 켤 수 없습니다.
 
 ## 개발
 

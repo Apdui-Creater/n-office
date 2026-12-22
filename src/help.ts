@@ -17,6 +17,17 @@ const KEYS: [group: string, keys: [key: string, what: string][]][] = [
     ],
   ],
   [
+    '사진',
+    [
+      ['←, →', '같은 폴더의 이전 사진, 다음 사진'],
+      ['마우스 휠, +, -', '확대, 축소'],
+      ['0, 두 번 누르기', '창에 맞춤, 원래 크기'],
+      ['F5, F11', '전체 화면'],
+      ['Space', '전체 화면에서 5초마다 넘기기'],
+      ['Esc', '전체 화면 끝내기'],
+    ],
+  ],
+  [
     '발표',
     [
       ['F5', '처음부터 발표'],
@@ -36,6 +47,7 @@ const FORMATS: [name: string, limits: string][] = [
   ['한쇼 SHOW', '일부만 열립니다. 열리지 않으면 한쇼에서 PPTX나 PDF로 저장해 열어 주세요.'],
   ['PowerPoint PPTX', '애니메이션과 동영상은 움직이지 않습니다. 예전 PPT 파일은 열 수 없습니다.'],
   ['PDF', '그림으로 스캔한 문서는 검색할 수 없습니다.'],
+  ['사진', 'JPG, PNG, GIF, WebP, BMP, SVG, AVIF, TIFF. 아이폰의 HEIC 사진은 아직 열 수 없습니다.'],
   ['Word DOCX', '쪽 나눔이 Word와 조금 다를 수 있습니다. 예전 DOC 파일은 열 수 없습니다.'],
 ];
 
@@ -53,12 +65,12 @@ export async function showHelp(): Promise<void> {
   const dialog = element(
     'dialog',
     { className: 'help', ariaLabel: '도움말' },
-    element('h2', {}, `N-office ${version}`),
+    element('h2', {}, `N-Vkit ${version}`),
     ...KEYS.flatMap(([group, keys]) => [
       element('h3', {}, `${group} 단축키`),
       element('dl', {}, ...keys.flatMap(([key, what]) => [element('dt', {}, key), element('dd', {}, what)])),
     ]),
-    element('h3', {}, '열 수 있는 문서'),
+    element('h3', {}, '열 수 있는 형식'),
     element('dl', {}, ...FORMATS.flatMap(([name, limits]) => [element('dt', {}, name), element('dd', {}, limits)])),
     element('p', {}, '보안 프로그램으로 잠긴 회사 문서는 열지 않습니다.'),
     element('h3', {}, '저장 위치'),

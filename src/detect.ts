@@ -38,8 +38,34 @@ function zipNames(data: Uint8Array): Set<string> {
   return names;
 }
 
+export type ImageKind = 'jpg' | 'png' | 'gif' | 'webp' | 'bmp' | 'svg' | 'avif' | 'tiff';
+
+/** 사진이면 그 형식, 아니면 undefined. 문서처럼 내용으로 가린다. */
+export function detectImage(data: Uint8Array): ImageKind | undefined {
+  const at = (offset: number, text: string) => startsWith(data, ascii(text), offset);
+  if (startsWith(data, Uint8Array.of(0xff, 0xd8, 0xff))) return 'jpg';
+  if (at(0, '\x89PNG\r\n')) return 'png';
+  if (at(0, 'GIF8')) return 'gif';
+  if (at(0, 'RIFF') && at(8, 'WEBP')) return 'webp';
+  if (at(0, 'II*\0') || at(0, 'MM\0*')) return 'tiff';
+  if (at(4, 'ftyp')) {
+    if (at(8, 'avif') || at(8, 'avis')) return 'avif';
+    if (at(8, 'hei') || at(8, 'hev') || at(8, 'mif1')) {
+      throw new DocumentError(
+        '아직 열 수 없는 사진 형식입니다',
+        '아이폰의 HEIC 사진은 아직 열 수 없습니다. 아이폰에서 JPG로 내보낸 사진을 열어 주세요.',
+      );
+    }
+  }
+  // 'BM' 두 글자로 시작하는 글 파일도 있어, 머리글 크기까지 본다.
+  if (at(0, 'BM') && data.length > 18 && [12, 40, 52, 56, 64, 108, 124].includes(data[14])) return 'bmp';
+  const head = new TextDecoder().decode(data.subarray(0, 4096)).trimStart();
+  if (head.startsWith('<') && /<svg[\s>]/.test(head)) return 'svg';
+  return undefined;
+}
+
 const isExcel = () =>
-  new DocumentError('지원하지 않는 형식입니다', '엑셀 문서는 N-office에서 열지 않습니다. 엑셀에서 열어 주세요.');
+  new DocumentError('지원하지 않는 형식입니다', '엑셀 문서는 N-Vkit에서 열지 않습니다. 엑셀에서 열어 주세요.');
 
 /** 확장자가 아니라 내용으로 형식을 가린다. */
 export function detectFormat(data: Uint8Array): Format {
@@ -81,5 +107,5 @@ export function detectFormat(data: Uint8Array): Format {
     }
   }
 
-  throw new DocumentError('지원하지 않는 형식입니다', 'HWP, HWPX, PPTX, PDF, DOCX 문서를 열 수 있습니다.');
+  throw new DocumentError('지원하지 않는 형식입니다', 'HWP, HWPX, PPTX, PDF, DOCX 문서와 JPG, PNG 같은 사진을 열 수 있습니다.');
 }

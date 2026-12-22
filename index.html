@@ -2,7 +2,7 @@
 <html lang="ko">
   <head>
     <meta charset="utf-8" />
-    <title>N-office</title>
+    <title>N-Vkit</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
@@ -11,7 +11,7 @@
         <button id="open" type="button" data-icon="open" title="문서 열기 (Ctrl+O)"><span>열기</span></button>
         <button id="side-toggle" type="button" data-icon="side" title="목차, 쪽 미리보기, 검색, 요약" hidden><span>탐색</span></button>
       </div>
-      <img id="brand" src="/src/logo.png" alt="" /><b id="brand-name">N-office</b>
+      <img id="brand" src="/src/logo.png" alt="" /><b id="brand-name">N-Vkit</b>
       <div class="reading">
         <span id="page-box" class="pill" hidden>
           <button id="page-previous" type="button" data-icon="previous" aria-label="이전 쪽" title="이전 쪽 (Page Up)"></button>
@@ -33,6 +33,10 @@
           <button id="notes-toggle" type="button" data-icon="notes" title="쪽마다 발표노트를 씁니다"><span>노트</span></button>
           <button id="copy" type="button" data-icon="copy" title="지금 보는 쪽의 글을 복사합니다"><span id="copy-label">글 복사</span></button>
         </span>
+        <span id="photo-box" hidden>
+          <button id="photo-edit" type="button" data-icon="edit" title="크기 조절, 자르기, 압축, 변환 등"><span>편집</span></button>
+          <button id="photo-full" type="button" data-icon="full" title="전체 화면 (F5)"><span>전체 화면</span></button>
+        </span>
         <button id="settings" type="button" data-icon="settings" title="환경 설정"><span>설정</span></button>
         <button id="help" type="button" data-icon="help" title="단축키와 지원 형식 (F1)"><span>도움말</span></button>
         <button id="show-start" class="primary" type="button" data-icon="show" title="발표 시작 (F5 처음부터, Shift+F5 지금 쪽부터, Alt+F5 발표자 화면)" hidden>발표</button>
@@ -42,18 +46,22 @@
     <aside id="side" aria-label="탐색" hidden></aside>
     <main id="view" tabindex="0">
       <section id="start" hidden>
-        <h1>어떤 문서든 바로 열어 보세요</h1>
-        <p class="lead">한글, PowerPoint, PDF, Word 문서를 한곳에서 보고, 찾고, 발표합니다.</p>
+        <h1>문서도 사진도 바로 열어 보세요</h1>
+        <p class="lead">한글, PowerPoint, PDF, Word 문서와 사진을 한곳에서 보고, 찾고, 발표합니다.</p>
         <div class="drop">
           <div id="formats"></div>
-          <button id="open-big" class="primary" type="button" data-icon="open">문서 열기</button>
+          <button id="open-big" class="primary" type="button" data-icon="open">파일 열기</button>
           <p>또는 파일을 이 창에 끌어다 놓으세요</p>
         </div>
+        <section id="tool-cards" aria-label="사진 도구"><h2>사진 도구</h2><div></div></section>
         <div id="library" hidden></div>
         <div id="recent" hidden></div>
       </section>
       <section id="message" hidden></section>
       <div id="pages" hidden></div>
+      <section id="photo" aria-label="사진" hidden></section>
+      <p id="photo-hint" hidden>← → 넘기기 · Space 저절로 넘기기 · Esc 끝내기</p>
+      <section id="tools" hidden></section>
     </main>
     <aside id="notes" aria-label="발표노트" hidden></aside>
     </div>

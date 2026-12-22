@@ -71,7 +71,7 @@ mkdirSync('public', { recursive: true });
 writeFileSync(
   'public/licenses.txt',
   [
-    'N-office 에 들어 있는 오픈소스',
+    'N-Vkit 에 들어 있는 오픈소스',
     '',
     'MPL-2.0 으로 받은 구성 요소는 고치지 않고 그대로 썼으며, 아래 주소에서 소스 코드를 받을 수 있습니다.',
     '',

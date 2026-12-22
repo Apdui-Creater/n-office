@@ -1,5 +1,5 @@
 import { button, element } from './dom.ts';
-import { fileIcon } from './icons.ts';
+import { fileIcon, isPhoto } from './icons.ts';
 import {
   clearRecent,
   openRecent,
@@ -29,7 +29,7 @@ function row(entry: RecentDocument, redraw: () => void): HTMLLIElement {
       'span',
       { className: 'recent-text' },
       element('span', { className: 'recent-name' }, entry.name),
-      element('span', { className: 'recent-place' }, `${entry.page + 1}쪽까지 봄 · ${entry.folder}`),
+      element('span', { className: 'recent-place' }, isPhoto(entry.name) ? entry.folder : `${entry.page + 1}쪽까지 봄 · ${entry.folder}`),
     ),
   );
   const remove = button('×', () => void removeRecent(entry.path).then(redraw), {

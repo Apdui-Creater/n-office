@@ -1,6 +1,7 @@
 import { Content } from './content.ts';
 import { dialogOpen } from './dialog.ts';
 import { button, element } from './dom.ts';
+import { detectImage, type ImageKind } from './detect.ts';
 import { openDocument } from './engines/index.ts';
 import type { Limit } from './engines/types.ts';
 import { DocumentError } from './errors.ts';
@@ -8,11 +9,17 @@ import { fingerprint } from './fingerprint.ts';
 import { showHelp } from './help.ts';
 import { drawIcons, fileIcon } from './icons.ts';
 import { Indexer } from './indexer.ts';
+import { bytes, type Tool } from './images/edit.ts';
+import { Photo } from './images/photo.ts';
+import { toolCards, Tools } from './images/tools.ts';
 import { Library } from './library.ts';
 import { NotesPane } from './notes-pane.ts';
 import { Notebook } from './notebook.ts';
 import {
   documentName,
+  fillScreen,
+  goToImage,
+  imagePlace,
   onCleared,
   onCloseAsked,
   onJump,
@@ -35,6 +42,7 @@ import { Side } from './side.ts';
 import { PageView } from './viewer.ts';
 
 const SAVE_DELAY = 500;
+const AUTO_ADVANCE = 5000;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const scroller = $('view');
@@ -60,9 +68,13 @@ function jump({ page, query }: Jump): void {
   side.search.find(query, page);
 }
 
-function showPart(part: 'start' | 'message' | 'pages'): void {
-  for (const id of ['start', 'message', 'pages']) $(id).hidden = id !== part;
-  $('page-box').hidden = $('zoom-box').hidden = $('tool-box').hidden = $('side-toggle').hidden = $('show-start').hidden = part !== 'pages';
+type Part = 'start' | 'message' | 'pages' | 'photo' | 'tools';
+
+function showPart(part: Part): void {
+  for (const id of ['start', 'message', 'pages', 'photo', 'tools']) $(id).hidden = id !== part;
+  $('tool-box').hidden = $('side-toggle').hidden = $('show-start').hidden = $('fit-width').hidden = part !== 'pages';
+  $('page-box').hidden = $('zoom-box').hidden = part !== 'pages' && part !== 'photo';
+  $('photo-box').hidden = part !== 'photo';
   document.body.dataset.part = part;
   if (part === 'start') {
     void showRecent($('recent'));
@@ -157,14 +169,117 @@ class ViewMemory {
   }
 }
 
+const photo = new Photo($('photo'));
+/** 폴더 안에서 지금 사진의 자리. 사진을 보고 있지 않으면 undefined */
+let place: { index: number; total: number } | undefined;
+let photoInfo = '';
+let filled = false;
+let advance: number | undefined;
+
+photo.onChange = () => {
+  if (!place) return;
+  $('zoom').textContent = `${Math.round(photo.scale * 100)}%`;
+  if (document.activeElement !== pageInput) pageInput.value = String(place.index + 1);
+  $('page-count').textContent = String(place.total);
+  const { width, height } = photo.natural;
+  const parts: Node[] = [element('span', {}, photoInfo && `${width} × ${height} · ${photoInfo}`)];
+  if (photo.pages > 1) {
+    parts.push(
+      button('이전 쪽', () => void photo.goToPage(photo.page - 1), { className: 'limit calm', disabled: photo.page === 0 }),
+      element('span', {}, `${photo.page + 1} / ${photo.pages}쪽`),
+      button('다음 쪽', () => void photo.goToPage(photo.page + 1), { className: 'limit calm', disabled: photo.page === photo.pages - 1 }),
+    );
+  }
+  status.replaceChildren(...parts);
+};
+
+async function showPhoto(data: ArrayBuffer, kind: ImageKind): Promise<void> {
+  photoInfo = `${kind.toUpperCase()} · ${bytes(data.byteLength)}`;
+  try {
+    await photo.show(data, kind);
+  } catch (error) {
+    console.error(error);
+    photoInfo = '';
+    photo.fail('사진을 열 수 없습니다', '파일이 손상됐거나 아직 지원하지 않는 방식으로 만들어졌습니다.');
+  }
+  document.body.dataset.state = 'complete';
+}
+
+let stepping = false;
+
+/** 같은 폴더의 다른 사진으로 간다. 앞 사진을 여는 동안 누른 것은 버린다. */
+async function goToPhoto(index: number): Promise<void> {
+  if (!place || stepping) return;
+  stepping = true;
+  try {
+    if (!(await goToImage(index))) return;
+    place = (await imagePlace()) ?? place;
+    document.title = `${await documentName()} - N-Vkit`;
+    const data = await readDocument();
+    const kind = detectImage(new Uint8Array(data));
+    if (!kind) throw new DocumentError('사진을 열 수 없습니다', '이름은 사진이지만 내용은 사진이 아닙니다.');
+    await showPhoto(data, kind);
+  } catch (error) {
+    const known = error instanceof DocumentError;
+    if (!known) console.error(error);
+    photoInfo = '';
+    photo.fail(known ? error.title : '사진을 읽을 수 없습니다', known ? error.message : '파일이 옮겨졌거나 읽을 권한이 없습니다.');
+  } finally {
+    stepping = false;
+  }
+}
+
+/** 저절로 넘기는 중에 직접 넘기면 시간을 다시 잰다. */
+function stepPhoto(by: number): void {
+  if (!place) return;
+  if (advance) startAdvance();
+  void goToPhoto(place.index + by);
+}
+
+function startAdvance(): void {
+  stopAdvance();
+  advance = window.setInterval(() => {
+    if (!place || place.index === place.total - 1) return stopAdvance();
+    void goToPhoto(place.index + 1);
+  }, AUTO_ADVANCE);
+}
+
+function stopAdvance(): void {
+  clearInterval(advance);
+  advance = undefined;
+}
+
+async function fillWithPhoto(on: boolean): Promise<void> {
+  if (filled === on) return;
+  filled = on;
+  stopAdvance();
+  document.body.classList.toggle('filled', on);
+  $('photo-hint').hidden = !on;
+  await fillScreen(on).catch(console.error);
+}
+
+const tools = new Tools($('tools'));
+
+function openTools(tool: Tool): void {
+  void fillWithPhoto(false);
+  status.replaceChildren();
+  showPart('tools');
+  void tools.show(tool).catch(console.error);
+}
+tools.onClose = () => {
+  showPart(place ? 'photo' : 'start');
+  if (place) photo.fit();
+};
+
 async function load(): Promise<void> {
+  if (tools.open) await tools.close();
   const name = await documentName();
   if (!name) {
     showPart('start');
     // 지난번에 다 하지 못한 색인을 이어서 한다.
     return indexer.work();
   }
-  document.title = `${name} - N-office`;
+  document.title = `${name} - N-Vkit`;
   document.body.dataset.state = 'opening';
   status.replaceChildren();
   const abort = new AbortController();
@@ -172,7 +287,7 @@ async function load(): Promise<void> {
   const cancel = async () => {
     abort.abort();
     await releaseDocument();
-    document.title = 'N-office';
+    document.title = 'N-Vkit';
     delete document.body.dataset.state;
     showPart('start');
   };
@@ -180,6 +295,15 @@ async function load(): Promise<void> {
   const started = performance.now();
   try {
     const data = await readDocument();
+    const kind = detectImage(new Uint8Array(data));
+    if (signal.aborted) return;
+    if (kind) {
+      await rememberDocument(prefs().keepRecent).catch(console.error);
+      place = (await imagePlace()) ?? { index: 0, total: 1 };
+      showPart('photo');
+      await showPhoto(data, kind);
+      return scroller.focus();
+    }
     // 엔진이 data 를 가져가므로, 노트를 찾을 고유값과 청중 화면에 보낼 사본을 먼저 만든다.
     const file = new Blob([data]);
     const hash = await fingerprint(data);
@@ -321,12 +445,14 @@ async function openSettings(): Promise<void> {
 }
 
 $('open').onclick = $('open-big').onclick = () => void pickFiles();
-$('page-previous').onclick = () => view?.goTo(view.current - 1);
-$('page-next').onclick = () => view?.goTo(view.current + 1);
-$('zoom-in').onclick = () => view?.setScale(view.scale * 1.1);
-$('zoom-out').onclick = () => view?.setScale(view.scale / 1.1);
+$('page-previous').onclick = () => place ? stepPhoto(-1) : view?.goTo(view.current - 1);
+$('page-next').onclick = () => place ? stepPhoto(1) : view?.goTo(view.current + 1);
+$('zoom-in').onclick = () => place ? photo.zoom(photo.scale * 1.25) : view?.setScale(view.scale * 1.1);
+$('zoom-out').onclick = () => place ? photo.zoom(photo.scale / 1.25) : view?.setScale(view.scale / 1.1);
 $('fit-width').onclick = () => view?.setFit('width');
-$('fit-page').onclick = () => view?.setFit('page');
+$('fit-page').onclick = () => place ? photo.fit() : view?.setFit('page');
+$('photo-edit').onclick = () => openTools('resize');
+$('photo-full').onclick = () => void fillWithPhoto(!filled);
 $('side-toggle').onclick = () => side?.toggle();
 $('search-open').onclick = () => side?.open('search');
 $('notes-toggle').onclick = () => notes?.toggle();
@@ -337,7 +463,8 @@ $('help').onclick = () => void showHelp();
 $('copy').onclick = () => void copyPage();
 pageInput.onchange = () => {
   const page = Number.parseInt(pageInput.value, 10);
-  if (page > 0) view?.goTo(page - 1);
+  if (page > 0 && place) void goToPhoto(Math.min(page, place.total) - 1);
+  else if (page > 0) view?.goTo(page - 1);
   pageInput.blur();
 };
 
@@ -360,6 +487,31 @@ window.addEventListener(
   { capture: true },
 );
 
+function photoKey(event: KeyboardEvent): void {
+  if (event.target instanceof HTMLInputElement || event.ctrlKey || event.altKey) return;
+  const keys: Record<string, () => void> = {
+    ArrowRight: () => stepPhoto(1),
+    PageDown: () => stepPhoto(1),
+    ArrowLeft: () => stepPhoto(-1),
+    PageUp: () => stepPhoto(-1),
+    Home: () => void goToPhoto(0),
+    End: () => void goToPhoto(place!.total - 1),
+    '+': () => photo.zoom(photo.scale * 1.25),
+    '=': () => photo.zoom(photo.scale * 1.25),
+    '-': () => photo.zoom(photo.scale / 1.25),
+    '0': () => photo.fit(),
+    F5: () => void fillWithPhoto(!filled),
+    F11: () => void fillWithPhoto(!filled),
+    Escape: () => void fillWithPhoto(false),
+  };
+  // 단추에 있을 때의 Space 는 그 단추를 누르는 것이다.
+  if (filled) keys[' '] = () => (advance ? stopAdvance() : startAdvance());
+  const act = keys[event.key];
+  if (!act) return;
+  event.preventDefault();
+  act();
+}
+
 window.addEventListener('keydown', (event) => {
   if (dialogOpen()) return;
   if (event.ctrlKey && event.key.toLowerCase() === 'o') {
@@ -378,6 +530,7 @@ window.addEventListener('keydown', (event) => {
     else library.focus();
     return;
   }
+  if (place && !tools.open) return photoKey(event);
   if (!view || !side) return;
   if (event.ctrlKey && event.key.toLowerCase() === 'f') {
     event.preventDefault();
@@ -421,7 +574,9 @@ onCleared(() => {
 });
 onCloseAsked(() => void show?.askClose());
 drawIcons(document);
-$('formats').append(...['hwp', 'hwpx', 'pptx', 'pdf', 'docx'].map((kind) => fileIcon(`.${kind}`)));
+$('formats').append(...['hwp', 'hwpx', 'pptx', 'pdf', 'docx', 'jpg'].map((kind) => fileIcon(`.${kind}`)));
+for (const card of toolCards(openTools)) $('tool-cards').querySelector('div')!.append(card);
+drawIcons($('tool-cards'));
 applyListSize();
 void load();
 

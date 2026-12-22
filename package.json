@@ -1,7 +1,7 @@
 {
   "name": "n-office",
   "private": true,
-  "version": "0.7.0",
+  "version": "0.8.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -19,7 +19,9 @@
     "jszip": "3.10.2",
     "lucide": "^1.95.0",
     "pdfjs-dist": "6.5.438",
-    "pretendard": "^1.3.9"
+    "pretendard": "^1.3.9",
+    "upng-js": "2.1.0",
+    "utif2": "4.1.0"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.1",

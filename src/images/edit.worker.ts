@@ -1,0 +1,166 @@
+import UPNG from 'upng-js';
+import { canDraw, kindFor, markSpots, pixels, resized, turned, type Edit, type Kind, type Mark, type Output, type Rect } from './edit.ts';
+import { Tiff } from './tiff.ts';
+
+export interface Job {
+  /** 사진 파일. SVG 는 화면 쪽에서 그려 넘긴다. */
+  source: Blob | ImageBitmap;
+  /** 원본 형식 */
+  from: string;
+  edit: Edit;
+  output: Output;
+}
+
+export type Answer = { blob: Blob; kind: Kind; width: number; height: number } | { problem: string };
+
+/** 사용자에게 그대로 보여 줄 수 있는 실패 */
+class Problem extends Error {}
+
+const MIME: Record<Kind, string> = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
+
+function canvasOf(width: number, height: number): [OffscreenCanvas, OffscreenCanvasRenderingContext2D] {
+  if (!canDraw({ width, height })) throw new Problem('사진이 너무 큽니다');
+  const canvas = new OffscreenCanvas(width, height);
+  const pen = canvas.getContext('2d')!;
+  pen.imageSmoothingQuality = 'high';
+  return [canvas, pen];
+}
+
+/** 휴대폰 사진은 돌려 찍은 방향이 파일에 따로 적혀 있다. 화면에 보이는 방향으로 푼다. */
+async function decode({ source, from }: Job): Promise<ImageBitmap> {
+  if (source instanceof ImageBitmap) return source;
+  if (from === 'tiff') return new Tiff(await source.arrayBuffer()).decode(0);
+  return createImageBitmap(source, { imageOrientation: 'from-image' });
+}
+
+function layOut(image: ImageBitmap, { turns = 0, flipX, flipY, crop, resize, tone }: Edit): [OffscreenCanvas, OffscreenCanvasRenderingContext2D] {
+  const upright = turned(image, turns);
+  const area = crop ? pixels(crop, upright) : { x: 0, y: 0, w: upright.width, h: upright.height };
+  const size = resized({ width: area.w, height: area.h }, resize);
+  const [canvas, pen] = canvasOf(size.width, size.height);
+  if (tone) pen.filter = `brightness(${tone.brightness}%) contrast(${tone.contrast}%) saturate(${tone.saturation}%)`;
+  // 뒤에서부터 읽는다: 돌리고 뒤집은 사진에서 자를 곳을 골라 새 크기에 맞춘다.
+  pen.scale(size.width / area.w, size.height / area.h);
+  pen.translate(-area.x, -area.y);
+  pen.translate(upright.width / 2, upright.height / 2);
+  pen.scale(flipX ? -1 : 1, flipY ? -1 : 1);
+  pen.rotate((turns * Math.PI) / 2);
+  pen.drawImage(image, -image.width / 2, -image.height / 2);
+  pen.resetTransform();
+  pen.filter = 'none';
+  return [canvas, pen];
+}
+
+/** 흐리게 한 자리는 되살릴 수 없게, 몇 칸의 색만 남기고 버린 뒤 늘린다. */
+function hide(canvas: OffscreenCanvas, pen: OffscreenCanvasRenderingContext2D, areas: Rect[], how: 'blur' | 'fill'): void {
+  for (const area of areas) {
+    const { x, y, w, h } = pixels(area, canvas);
+    if (how === 'fill') {
+      pen.fillStyle = '#000';
+      pen.fillRect(x, y, w, h);
+      continue;
+    }
+    const cell = Math.max(w, h) / 6;
+    const [small, tiny] = canvasOf(Math.max(1, Math.round(w / cell)), Math.max(1, Math.round(h / cell)));
+    tiny.drawImage(canvas, x, y, w, h, 0, 0, small.width, small.height);
+    pen.clearRect(x, y, w, h);
+    pen.drawImage(small, x, y, w, h);
+  }
+}
+
+async function mark(canvas: OffscreenCanvas, pen: OffscreenCanvasRenderingContext2D, { text, image, size, color, opacity, place }: Mark): Promise<void> {
+  const height = (Math.min(canvas.width, canvas.height) * size) / 100;
+  pen.globalAlpha = opacity;
+  if (image) {
+    const picture = await createImageBitmap(image).catch(() => {
+      throw new Problem('워터마크 그림을 읽을 수 없습니다');
+    });
+    const width = (picture.width / picture.height) * height;
+    for (const { x, y } of markSpots(place, canvas, { width, height })) pen.drawImage(picture, x, y, width, height);
+  } else {
+    pen.font = `700 ${height}px 'Malgun Gothic', '맑은 고딕', sans-serif`;
+    pen.textBaseline = 'middle';
+    pen.fillStyle = color;
+    // 바탕과 색이 비슷해도 읽히게 가는 테를 두른다.
+    pen.strokeStyle = color === '#000000' ? '#ffffff' : '#000000';
+    pen.lineWidth = height / 24;
+    pen.lineJoin = 'round';
+    const { width } = pen.measureText(text);
+    for (const { x, y } of markSpots(place, canvas, { width, height })) {
+      pen.strokeText(text, x, y + height / 2);
+      pen.fillText(text, x, y + height / 2);
+    }
+  }
+  pen.globalAlpha = 1;
+}
+
+/** JPG 는 투명한 자리를 담지 못한다. 그대로 두면 검게 나온다. */
+function whiten(canvas: OffscreenCanvas, pen: OffscreenCanvasRenderingContext2D): void {
+  pen.globalCompositeOperation = 'destination-over';
+  pen.fillStyle = '#fff';
+  pen.fillRect(0, 0, canvas.width, canvas.height);
+  pen.globalCompositeOperation = 'source-over';
+}
+
+async function write(canvas: OffscreenCanvas, kind: Kind, quality: number, squeeze?: boolean): Promise<Blob> {
+  if (kind === 'png' && squeeze) {
+    const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+    const colors = quality >= 0.8 ? 256 : quality >= 0.6 ? 128 : quality >= 0.4 ? 64 : 24;
+    return new Blob([UPNG.encode([data.buffer as ArrayBuffer], canvas.width, canvas.height, colors)], { type: MIME.png });
+  }
+  const blob = await canvas.convertToBlob({ type: MIME[kind], quality });
+  if (blob.type !== MIME[kind]) throw new Error(`${kind} 로 저장할 수 없음`);
+  return blob;
+}
+
+/** 화질을 먼저 낮추고, 그래도 크면 크기를 줄인다. */
+async function fit(canvas: OffscreenCanvas, kind: Kind, maxBytes: number): Promise<[Blob, OffscreenCanvas]> {
+  let now = canvas;
+  for (;;) {
+    const steps = kind === 'png' ? [0.9, 0.7, 0.5, 0.3] : [0.92, 0.85, 0.78, 0.7, 0.6, 0.5, 0.4, 0.3];
+    let low = 0;
+    let high = steps.length - 1;
+    let best: Blob | undefined;
+    let smallest = Infinity;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      const blob = await write(now, kind, steps[middle], true);
+      smallest = Math.min(smallest, blob.size);
+      if (blob.size <= maxBytes) {
+        best = blob;
+        high = middle - 1;
+      } else low = middle + 1;
+    }
+    if (best) return [best, now];
+    const shrink = Math.min(0.9, Math.sqrt(maxBytes / smallest) * 0.95);
+    if (now.width * shrink < 16 || now.height * shrink < 16) throw new Problem('그 크기까지는 줄일 수 없습니다');
+    const [smaller, pen] = canvasOf(Math.round(now.width * shrink), Math.round(now.height * shrink));
+    pen.drawImage(canvas, 0, 0, smaller.width, smaller.height);
+    now = smaller;
+  }
+}
+
+async function run(job: Job): Promise<Answer> {
+  const { edit, output, from } = job;
+  const image = await decode(job).catch(() => {
+    throw new Problem('사진을 읽을 수 없습니다');
+  });
+  const [canvas, pen] = layOut(image, edit);
+  image.close();
+  if (edit.hide) hide(canvas, pen, edit.hide.areas, edit.hide.how);
+  if (edit.mark) await mark(canvas, pen, edit.mark);
+  const kind = kindFor(from, output.kind);
+  if (kind === 'jpg') whiten(canvas, pen);
+  const [blob, made] = output.maxBytes
+    ? await fit(canvas, kind, output.maxBytes)
+    : [await write(canvas, kind, output.quality, output.squeeze), canvas];
+  return { blob, kind, width: made.width, height: made.height };
+}
+
+self.onmessage = async ({ data }: MessageEvent<Job>) => {
+  const answer = await run(data).catch((error): Answer => {
+    if (!(error instanceof Problem)) console.error(error);
+    return { problem: error instanceof Problem ? error.message : '처리하지 못했습니다' };
+  });
+  self.postMessage(answer);
+};

@@ -1,8 +1,9 @@
-// 설치된 N-office 로 시험 문서를 열어 보고, 창마다 끝까지 열렸는지 확인한다. Windows 에서만 돈다.
+// 설치된 N-Vkit 로 시험 문서를 열어 보고, 창마다 끝까지 열렸는지 확인한다. Windows 에서만 돈다.
 // 화면을 들여다보는 포트는 windows.yml 이 WebView2 정책으로 열어 둔다.
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const PORT = 9222;
@@ -14,7 +15,7 @@ const EXPECTED: Record<string, number> = {
   'elements.pdf': 6,
 };
 
-const exe = join(process.env.LOCALAPPDATA!, 'N-office', 'n-office.exe');
+const exe = join(process.env.LOCALAPPDATA!, 'N-Vkit', 'n-vkit.exe');
 const files = Object.keys(EXPECTED).map((name) => resolve('tests/fixtures', name));
 const run = (args: string[]) => spawn(exe, args, { stdio: 'inherit' });
 
@@ -65,7 +66,7 @@ const windowOf = (name: string) =>
 /** 프로그램이 떠 있는 동안의 프로세스와 화면(base64 JPEG)을 로그에 남긴다. */
 function describeFailure(): void {
   const script = `
-    Get-CimInstance Win32_Process | Where-Object Name -match 'n-office|msedgewebview2' | ForEach-Object { $_.Name + ' ' + $_.CommandLine }
+    Get-CimInstance Win32_Process | Where-Object Name -match 'n-vkit|msedgewebview2' | ForEach-Object { $_.Name + ' ' + $_.CommandLine }
     Get-Process | Where-Object MainWindowTitle | ForEach-Object { 'window: ' + $_.ProcessName + ' / ' + $_.MainWindowTitle }
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
@@ -138,7 +139,7 @@ async function present(): Promise<void> {
   await evaluate(main, `document.getElementById('show-start').click()`);
   await until('발표 시작 창', async () => (await evaluate<boolean>(main, `!!document.querySelector('.screen-map .chosen')`)) || undefined);
   await press(main, '처음부터');
-  const audience = await windowOf('N-office 청중 화면');
+  const audience = await windowOf('N-Vkit 청중 화면');
   const shown = () =>
     evaluate<string>(audience, `[...document.querySelectorAll('.sheet')].filter((s) => s.style.visibility === 'visible').map((s) => s.textContent).join()`);
   await until('청중 화면 첫 쪽', async () => (await shown()).includes('발표 자료 시험') || undefined);
@@ -155,6 +156,60 @@ async function present(): Promise<void> {
   await sleep(1000);
   check((await evaluate<number>(main, 'innerWidth')) === width, '끝낸 뒤 원래 창 크기');
   check((await evaluate<string>(main, `document.getElementById('page').value`)) === '2', '끝낸 뒤 발표하던 쪽');
+}
+
+/** 사진을 넘겨 보고, 도구로 새 파일을 만든다. 원본이 그대로인지도 본다. */
+async function photos(): Promise<void> {
+  const folder = mkdtempSync(join(tmpdir(), 'photos-'));
+  cpSync('tests/fixtures/photos', folder, { recursive: true });
+  const before = readdirSync(folder);
+  const contents = () => before.map((name) => readFileSync(join(folder, name)).toString('base64')).join();
+  const original = contents();
+  run(before.filter((name) => /^[1-4]/.test(name)).map((name) => join(folder, name)));
+  const first = await windowOf(before.find((name) => name === '1.jpg')!);
+  const shown = `document.querySelector('#photo img, #photo canvas') ? document.title + '|' + document.getElementById('status').textContent : undefined`;
+  await until('사진 열기', async () => (await evaluate<string | undefined>(first, shown))?.includes('1200 × 800') || undefined);
+  check((await targets()).filter((t) => /\.(jpg|png|webp|bmp) - /.test(t.title)).length === 1, '한 폴더의 사진 여러 장은 창 하나로 열림');
+  await shoot(first, 'photo');
+  // 이름 순서대로 끝까지 넘긴다. 읽지 못하는 사진이 있어도 다음으로 간다.
+  const seen: string[] = [];
+  for (let i = 1; i < before.length; i++) {
+    const last = await evaluate<string>(first, 'document.title');
+    await evaluate(first, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))`);
+    await until('다음 사진', async () => (await evaluate<string>(first, 'document.title')) !== last || undefined);
+    await sleep(700);
+    seen.push(await evaluate<string>(first, `document.title.split(' - ')[0] + (document.querySelector('.photo-error') ? ' 못 읽음' : '')`));
+  }
+  check(seen.join() === '2 세로.jpg,3.webp,4.bmp,5.tif,6.gif,7.svg,8.avif,9 손상.jpg 못 읽음,10 투명.png', '사진 넘겨 보기', seen);
+
+  await evaluate(first, `document.getElementById('photo-full').click()`);
+  await until('사진 전체 화면', async () => (await evaluate<boolean>(first, 'innerHeight === screen.height')) || undefined);
+  await evaluate(first, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`);
+  await until('전체 화면 끝', async () => (await evaluate<boolean>(first, 'innerHeight < screen.height')) || undefined);
+
+  await evaluate(first, `document.getElementById('page').value = '1'; document.getElementById('page').dispatchEvent(new Event('change'))`);
+  await until('첫 사진', async () => (await evaluate<string>(first, 'document.title')).startsWith('1.jpg') || undefined);
+  await evaluate(first, `document.getElementById('photo-edit').click()`);
+  for (const [tab, setUp, made] of [
+    ['크기 조절', '', '1_크기조절.jpg'],
+    ['압축', '', '1_압축.jpg'],
+    ['형식 변환', `[...document.querySelectorAll('.tool-options button')].find((b) => b.textContent === 'WebP').click()`, '1_변환.webp'],
+    ['워터마크', `const mark = document.querySelector('.tool-options input[type=text]'); mark.value = '대외비'; mark.dispatchEvent(new Event('input'))`, '1_워터마크.jpg'],
+  ]) {
+    await evaluate(first, `[...document.querySelectorAll('.tool-tabs button')].find((b) => b.textContent === '${tab}').click(); ${setUp}`);
+    await until('미리보기', async () => (await evaluate<string>(first, `document.querySelector('.tool-caption').textContent`)).includes('→') || undefined);
+    if (tab === '워터마크') await shoot(first, 'photo-tools');
+    await evaluate(first, `document.querySelector('.tool-save').click()`);
+    await until(`${tab} 저장`, async () => existsSync(join(folder, made)) || undefined);
+    await until(`${tab} 끝`, async () => (await evaluate<string>(first, `document.querySelector('.tool-result').textContent`)).startsWith('1장을') || undefined);
+    check(true, '사진 도구', made, `${readFileSync(join(folder, made)).length}바이트`);
+  }
+  check(readFileSync(join(folder, '1_압축.jpg')).length < readFileSync(join(folder, '1.jpg')).length, '압축하면 작아짐');
+  check(contents() === original, '사진 원본은 그대로임');
+  await press(first, '폴더에서 보기');
+  await until('탐색기', async () =>
+    execFileSync('pwsh', ['-NoProfile', '-Command', '(New-Object -ComObject Shell.Application).Windows() | ForEach-Object LocationURL']).toString().includes(basename(folder)) || undefined);
+  check(true, '저장한 폴더를 탐색기로 보여 줌');
 }
 
 mkdirSync('smoke-out', { recursive: true });
@@ -229,7 +284,7 @@ try {
   await until('프로그램 종료', async () => ((await targets()).length ? undefined : true));
   await sleep(2000);
   app = run([]);
-  const start = await windowOf('N-office');
+  const start = await windowOf('N-Vkit');
   const recent = await until('최근 문서', async () => (await evaluate<number>(start, `document.querySelectorAll('#recent li').length`)) || undefined);
   check(recent === files.length, `껐다 켠 뒤 최근 문서 ${recent}개`);
   await shoot(start, 'start');
@@ -281,7 +336,7 @@ try {
   await until('발표 시작 창', async () => (await evaluate<boolean>(slides, `!!document.querySelector('.show-start')`)) || undefined);
   await press(slides, '처음부터');
   await until('전체 화면', async () => (await evaluate<boolean>(slides, `innerHeight === screen.height && !!document.querySelector('.sheet')`)) || undefined);
-  askToClose('elements.pptx - N-office');
+  askToClose('elements.pptx - N-Vkit');
   await until('닫기 전 물음', async () => (await evaluate<boolean>(slides, `!!document.querySelector('.ask')`)) || undefined);
   await shoot(slides, 'show-close');
   await press(slides, '끝내고 닫기');
@@ -297,7 +352,7 @@ try {
 
   // 창을 닫으면 크기와 자리를 남기고, 다음 창을 같은 크기로 연다.
   const size = await evaluate<string>(opened, '[innerWidth, innerHeight].join()');
-  askToClose('elements.docx - N-office');
+  askToClose('elements.docx - N-Vkit');
   await until('문서 창 닫힘', async () => ((await targets()).some((t) => t.title.startsWith('elements.docx')) ? undefined : true));
   run([files[3]]);
   const again = await evaluate<string>(await windowOf('elements.docx '), '[innerWidth, innerHeight].join()');
@@ -328,7 +383,7 @@ try {
   await until('프로그램 종료', async () => ((await targets()).length ? undefined : true));
   await sleep(2000);
   app = run([]);
-  const empty = await windowOf('N-office');
+  const empty = await windowOf('N-Vkit');
   await until('시작 화면', async () => (await evaluate<boolean>(empty, `!!document.querySelector('.library-bar')`)) || undefined);
   check((await evaluate<number>(empty, `document.querySelectorAll('#recent li').length`)) === 0, '모두 지운 뒤 최근 문서 없음');
   await press(empty, '색인 관리');
@@ -339,6 +394,7 @@ try {
   await until('노트 칸', async () => (await evaluate<boolean>(reopened, `document.body.dataset.state === 'complete' && !document.querySelector('#notes textarea').disabled`)) || undefined);
   const revived = await evaluate<string>(reopened, `document.querySelector('#notes textarea').value`);
   check(revived !== '지울 노트' && revived !== NOTE, '모두 지운 뒤 노트가 되살아나지 않음', revived);
+  await photos();
   // 덮어 설치와 제거 시험에 쓸 노트를 남긴다.
   await evaluate(
     reopened,
