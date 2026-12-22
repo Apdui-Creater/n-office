@@ -110,6 +110,10 @@ class Reader {
   private outline = '';
   private lost = new Map<string, number>();
   private bookmarks = new Set<string>();
+  /** 지운 글이 몇 겹 열려 있는지. 여러 문단에 걸쳐 지우기도 한다. */
+  private deleted = 0;
+  /** 지운 자리의 처음과 끝이 짝이 맞는 구역인지. 맞지 않으면 문단마다 새로 센다. */
+  private paired = false;
 
   constructor(head: Node, pictures: Map<string, { data: Uint8Array; type: string }>) {
     this.pictures = pictures;
@@ -194,6 +198,8 @@ class Reader {
   }
 
   section(node: Node): void {
+    this.deleted = 0;
+    this.paired = count(node, 'deleteBegin') === count(node, 'deleteEnd');
     const paras = all(node, 'p');
     const setup = paras.flatMap((para) => all(para, 'run')).map((run) => find(run, 'secPr')).find(Boolean);
     this.outline = setup?.attrs.outlineShapeIDRef ?? this.outline;
@@ -307,7 +313,8 @@ class Reader {
     if (!top && attrs.pageBreak === '1') now.para = { ...para, newPage: true };
     if (!top && attrs.columnBreak === '1') now.inside.push({ kind: 'break', of: 'column' });
     const links: { url: string; inside: Inline[] }[] = [];
-    const state = { deleted: 0, marked: '' };
+    const state = { marked: '' };
+    if (!this.paired) this.deleted = 0;
     for (const run of all(node, 'run')) {
       look = this.looks.get(run.attrs.charPrIDRef) ?? {};
       const put = (...inside: Inline[]) => (links.at(-1)?.inside ?? now.inside).push(...inside);
@@ -329,7 +336,7 @@ class Reader {
     return blocks;
   }
 
-  private text(node: Node, base: Look, state: { deleted: number; marked: string }, put: (inline: Inline) => void): void {
+  private text(node: Node, base: Look, state: { marked: string }, put: (inline: Inline) => void): void {
     let text = '';
     const flush = () => {
       if (text) put({ kind: 'text', text, look: state.marked ? { ...base, fill: state.marked } : base });
@@ -337,7 +344,7 @@ class Reader {
     };
     for (const each of node.inside) {
       if (typeof each === 'string') {
-        if (!state.deleted) text += each.replace(/[\r\n]/g, '');
+        if (!this.deleted) text += each.replace(/[\r\n]/g, '');
         continue;
       }
       switch (each.name) {
@@ -365,11 +372,18 @@ class Reader {
           state.marked = '';
           break;
         case 'deleteBegin':
-          state.deleted++;
+          this.deleted++;
           this.lose('고친 자취');
           break;
         case 'deleteEnd':
-          state.deleted = Math.max(0, state.deleted - 1);
+          this.deleted = Math.max(0, this.deleted - 1);
+          break;
+        case 'insertBegin':
+        case 'insertEnd':
+        case 'titleMark':
+          break;
+        default:
+          this.lose('알 수 없는 글자');
       }
     }
     flush();
@@ -410,12 +424,21 @@ class Reader {
       case 'fieldBegin':
         if (attrs.type === 'MEMO') this.lose('메모');
         links.push({ url: attrs.type === 'HYPERLINK' ? urlOf(node) : '', inside: [] });
+        if (attrs.type === 'HYPERLINK' && !links.at(-1)!.url) this.lose('파일이나 문서 안으로 가는 링크');
         break;
       case 'fieldEnd': {
         const link = links.pop();
         if (link?.url) put({ kind: 'link', url: link.url, inside: link.inside });
         else if (link) put(...link.inside);
+        break;
       }
+      case 'colPr':
+      case 'newNum':
+      case 'pageHiding':
+      case 'pageNumCtrl':
+        break;
+      default:
+        this.lose(({ hiddenComment: '숨은 설명', indexmark: '찾아보기 표시' } as Record<string, string>)[name] ?? '알 수 없는 표시');
     }
   }
 
@@ -673,6 +696,8 @@ function tabsOf(node: Node): ParaLook['tabs'] {
 }
 
 /** 링크의 주소. 문서 안이나 PC 안의 파일을 가리키는 것은 옮기지 않는다. */
+const count = (node: Node, name: string): number => nodes(node).reduce((sum, each) => sum + (each.name === name ? 1 : 0) + count(each, name), 0);
+
 function urlOf(node: Node): string {
   const words = nodes(find(node, 'parameters')).map(textOf);
   return words.map((text) => text.replace(/\\(.)/g, '$1').match(/(?:https?:\/\/|mailto:)[^\s;"]+/i)?.[0]).find(Boolean) ?? '';

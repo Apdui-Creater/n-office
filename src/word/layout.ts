@@ -1,4 +1,4 @@
-import type { Box, Fill, Image, Leaf, Rule, Word } from './leaf.ts';
+import { both, type Box, type Fill, type Image, type Leaf, type Rule, type Word } from './leaf.ts';
 import type { Block, Borders, Cell, Inline, Line as Pen, Look, Para, Section, Table, Writing } from './model.ts';
 
 /** 글과 선의 자리만 아는 PDF 에서 문단과 표를 찾아낸다. 어림한 것이라 틀릴 수 있다. */
@@ -55,10 +55,10 @@ const middle = (numbers: number[]) => [...numbers].sort((a, b) => a - b)[Math.fl
 const near = (a: number, b: number, by: number) => Math.abs(a - b) <= by;
 
 export async function layOut(count: number, read: (index: number) => Promise<Leaf>): Promise<Writing> {
-  const leaves: Leaf[] = [];
-  for (let i = 0; i < count; i++) leaves.push(await read(i));
+  const leaves: Settled[] = [];
   const lost = new Map<string, number[]>();
   const lose = (what: string, page: number) => lost.set(what, [...(lost.get(what) ?? []), page]);
+  for (let i = 0; i < count; i++) leaves.push(await settle(await read(i), (what) => lose(what, i)));
   embolden(leaves);
   const margins = findMargins(leaves);
   const sections: Section[] = [];
@@ -89,10 +89,20 @@ export async function layOut(count: number, read: (index: number) => Promise<Lea
     const bottom = clamp(edge(edges.map(({ y2 }) => y2), 0.996, height - 57), height / 2, height - 14);
     const runs: { gap: number; blocks: Block[] }[] = [{ gap: 0, blocks: [] }];
     let before: Piece | undefined;
+    let alone = false;
     for (const leaf of own) {
       const pieces = await piecesOf(leaf, { left, right }, { font: main, known }, (what) => lose(what, leaf.page));
       const first = pieces[0];
-      if (!first) {
+      const fresh = leaf.page > from && (alone || leaf.backs.length > 0);
+      if (fresh) before = undefined;
+      alone = leaf.backs.length > 0;
+      if (alone) {
+        if (runs.at(-1)!.gap) runs.push({ gap: 0, blocks: [] });
+        runs.at(-1)!.blocks.push(behind(leaf.backs, fresh));
+        // 위에서 잰 자리를 지켜 그림과 어긋나지 않게 한다.
+        if (first?.blocks[0].kind === 'para') first.blocks[0].para = { ...first.blocks[0].para, before: Math.round(clamp(Math.min(first.top - top, bottom - top - (first.bottom - first.top) * 2 - 12), 0, height)) };
+      } else if (fresh && first) first.blocks = broken(first.blocks);
+      if (!first && !alone) {
         if (leaf.page > from) runs.at(-1)!.blocks.push(pageBreak());
         continue;
       }
@@ -133,6 +143,81 @@ export async function layOut(count: number, read: (index: number) => Promise<Lea
     notes: [...lost].map(([what, pages]) => `${what}: ${pageNumbers(pages)}`),
   };
 }
+
+interface Settled extends Leaf {
+  /** 쪽 전체에 깔린 그림. 글 뒤의 제자리에 둔다. */
+  backs: Image[];
+}
+
+/** 스캔에서 읽어 둔 글로 볼 만큼의 글자 수 */
+const ENOUGH = 100;
+
+/** 옮길 글과 그림을 고른다. 스캔에 읽어 둔 글이 넉넉하면 글을, 아니면 스캔한 그림을 옮긴다. */
+async function settle(raw: Leaf, lose: (what: string) => void): Promise<Settled> {
+  const leaf = dotted(raw);
+  const { width, height } = leaf;
+  const hidden = leaf.words.filter((word) => word.hidden);
+  let words = leaf.words.filter((word) => !word.hidden);
+  // 스캔 한 쪽을 가로로 긴 띠 여러 장으로 나눠 넣기도 한다.
+  const wide = leaf.images.filter(({ w }) => w > width * 0.85);
+  let backs = wide.reduce((sum, { h }) => sum + h, 0) > height * 0.85 ? wide : [];
+  const scans = [...new Set([...backs, ...leaf.images.filter((image) => image.w * image.h > width * height * 0.3 && hidden.some((word) => inside(spot(word), image)))])];
+  const heights = hidden.map(({ y }) => y);
+  if (scans.length && hidden.reduce((sum, { text }) => sum + text.trim().length, 0) >= ENOUGH && Math.max(...heights) - Math.min(...heights) > height / 3) {
+    lose('스캔한 그림은 빼고 읽어 둔 글자만 옮김');
+    return { ...leaf, ...dressed(leaf, leaf.words, lose), images: leaf.images.filter((image) => !scans.includes(image)), backs: [] };
+  }
+  if (hidden.length) lose('보이지 않게 넣은 글은 뺌');
+  if (!words.length && !leaf.images.length && leaf.unread) {
+    const box = { x: 0, y: 0, w: width, h: height };
+    lose('글자를 읽을 수 없어 그림으로만 옮김');
+    return { ...leaf, words, rules: [], fills: [], art: [], backs: [{ ...box, ...(await leaf.shoot(box)) }] };
+  }
+  if (leaf.unread) lose('읽을 수 없는 글자는 뺌');
+  if (backs.length) lose(words.length ? '쪽 전체에 깔린 그림은 글 뒤에 둠' : '글자가 없어 그림으로만 옮김');
+  return { ...leaf, ...dressed(leaf, words, lose), images: leaf.images.filter((image) => !backs.includes(image)), backs };
+}
+
+/** 가운뎃점을 글자가 아니라 작은 동그라미로 그린 문서가 많다. 글자 사이에 있으면 글로 되돌린다. */
+function dotted(leaf: Leaf): Leaf {
+  const words = [...leaf.words];
+  const art = leaf.art.filter((dot) => {
+    const { x, y } = center(dot);
+    if (Math.max(dot.w, dot.h) > 4 || !near(dot.w, dot.h, 0.5)) return true;
+    const row = leaf.words.filter((word) => !word.turned && y < word.y - word.size * 0.2 && y > word.y - word.size * 0.6 && dot.w < word.size * 0.35);
+    // 글로도 적혀 있으면 겹쳐 그린 것이다.
+    if (row.some((word) => /[·ㆍ‧・･•∙]/.test(word.text) && x > word.x - 3 && x < word.x + word.w + 3)) return false;
+    const before = row.filter((word) => word.x + word.w <= x + 0.5).sort((a, b) => b.x + b.w - a.x - a.w)[0];
+    const after = row.filter((word) => word.x >= x - 0.5).sort((a, b) => a.x - b.x)[0];
+    if (!before || !after || dot.x - before.x - before.w > before.size * 0.6 || after.x - dot.x - dot.w > before.size * 0.6) return true;
+    const left = before.x + before.w;
+    words.push({ ...before, text: '·', x: left, w: Math.max(dot.w, after.x - left) });
+    return false;
+  });
+  return { ...leaf, words, art };
+}
+
+/** 글에 링크를 달고, 어림한 바탕색은 그 위의 글이 보일 만한 것으로 고른다. */
+function dressed({ links = [], fills }: Leaf, all: Word[], lose: (what: string) => void): { words: Word[]; fills: Fill[] } {
+  if (links.some(({ url }) => !url)) lose('문서 안에서 옮겨 가는 링크는 글만 옮김');
+  if (all.some(({ turned }) => turned)) lose('돌리거나 세로로 쓴 글은 가로로 바로 세움');
+  if (fills.some(({ vague }) => vague)) lose('그러데이션과 무늬는 한 색으로 바꿈');
+  const outside = links.filter(({ url }) => url);
+  const words = all.map((word) => {
+    const link = outside.find((each) => inside(spot(word), each))?.url;
+    return link ? { ...word, link } : word;
+  });
+  if (outside.some((link) => !words.some((word) => word.link === link.url))) lose('그림에 건 링크는 뺌');
+  const light = ({ color }: Word) => parseInt(color.slice(0, 2), 16) + parseInt(color.slice(2, 4), 16) + parseInt(color.slice(4), 16) > 560;
+  return { words, fills: fills.map((fill) => (fill.vague && words.some((word) => light(word) && inside(spot(word), fill)) ? { ...fill, color: '595959' } : fill)) };
+}
+
+/** 글 뒤, 종이의 제자리에 놓은 그림. 자리를 차지하지 않는다. */
+const behind = (images: Image[], newPage: boolean): Para => ({
+  ...pageBreak(),
+  para: { newPage: newPage || undefined, line: { exact: 1 } },
+  inside: images.map(({ x, y, w, h, data, type }) => ({ kind: 'drawing', drawing: { kind: 'picture', width: w, height: h, data, type }, place: { x: { from: 'page', at: x }, y: { from: 'page', at: y }, wrap: 'behind' } })),
+});
 
 /** 이름이 없는 글꼴 가운데 눈에 띄게 진한 것은 굵은 글꼴이다. */
 function embolden(leaves: Leaf[]): void {
@@ -191,17 +276,16 @@ function broken(blocks: Block[]): Block[] {
 const plain = (blocks: Block[]): string =>
   blocks.map((block) => (block.kind === 'para' ? block.inside.map((each) => (each.kind === 'text' ? each.text : '')).join('') : plain(block.rows.flatMap(({ cells }) => cells.flatMap(({ blocks }) => blocks))))).join('\n');
 
+/** 이보다 작은 선 그림은 글머리표나 꾸밈이라 옮기지 않는다. */
+const SMALL = 12;
+const TRIMMED = '작은 선 그림과 꾸민 선은 뺌';
+
 /** 한 쪽을 위에서부터 차례로 늘어놓는다. */
 async function piecesOf(leaf: Leaf, body: Span, base: Omit<Setting, 'underlines'>, lose: (what: string) => void): Promise<Piece[]> {
   const { width, height } = leaf;
   const whole = (box: Box) => box.w > width * 0.85 && box.h > height * 0.85;
   let words = leaf.words;
   let images = leaf.images;
-  if (images.some(whole)) {
-    // 글이 따로 있으면 쪽 전체에 깐 그림은 바탕이거나 글자를 읽어 둔 스캔이다.
-    if (words.length) images = images.filter((image) => !whole(image));
-    lose(words.length ? '바탕에 깔린 그림은 뺌' : '글자가 없어 그림으로만 옮김');
-  }
   const art = gather(leaf.art.filter((box) => !whole(box)));
   const grids = tablesOf(leaf.rules, leaf).filter((grid) => {
     const { x, y, w, h } = grid.box;
@@ -213,20 +297,36 @@ async function piecesOf(leaf: Leaf, body: Span, base: Omit<Setting, 'underlines'
   });
   const figures: Box[] = [];
   for (const box of art) {
-    if (box.w < 40 || box.h < 24 || grids.some((grid) => inside(center(box), grid.box))) continue;
+    const grid = grids.find((grid) => inside(center(box), grid.box));
+    if (grid) {
+      // 칸에 찍은 도장이나 표시. 칸을 채운 빗금과 둥근 테두리는 옮길 수 없다.
+      const cell = cellAt(grid, center(box));
+      if (Math.min(box.w, box.h) >= SMALL && cell && box.w < cell.w * 0.9 && box.h < cell.h * 0.9) figures.push(box);
+      else lose(TRIMMED);
+      continue;
+    }
+    if (Math.min(box.w, box.h) < SMALL || (box.w < 40 && box.h < 24 && words.some((word) => inside(spot(word), box)))) {
+      lose(TRIMMED);
+      continue;
+    }
     // 그림 둘레의 눈금과 막대도 함께 떠낸다.
     figures.push(grow(box, [...leaf.fills.filter((fill) => fill.color !== 'FFFFFF' && !whole(fill)), ...leaf.rules.filter((rule) => !grids.some((grid) => inside({ x: rule.x1, y: rule.y1 }, grid.box))).map(({ x1, x2, y1, y2 }) => ({ x: x1, y: y1, w: x2 - x1, h: y2 - y1 }))]));
   }
   for (const figure of gather(figures, 1)) {
     const own = words.filter((word) => inside(spot(word), figure));
     // 글이 많으면 그림이 아니라 꾸민 글상자다. 글을 살린다.
-    if (own.reduce((sum, { w, size }) => sum + w * size, 0) > figure.w * figure.h * 0.2) continue;
+    if (own.reduce((sum, { w, size }) => sum + w * size, 0) > figure.w * figure.h * 0.2) {
+      lose(TRIMMED);
+      continue;
+    }
     const box = { x: Math.max(0, figure.x - 2), y: Math.max(0, figure.y - 2), w: Math.min(width - figure.x + 2, figure.w + 4), h: Math.min(height - figure.y + 2, figure.h + 4) };
-    words = words.filter((word) => !own.includes(word));
+    // 표 안에 겹쳐 찍은 도장은 그 밑의 글도 남긴다.
+    if (!grids.some((grid) => inside(center(figure), grid.box))) words = words.filter((word) => !own.includes(word));
     images = images.filter((image) => !inside(center(image), figure));
     images.push({ ...box, ...(await leaf.shoot(box)) });
     lose('선으로 그린 그림은 사진으로 옮김');
   }
+  if (leaf.fills.some((fill) => fill.color !== 'FFFFFF' && !whole(fill) && Math.min(fill.w, fill.h) > 8 && !leaf.words.some((word) => inside(spot(word), fill)) && ![...grids.map(({ box }) => box), ...figures].some((box) => inside(center(fill), box)))) lose(TRIMMED);
   // 칠한 바탕은 글자 바탕으로 옮긴다. 짙은 바탕의 흰 글자가 사라지지 않는다.
   const painted = leaf.fills.filter((fill) => !whole(fill));
   words = words.map((word) => {
@@ -365,10 +465,6 @@ const center = ({ x, y, w, h }: Box) => ({ x: x + w / 2, y: y + h / 2 });
 const spot = ({ x, y, w, size }: Word) => ({ x: x + w / 2, y: y - size * 0.35 });
 const inside = ({ x, y }: { x: number; y: number }, box: Box) => x >= box.x - 1 && x <= box.x + box.w + 1 && y >= box.y - 1 && y <= box.y + box.h + 1;
 const touch = (a: Box, b: Box, by: number) => a.x <= b.x + b.w + by && b.x <= a.x + a.w + by && a.y <= b.y + b.h + by && b.y <= a.y + a.h + by;
-const both = (a: Box, b: Box): Box => {
-  const [x, y] = [Math.min(a.x, b.x), Math.min(a.y, b.y)];
-  return { x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y };
-};
 
 /** 가까이 붙은 것끼리 묶는다. */
 function gather(boxes: Box[], by = 8): Box[] {
@@ -529,8 +625,8 @@ function parasOf(lines: Line[], span: Span, setting: Setting): Piece[] {
 
 const spaceAfter = ({ words }: Line) => /\s$/.test(words.at(-1)!.text);
 
-function lookOf({ font, bold, italic, size, color, back }: Word, main: string): Look {
-  return { hangul: font || main, latin: font || main, size: round(size), bold, italic, color: color === '000000' ? undefined : color, fill: back };
+function lookOf({ font, bold, italic, size, color, back, link }: Word, main: string): Look {
+  return { hangul: font || main, latin: font || main, size: round(size), bold, italic, color: color === '000000' ? undefined : color, fill: back, link };
 }
 
 function inlinesOf(line: Line, { font, underlines }: Setting): Inline[] {
@@ -666,6 +762,12 @@ function gridOf(upright: Rule[], level: Rule[]): Grid | undefined {
     }
   }
   return { box: { x: xs[0], y: ys[0], w: xs.at(-1)! - xs[0], h: ys.at(-1)! - ys[0] }, xs, ys, cells, upright, level };
+}
+
+function cellAt({ xs, ys, cells }: Grid, { x, y }: { x: number; y: number }): Box | undefined {
+  return cells
+    .map(({ row, column, down, across }) => ({ x: xs[column], y: ys[row], w: xs[column + across] - xs[column], h: ys[row + down] - ys[row] }))
+    .find((box) => x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h);
 }
 
 const pen = (rule: Rule | undefined): Pen | undefined => rule && { style: 'single', width: clamp(rule.width, 0.25, 6), color: rule.color };

@@ -888,7 +888,10 @@ export class Organizer {
         entry.note.textContent = [`${bytes(entry.file.size)} → ${bytes(data.byteLength)}`, ...notes].join(' · ');
         entry.note.classList.add('done');
       } catch (error) {
-        if (signal.aborted) throw error;
+        if (signal.aborted) {
+          entry.note.textContent = entry.what;
+          throw error;
+        }
         if (!(error instanceof DocumentError)) console.error(error);
         entry.note.textContent = error instanceof DocumentError ? error.title : (error as Error).message;
         entry.note.classList.add('failed');

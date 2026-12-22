@@ -189,7 +189,7 @@ class Writer {
       .map((each): string => {
         switch (each.kind) {
           case 'text':
-            return run(each.look, textXml(each.text));
+            return each.look.link ? `<w:hyperlink r:id="${this.part.link('hyperlink', each.look.link, true)}">${run(each.look, textXml(each.text))}</w:hyperlink>` : run(each.look, textXml(each.text));
           case 'break':
             return `<w:r><w:br w:type="${each.of}"/></w:r>`;
           case 'page':

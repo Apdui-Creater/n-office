@@ -57,9 +57,7 @@ export async function toSlides(doc: PDFDocumentProxy, pages: Turned[], dpi: numb
     step(`쪽을 그리는 중… ${i + 1} / ${pages.length}쪽`);
     const page = await doc.getPage(index + 1);
     const { width, height } = page.getViewport({ scale: 1, rotation: (page.rotate + turns * 90) % 360 });
-    const { items } = await page.getTextContent();
-    const text = items.map((item) => ('str' in item ? item.str + (item.hasEOL ? ' ' : '') : '')).join('').replace(/\s+/g, ' ').trim();
-    slides.push({ data: await pictureOf(doc, index, turns, 'jpg', dpi, signal), width, height, text });
+    slides.push({ data: await pictureOf(doc, index, turns, 'jpg', dpi, signal), width, height });
   }
   step('PPT 파일을 만드는 중…');
   return { data: await writeSlides(slides, signal), notes: [] };
