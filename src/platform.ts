@@ -2,12 +2,16 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { Fit } from './viewer.ts';
 
+/** 왼쪽 칸에서 고를 수 있는 것 */
+export type Pane = 'outline' | 'pages' | 'search';
+
 /** 문서마다 되살릴 보기 상태 */
 export interface ViewState {
   /** 0부터 */
   page: number;
   scale: number;
   fit?: Fit | null;
+  pane?: Pane | null;
 }
 
 export interface RecentDocument {

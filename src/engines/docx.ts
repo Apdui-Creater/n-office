@@ -1,4 +1,6 @@
 import { renderAsync } from 'docx-preview';
+import type { Heading } from '../outline.ts';
+import { DomText, createStage, stagedText } from './dom-text.ts';
 import type { Engine, PageSize } from './types.ts';
 
 /** 한 쪽에 들어갈 조각. 문단이 두 쪽에 걸치면 같은 문단이 두 쪽에 모두 들어간다. */
@@ -97,8 +99,9 @@ function paginate(section: HTMLElement, counters: Counters): Page[] {
   return pages;
 }
 
-function build(page: Page): HTMLElement {
+function build(page: Page): { section: HTMLElement; clip: HTMLElement } {
   const section = page.section.cloneNode(false) as HTMLElement;
+  const clip = document.createElement('div');
   section.style.height = `${page.height}px`;
   section.style.margin = '0';
   section.style.counterReset = page.counters;
@@ -107,7 +110,6 @@ function build(page: Page): HTMLElement {
       section.append(child.cloneNode(true));
       continue;
     }
-    const clip = document.createElement('div');
     clip.style.cssText = `height:${page.visible}px;margin-bottom:auto;overflow:hidden`;
     const article = child.cloneNode(false) as HTMLElement;
     article.style.marginTop = `${-page.skip}px`;
@@ -125,7 +127,7 @@ function build(page: Page): HTMLElement {
     clip.append(article);
     section.append(clip);
   }
-  return section;
+  return { section, clip };
 }
 
 /** Word 는 구역에 머리말·꼬리말이 따로 없으면 앞 구역 것을 이어 쓴다. */
@@ -140,21 +142,49 @@ function inheritHeaders(sections: HTMLElement[]): void {
   }
 }
 
+interface Style {
+  id?: string;
+  cssName?: string;
+  paragraphProps?: { outlineLevel?: number };
+}
+
+/** 개요 수준이 정해진 스타일을 쓴 문단을 목차로 삼는다. */
+function outlineOf(pages: readonly Page[], styles: readonly Style[]): Heading[] {
+  const levels = new Map(
+    styles
+      .filter(({ cssName, paragraphProps }) => cssName && (paragraphProps?.outlineLevel ?? 9) < 9)
+      .map(({ cssName, paragraphProps }) => [cssName!, paragraphProps!.outlineLevel!]),
+  );
+  const seen = new Set<HTMLElement>();
+  const headings: Heading[] = [];
+  pages.forEach(({ blocks }, page) => {
+    for (const { element } of blocks) {
+      const name = [...element.classList].find((c) => levels.has(c));
+      const title = element.textContent!.replace(/\s+/g, ' ').trim();
+      if (!name || !title || seen.has(element)) continue;
+      seen.add(element);
+      headings.push({ title, level: levels.get(name)!, page });
+    }
+  });
+  const top = Math.min(...headings.map((h) => h.level));
+  return headings.map((h) => ({ ...h, level: h.level - top }));
+}
+
 export async function openDocx(data: ArrayBuffer): Promise<Engine> {
   // 크기를 재려면 화면에 붙어 있어야 하므로 보이지 않는 자리에 전체를 한 번 그린다.
-  const stage = document.createElement('div');
-  stage.setAttribute('aria-hidden', 'true');
-  stage.style.cssText = 'position:absolute;left:-100000px;top:0;visibility:hidden';
   const styles = document.createElement('div');
-  document.body.append(styles, stage);
+  document.body.append(styles);
+  const stage = createStage();
+  const single = createStage();
   const close = () => {
     stage.remove();
+    single.remove();
     styles.remove();
   };
 
   try {
     // 문서에 든 HTML 조각(altChunk)은 외부 내용을 불러올 수 있어 그리지 않는다.
-    await renderAsync(data, stage, styles, { inWrapper: false, renderAltChunks: false });
+    const doc = await renderAsync(data, stage, styles, { inWrapper: false, renderAltChunks: false });
     await document.fonts.ready;
     const counters = new Counters();
     const sections = [...stage.querySelectorAll<HTMLElement>('section.docx')];
@@ -167,12 +197,19 @@ export async function openDocx(data: ArrayBuffer): Promise<Engine> {
       complete: true,
       limits: [{ text: '쪽 나눔이 Word와 다를 수 있습니다' }],
       async render(index, host, scale) {
-        const section = build(pages[index]);
+        const { section } = build(pages[index]);
         section.style.transform = `scale(${scale})`;
         section.style.transformOrigin = '0 0';
         host.replaceChildren(section);
         return () => host.replaceChildren();
       },
+      text: async (index) =>
+        stagedText(() => {
+          const { section, clip } = build(pages[index]);
+          single.replaceChildren(section);
+          return new DomText(section, clip);
+        }),
+      outline: async () => outlineOf(pages, doc.stylesPart?.styles ?? []),
       close,
     };
   } catch (error) {

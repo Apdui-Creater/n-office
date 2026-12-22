@@ -1,3 +1,13 @@
+import type { Heading } from '../outline.ts';
+import type { Box } from './text.ts';
+
+/** 한 쪽의 글과 그 자리 */
+export interface PageText {
+  /** 문단마다 줄바꿈으로 나눈 글 */
+  readonly text: string;
+  boxes(from: number, to: number): Box[];
+}
+
 export interface PageSize {
   /** 확대율 100%일 때의 화면 크기(px) */
   width: number;
@@ -32,5 +42,8 @@ export interface Engine {
   onProgress?: (error?: unknown) => void;
   /** host 안에 한 쪽을 그린다. 돌려준 함수는 그 쪽이 쓰던 자원을 놓는다. */
   render(page: number, host: HTMLElement, scale: number): Promise<() => void>;
+  text(page: number): Promise<PageText>;
+  /** 문서에 든 목차. 없으면 빈 목록이다. 모든 쪽이 정해진 뒤에 부른다. */
+  outline(): Promise<Heading[]>;
   close(): void;
 }

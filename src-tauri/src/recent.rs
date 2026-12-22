@@ -17,11 +17,20 @@ pub enum Fit {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Pane {
+    Outline,
+    Pages,
+    Search,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct View {
     /// 0부터
     pub page: u32,
     pub scale: f64,
     pub fit: Option<Fit>,
+    pub pane: Option<Pane>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -128,7 +137,7 @@ impl Recent {
 mod tests {
     use super::*;
 
-    const VIEW: View = View { page: 41, scale: 1.25, fit: None };
+    const VIEW: View = View { page: 41, scale: 1.25, fit: None, pane: Some(Pane::Search) };
 
     fn store(name: &str) -> Recent {
         let file = std::env::temp_dir().join(format!("n-office-{name}-{}", std::process::id())).join("recent.json");

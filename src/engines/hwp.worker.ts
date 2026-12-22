@@ -1,16 +1,31 @@
 import init, { HwpDocument } from '@rhwp/core';
 import wasmUrl from '@rhwp/core/rhwp_bg.wasm?url';
+import type { Heading } from '../outline.ts';
 import { HwpCheck } from './hwp-check.ts';
+import { piecesOf } from './hwp-text.ts';
+import type { Piece } from './text.ts';
 
 export type HwpRequest =
   | { id: number; op: 'open'; data: ArrayBuffer }
-  | { id: number; op: 'render'; page: number; scale: number };
+  | { id: number; op: 'render'; page: number; scale: number }
+  | { id: number; op: 'text'; page: number }
+  | { id: number; op: 'outline' };
+
+export type HwpResult = ImageBitmap | Piece[] | Heading[] | undefined;
 
 export type HwpReply =
   | { kind: 'pages'; sizes: { width: number; height: number }[]; complete: boolean }
   | { kind: 'checked'; problems: number[]; missingFonts: string[] }
-  | { kind: 'done'; id: number; bitmap?: ImageBitmap }
+  | { kind: 'done'; id: number; result: HwpResult }
   | { kind: 'failed'; id?: number; message: string };
+
+/** 엔진이 주는 개요 한 줄. page 는 1부터 센다. */
+interface OutlineEntry {
+  level: number;
+  number: string;
+  title: string;
+  page: number;
+}
 
 declare const self: Worker;
 
@@ -91,13 +106,24 @@ self.onmessage = async ({ data: request }: MessageEvent<HwpRequest>) => {
       doc = HwpDocument.openForViewport(new Uint8Array(request.data));
       let complete = false;
       while (known === 0 && !complete) complete = advance(0);
-      post({ kind: 'done', id: request.id });
+      post({ kind: 'done', id: request.id, result: undefined });
       // 첫 쪽을 먼저 그리게 하고 나머지 배치는 그 뒤에 한다.
       setTimeout(complete ? check : layoutRest, 100);
-    } else {
+    } else if (request.op === 'render') {
       doc!.renderViewportPageToCanvas(request.page, canvas, request.scale);
       const bitmap = canvas.transferToImageBitmap();
-      post({ kind: 'done', id: request.id, bitmap }, [bitmap]);
+      post({ kind: 'done', id: request.id, result: bitmap }, [bitmap]);
+    } else if (request.op === 'text') {
+      post({ kind: 'done', id: request.id, result: piecesOf(doc!.getPageTextLayout(request.page)) });
+    } else {
+      const { outline } = JSON.parse(doc!.getOutlineNavigation()) as { outline: OutlineEntry[] };
+      const top = Math.min(...outline.map((entry) => entry.level));
+      const result = outline.map(({ level, number, title, page }) => ({
+        title: `${number} ${title}`.trim(),
+        level: level - top,
+        page: page - 1,
+      }));
+      post({ kind: 'done', id: request.id, result });
     }
   } catch (error) {
     post({ kind: 'failed', id: request.id, message: String(error) });

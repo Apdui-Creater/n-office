@@ -39,7 +39,12 @@ async function command<T>(target: Target, method: string, params: object): Promi
 }
 
 const evaluate = async <T>(target: Target, expression: string): Promise<T> =>
-  (await command<{ result: { value: T } }>(target, 'Runtime.evaluate', { expression, returnByValue: true })).result.value;
+  (await command<{ result: { value: T } }>(target, 'Runtime.evaluate', {
+    expression,
+    returnByValue: true,
+    awaitPromise: true,
+    userGesture: true, // 복사처럼 사용자가 눌러야 되는 기능도 시험한다
+  })).result.value;
 
 async function until<T>(what: string, check: () => Promise<T | undefined>): Promise<T> {
   for (const end = Date.now() + 60_000; Date.now() < end; await sleep(500)) {
@@ -95,7 +100,28 @@ try {
           : undefined`,
       ),
     );
-    await sleep(1000);
+    await evaluate(
+      target,
+      `document.getElementById('search-open').click();
+       const input = document.querySelector('#side input');
+       input.value = '시 험';
+       input.dispatchEvent(new Event('input'))`,
+    );
+    const search = await until(`${name} 검색`, () =>
+      evaluate<{ count: string; marks: number } | undefined>(
+        target,
+        `document.querySelector('.mark.strong')
+          ? { count: document.querySelector('.search-count').textContent, marks: document.querySelectorAll('.mark').length }
+          : undefined`,
+      ),
+    );
+    check(search.marks > 0, name, '검색', search);
+    const copied = await evaluate<string>(
+      target,
+      `document.getElementById('copy').click();
+       new Promise((done) => setTimeout(() => done(document.getElementById('copy').textContent), 700))`,
+    );
+    check(copied === '복사함', name, copied);
     const { data } = await command<{ data: string }>(target, 'Page.captureScreenshot', { format: 'png' });
     writeFileSync(join('smoke-out', `${name}.png`), Buffer.from(data, 'base64'));
     check(state.state === 'complete' && state.pages === String(pages), name, state);

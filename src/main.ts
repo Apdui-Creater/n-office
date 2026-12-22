@@ -1,3 +1,4 @@
+import { Content } from './content.ts';
 import { button, element } from './dom.ts';
 import { openDocument } from './engines/index.ts';
 import type { Limit } from './engines/types.ts';
@@ -13,6 +14,7 @@ import {
   type ViewState,
 } from './platform.ts';
 import { showRecent } from './recent.ts';
+import { Side } from './side.ts';
 import { PageView } from './viewer.ts';
 
 const SAVE_DELAY = 500;
@@ -23,10 +25,12 @@ const pageInput = $<HTMLInputElement>('page');
 const status = $('status');
 
 let view: PageView | undefined;
+let side: Side | undefined;
+let content: Content | undefined;
 
 function show(part: 'start' | 'message' | 'pages'): void {
   for (const id of ['start', 'message', 'pages']) $(id).hidden = id !== part;
-  $('page-box').hidden = $('zoom-box').hidden = part !== 'pages';
+  $('page-box').hidden = $('zoom-box').hidden = $('tool-box').hidden = part !== 'pages';
   if (part === 'start') void showRecent($('recent'));
 }
 
@@ -75,10 +79,13 @@ class ViewMemory {
   /** 아직 불러오지 않아 기다리는 쪽 */
   private waiting: number | undefined;
   private view: PageView;
+  private side: Side;
 
-  constructor(view: PageView, saved: ViewState | null) {
+  constructor(view: PageView, side: Side, saved: ViewState | null) {
     this.view = view;
+    this.side = side;
     if (!saved) return;
+    if (saved.pane) side.show(saved.pane);
     if (saved.fit) view.setFit(saved.fit);
     else view.setScale(saved.scale);
     if (saved.page > 0) this.waiting = saved.page;
@@ -103,12 +110,8 @@ class ViewMemory {
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => {
       const { current: page, scale, fit } = this.view;
-      saveView({ page, scale, fit }).catch(console.error);
+      saveView({ page, scale, fit, pane: this.side.pane }).catch(console.error);
     }, SAVE_DELAY);
-  }
-
-  stop(): void {
-    clearTimeout(this.timer);
   }
 }
 
@@ -140,23 +143,32 @@ async function load(): Promise<void> {
     if (signal.aborted) return engine.close();
     show('pages');
     const current = (view = new PageView(scroller, $('pages'), engine));
-    const memory = new ViewMemory(current, saved);
+    const words = (content = new Content(engine));
+    const panel = (side = new Side($('side'), current, engine, words));
+    const memory = new ViewMemory(current, panel, saved);
     let firstPage = '';
 
     const refresh = () => {
       if (document.activeElement !== pageInput) pageInput.value = String(current.current + 1);
       $('page-count').textContent = engine.complete ? String(current.pageCount) : `${current.pageCount}…`;
       $('zoom').textContent = `${Math.round(current.scale * 100)}%`;
+      panel.update();
       memory.changed();
     };
     const report = (error?: unknown) => {
+      words.cut = error !== undefined;
       current.addPages();
+      panel.pagesAdded();
       memory.arrive(engine.complete || error !== undefined);
       const notes = [error ? '뒤쪽 일부를 불러오지 못했습니다' : '', memory.notice, firstPage].filter(Boolean);
       status.replaceChildren(...engine.limits.map(limitItem), ...notes.map((note) => element('span', {}, note)));
       document.body.dataset.state = error ? 'partial' : engine.complete ? 'complete' : 'loading';
     };
     current.onChange = refresh;
+    panel.onChange = () => {
+      $('side-toggle').ariaPressed = String(!!panel.pane);
+      memory.changed();
+    };
     current.onFirstDraw = () => {
       firstPage = `첫 쪽 ${((performance.now() - started) / 1000).toFixed(1)}초`;
       report();
@@ -180,11 +192,29 @@ async function load(): Promise<void> {
   }
 }
 
+/** 결과를 단추에 잠깐 보여 준다. 상태 줄은 문서 안내에 쓰고 있다. */
+async function copyPage(): Promise<void> {
+  if (!view || !content) return;
+  const { text } = await content.textOf(view.current);
+  let label = '글자 없음';
+  if (text.trim()) {
+    label = await navigator.clipboard.writeText(text).then(
+      () => '복사함',
+      (error) => (console.error(error), '복사 실패'),
+    );
+  }
+  $('copy').textContent = label;
+  setTimeout(() => ($('copy').textContent = '글 복사'), 1500);
+}
+
 $('open').onclick = $('open-big').onclick = () => void pickFiles();
 $('zoom-in').onclick = () => view?.setScale(view.scale * 1.1);
 $('zoom-out').onclick = () => view?.setScale(view.scale / 1.1);
 $('fit-width').onclick = () => view?.setFit('width');
 $('fit-page').onclick = () => view?.setFit('page');
+$('side-toggle').onclick = () => side?.toggle();
+$('search-open').onclick = () => side?.open('search');
+$('copy').onclick = () => void copyPage();
 pageInput.onchange = () => {
   const page = Number.parseInt(pageInput.value, 10);
   if (page > 0) view?.goTo(page - 1);
@@ -207,7 +237,23 @@ window.addEventListener('keydown', (event) => {
     void pickFiles();
     return;
   }
-  if (!view || event.target === pageInput) return;
+  if (!view || !side) return;
+  if (event.ctrlKey && event.key.toLowerCase() === 'f') {
+    event.preventDefault();
+    side.open('search');
+    return;
+  }
+  if (event.key === 'F3') {
+    event.preventDefault();
+    side.search.step(event.shiftKey ? -1 : 1);
+    return;
+  }
+  if (event.key === 'Escape' && side.pane) {
+    side.close();
+    scroller.focus();
+    return;
+  }
+  if (event.target instanceof HTMLInputElement) return;
   const moves: Record<string, () => void> = {
     PageDown: () => view!.goTo(view!.current + 1),
     PageUp: () => view!.goTo(view!.current - 1),

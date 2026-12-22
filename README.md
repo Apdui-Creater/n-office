@@ -10,13 +10,14 @@
 - `src/engines/` 형식별 엔진. 모두 `types.ts` 의 공통 규칙을 따릅니다.
 - `src/engines/hwp-check.ts` 한글 엔진이 글을 겹치거나 빠뜨린 쪽을 찾습니다.
 - `src-tauri/src/recent.rs` 최근 문서와 보던 쪽, 확대율을 저장합니다. 문서 내용은 저장하지 않습니다.
+- `src/side.ts` 왼쪽 칸(목차, 쪽 미리보기, 검색). `content.ts` 가 읽은 글을 `search.ts` 와 `outline.ts` 가 씁니다.
 - `src/viewer.ts` 쪽을 이어 보여 주는 화면. 보이는 쪽만 그립니다.
 
 ## 개발
 
 ```
 npm ci
-npm test                # 형식 구분, 한글 쪽 검사 시험
+npm test                # 형식 구분, 한글 쪽 검사, 검색, 목차 시험
 npx tauri dev           # 실행
 npx tauri build         # 설치 파일
 ```

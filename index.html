@@ -18,8 +18,15 @@
         <button id="fit-width" type="button">폭 맞춤</button>
         <button id="fit-page" type="button">쪽 맞춤</button>
       </span>
+      <span id="tool-box" hidden>
+        <button id="side-toggle" type="button">탐색</button>
+        <button id="search-open" type="button" title="문서 안 검색 (Ctrl+F)">검색</button>
+        <button id="copy" type="button" title="지금 보는 쪽의 글을 복사합니다">글 복사</button>
+      </span>
       <span id="status" role="status"></span>
     </header>
+    <div id="body">
+    <aside id="side" aria-label="탐색" hidden></aside>
     <main id="view" tabindex="0">
       <section id="start" hidden>
         <h1>N-office</h1>
@@ -31,6 +38,7 @@
       <section id="message" hidden></section>
       <div id="pages" hidden></div>
     </main>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

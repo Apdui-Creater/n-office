@@ -1,17 +1,24 @@
+import { element } from './dom.ts';
+import type { Box } from './engines/text.ts';
 import type { Engine } from './engines/types.ts';
+import { LazyPages } from './lazy.ts';
 
 const MIN_SCALE = 0.25;
 const MAX_SCALE = 4;
 const GAP = 16;
+
+export interface Mark {
+  box: Box;
+  /** 지금 보고 있는 결과 */
+  strong: boolean;
+}
 
 export type Fit = 'width' | 'page' | undefined;
 
 /** 쪽을 위아래로 이어 보여 주고, 보이는 쪽과 그 이웃만 그린다. */
 export class PageView {
   private hosts: HTMLElement[] = [];
-  /** 그렸거나 그리는 중인 쪽. 값은 그 쪽을 치우는 함수다. */
-  private drawn = new Map<number, () => void>();
-  private observer: IntersectionObserver;
+  private pages: LazyPages;
   private resize: ResizeObserver;
   /** 창 크기에 맞추는 중이면 그 방식, 직접 고른 확대율이면 undefined */
   fit: Fit = 'width';
@@ -19,6 +26,8 @@ export class PageView {
   onChange?: () => void;
   /** 처음으로 한 쪽을 다 그렸을 때 한 번 불린다. */
   onFirstDraw?: () => void;
+  /** 쪽 위에 표시할 자리 */
+  marksOn?: (page: number) => Promise<Mark[]>;
 
   private scroller: HTMLElement;
   private list: HTMLElement;
@@ -29,10 +38,12 @@ export class PageView {
     this.list = list;
     this.engine = engine;
     list.replaceChildren();
-    this.observer = new IntersectionObserver((entries) => this.update(entries), {
-      root: scroller,
-      rootMargin: '100% 0px',
-    });
+    this.pages = new LazyPages(engine, scroller, () => this.scale);
+    this.pages.onDraw = (page) => {
+      void this.paintMarks(page);
+      this.onFirstDraw?.();
+      this.onFirstDraw = undefined;
+    };
     this.resize = new ResizeObserver(() => this.fit && this.setFit(this.fit));
     this.addPages();
     this.setFit('width');
@@ -63,12 +74,10 @@ export class PageView {
   addPages(): void {
     const added = document.createDocumentFragment();
     for (let i = this.hosts.length; i < this.engine.pages.length; i++) {
-      const host = document.createElement('div');
-      host.className = 'page';
-      host.dataset.page = String(i);
+      const host = element('div', { className: 'page' });
       this.hosts.push(host);
       this.applySize(i);
-      this.observer.observe(host);
+      this.pages.add(host);
       added.append(host);
     }
     this.list.append(added);
@@ -80,6 +89,24 @@ export class PageView {
     const index = Math.min(this.hosts.length - 1, Math.max(0, page));
     this.scroller.scrollTop = this.hosts[index].offsetTop - GAP / 2;
     this.onChange?.();
+  }
+
+  /** 쪽 안의 자리가 화면 위쪽 3분의 1쯤에 오게 한다. 이미 보이면 움직이지 않는다. */
+  reveal(page: number, box: Box): void {
+    const { scrollTop, clientHeight, scrollLeft, clientWidth } = this.scroller;
+    const host = this.hosts[page];
+    const top = host.offsetTop + box.y * this.scale;
+    if (top < scrollTop || top + box.h * this.scale > scrollTop + clientHeight) {
+      this.scroller.scrollTop = top - clientHeight / 3;
+    }
+    const left = host.offsetLeft + box.x * this.scale;
+    if (left < scrollLeft || left + box.w * this.scale > scrollLeft + clientWidth) this.scroller.scrollLeft = left - GAP;
+    this.onChange?.();
+  }
+
+  /** 표시할 자리가 바뀌었을 때 부른다. */
+  refreshMarks(): void {
+    for (const page of this.pages.drawn) void this.paintMarks(page);
   }
 
   setFit(fit: Exclude<Fit, undefined>): void {
@@ -98,23 +125,12 @@ export class PageView {
     const anchor = this.hosts[this.current];
     const offset = (this.scroller.scrollTop - anchor.offsetTop) / this.scale;
     this.scale = next;
-    for (const page of [...this.drawn.keys()]) this.release(page);
+    this.pages.releaseAll();
     this.hosts.forEach((_, i) => this.applySize(i));
     this.scroller.scrollTop = anchor.offsetTop + offset * next;
     this.center();
-    // 크기만 바뀌고 보이는 상태가 그대로면 관찰자가 다시 알리지 않으므로 새로 관찰한다.
-    this.observer.disconnect();
-    for (const host of this.hosts) this.observer.observe(host);
+    this.pages.watch();
     this.onChange?.();
-  }
-
-  close(): void {
-    this.observer.disconnect();
-    this.resize.disconnect();
-    this.scroller.removeEventListener('scroll', this.scrolled);
-    for (const page of [...this.drawn.keys()]) this.release(page);
-    this.list.replaceChildren();
-    this.engine.close();
   }
 
   /** 가로 쪽이 섞여 창보다 넓어지면 가운데를 보여 준다. */
@@ -129,43 +145,22 @@ export class PageView {
     style.height = `${height * this.scale}px`;
   }
 
-  private update(entries: IntersectionObserverEntry[]): void {
-    for (const { target, isIntersecting } of entries) {
-      const page = Number((target as HTMLElement).dataset.page);
-      if (!isIntersecting) this.release(page);
-      else if (!this.drawn.has(page)) void this.draw(page);
+  private async paintMarks(page: number): Promise<void> {
+    const marks = (await this.marksOn?.(page)) ?? [];
+    const host = this.hosts[page];
+    host.querySelector(':scope > .marks')?.remove();
+    if (!marks.length || !this.pages.drawn.includes(page)) return;
+    const { width, height } = this.engine.pages[page];
+    const layer = element('div', { className: 'marks' });
+    for (const { box, strong } of marks) {
+      const mark = element('div', { className: strong ? 'mark strong' : 'mark' });
+      // 비율로 두면 확대율이 바뀌어도 그대로 맞는다.
+      mark.style.left = `${(box.x / width) * 100}%`;
+      mark.style.top = `${(box.y / height) * 100}%`;
+      mark.style.width = `${(box.w / width) * 100}%`;
+      mark.style.height = `${(box.h / height) * 100}%`;
+      layer.append(mark);
     }
-  }
-
-  private release(page: number): void {
-    this.drawn.get(page)?.();
-    this.drawn.delete(page);
-  }
-
-  private async draw(page: number): Promise<void> {
-    // 다 그리기 전에 치우라는 요청이 오면 표시만 해 두었다가 끝난 뒤 바로 치운다.
-    let cancelled = false;
-    const cancel = () => (cancelled = true);
-    this.drawn.set(page, cancel);
-    const host = document.createElement('div');
-    host.style.cssText = 'width:100%;height:100%';
-    try {
-      const dispose = await this.engine.render(page, host, this.scale);
-      if (cancelled) return dispose();
-      this.hosts[page].replaceChildren(host);
-      this.drawn.set(page, () => {
-        dispose();
-        this.hosts[page].replaceChildren();
-      });
-      this.onFirstDraw?.();
-      this.onFirstDraw = undefined;
-    } catch (error) {
-      console.error(error);
-      if (cancelled) return;
-      const note = document.createElement('p');
-      note.className = 'page-error';
-      note.textContent = '이 쪽을 표시하지 못했습니다.';
-      this.hosts[page].replaceChildren(note);
-    }
+    host.append(layer);
   }
 }

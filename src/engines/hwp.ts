@@ -1,8 +1,10 @@
 import { damaged, locked } from '../errors.ts';
-import type { HwpReply, HwpRequest } from './hwp.worker.ts';
+import type { Heading } from '../outline.ts';
+import type { HwpReply, HwpRequest, HwpResult } from './hwp.worker.ts';
+import { PieceText, type Piece } from './text.ts';
 import type { Engine, Limit, PageSize } from './types.ts';
 
-type Pending = { resolve: (bitmap?: ImageBitmap) => void; reject: (error: Error) => void };
+type Pending = { resolve: (result: HwpResult) => void; reject: (error: Error) => void };
 type WithoutId<T> = T extends { id: number } ? Omit<T, 'id'> : never;
 
 /** 한글 문서. 문서마다 작업자를 하나씩 띄워, 한 문서가 멈춰도 다른 창에 영향이 없다. */
@@ -15,7 +17,7 @@ export async function openHwp(data: ArrayBuffer, signal: AbortSignal): Promise<E
   let nextId = 0;
 
   const call = (request: WithoutId<HwpRequest>, transfer: Transferable[] = []) =>
-    new Promise<ImageBitmap | undefined>((resolve, reject) => {
+    new Promise<HwpResult>((resolve, reject) => {
       const id = nextId++;
       pending.set(id, { resolve, reject });
       worker.postMessage({ ...request, id }, transfer);
@@ -34,7 +36,7 @@ export async function openHwp(data: ArrayBuffer, signal: AbortSignal): Promise<E
       return complete;
     },
     async render(page, host, scale) {
-      const bitmap = (await call({ op: 'render', page, scale: scale * devicePixelRatio }))!;
+      const bitmap = (await call({ op: 'render', page, scale: scale * devicePixelRatio })) as ImageBitmap;
       const canvas = document.createElement('canvas');
       canvas.width = bitmap.width;
       canvas.height = bitmap.height;
@@ -42,6 +44,8 @@ export async function openHwp(data: ArrayBuffer, signal: AbortSignal): Promise<E
       host.replaceChildren(canvas);
       return () => host.replaceChildren();
     },
+    text: async (page) => new PieceText((await call({ op: 'text', page })) as Piece[]),
+    outline: async () => (await call({ op: 'outline' })) as Heading[],
     close: () => worker.terminate(),
   };
 
@@ -67,7 +71,7 @@ export async function openHwp(data: ArrayBuffer, signal: AbortSignal): Promise<E
       }
       engine.onProgress?.();
     } else if (reply.kind === 'done') {
-      pending.get(reply.id)?.resolve(reply.bitmap);
+      pending.get(reply.id)?.resolve(reply.result);
       pending.delete(reply.id);
     } else if (reply.id === undefined) {
       failAll(new Error(reply.message));

@@ -1,11 +1,64 @@
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import type { Heading } from '../outline.ts';
+import { PieceText, type Piece } from './text.ts';
 import type { Engine, OpenOptions, PageSize } from './types.ts';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 /** PDF 의 1pt 는 1/72인치, 화면의 1px 는 1/96인치다. */
 const PX_PER_PT = 96 / 72;
+
+type Page = Awaited<ReturnType<pdfjs.PDFDocumentProxy['getPage']>>;
+
+const ruler = document.createElement('canvas').getContext('2d')!;
+
+/** PDF 는 조각의 전체 폭만 알려 준다. 비슷한 글꼴로 잰 글자 폭의 비율대로 나눈다. */
+function edgesOf(text: string, width: number, fontFamily: string): number[] {
+  ruler.font = `100px ${fontFamily}`;
+  const edges = Array.from({ length: text.length + 1 }, (_, i) => ruler.measureText(text.slice(0, i)).width);
+  const total = edges[text.length] || 1;
+  return edges.map((edge) => (edge / total) * width);
+}
+
+async function textOf(page: Page): Promise<PieceText> {
+  const { items, styles } = await page.getTextContent();
+  const { transform } = page.getViewport({ scale: PX_PER_PT });
+  const pieces: Piece[] = [];
+  let starts = true;
+  for (const item of items) {
+    if (!('str' in item)) continue;
+    if (item.str) {
+      const [a, b, , , x, y] = pdfjs.Util.transform(transform, item.transform);
+      const { ascent, fontFamily } = styles[item.fontName];
+      const h = item.height * PX_PER_PT || Math.hypot(a, b);
+      const w = item.width * PX_PER_PT;
+      pieces.push({ text: item.str, x, y: y - h * (ascent || 0.85), w, h, edges: edgesOf(item.str, w, fontFamily), starts });
+      starts = false;
+    }
+    // PDF 에는 문단이 없어 줄마다 나눈다.
+    if (item.hasEOL) starts = true;
+  }
+  return new PieceText(pieces);
+}
+
+type PdfOutline = Awaited<ReturnType<pdfjs.PDFDocumentProxy['getOutline']>>;
+
+async function outlineOf(doc: pdfjs.PDFDocumentProxy): Promise<Heading[]> {
+  const headings: Heading[] = [];
+  const add = async (items: PdfOutline, level: number): Promise<void> => {
+    for (const { title, dest, items: children } of items ?? []) {
+      const target = typeof dest === 'string' ? await doc.getDestination(dest) : dest;
+      const page = target?.[0];
+      // 가리키는 쪽이 없는 항목은 건너뛰되 아래 항목은 남긴다.
+      const index = typeof page === 'number' ? page : page ? await doc.getPageIndex(page).catch(() => -1) : -1;
+      if (index >= 0) headings.push({ title, level, page: index });
+      await add(children, level + 1);
+    }
+  };
+  await add(await doc.getOutline(), 0);
+  return headings;
+}
 
 export async function openPdf(data: ArrayBuffer, { signal, askPassword }: OpenOptions): Promise<Engine> {
   const task = pdfjs.getDocument({
@@ -46,6 +99,8 @@ export async function openPdf(data: ArrayBuffer, { signal, askPassword }: OpenOp
         page.cleanup();
       };
     },
+    text: async (index) => textOf(await doc.getPage(index + 1)),
+    outline: () => outlineOf(doc),
     close() {
       closed = true;
       void task.destroy();
