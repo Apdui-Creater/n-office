@@ -268,7 +268,7 @@ export interface FileDates {
 export const fileDates = (ids: number[]): Promise<FileDates[]> => invoke('file_dates', { ids });
 /** 확장자는 두고 이름만 바꾼다. 하나라도 안 되면 모두 그대로 두고 까닭을 던진다. */
 export const renameFiles = (changes: [id: number, stem: string][]): Promise<[id: number, name: string][]> => invoke('rename_files', { changes });
-export const undoRename = (): Promise<[id: number, name: string][]> => invoke('undo_rename');
+export const undoRename = (): Promise<{ names: [id: number, name: string][]; count: number }> => invoke('undo_rename');
 export const showSaved = (): Promise<void> => invoke('show_saved');
 
 /** 고르거나 끌어다 놓아 도구에 더해진 사진 */

@@ -35,9 +35,10 @@ export async function openSource(data: ArrayBuffer, name: string, password: stri
 
 /**
  * 고른 쪽만 그 순서대로 담은 새 PDF 를 만든다. 쪽의 내용은 다시 그리지 않고 그대로 옮긴다.
+ * `last` 는 다 모은 문서를 저장하기 바로 앞에 부른다.
  * 빼기로 한 쪽은 링크나 양식을 거쳐서도 새 파일에 들어가지 않는다.
  */
-export async function assemble(sources: Source[], pages: PageRef[]): Promise<{ data: Uint8Array<ArrayBuffer>; losses: Loss[] }> {
+export async function assemble(sources: Source[], pages: PageRef[], last?: (target: PDFDocument) => Promise<void>): Promise<{ data: Uint8Array<ArrayBuffer>; losses: Loss[] }> {
   const target = await PDFDocument.create();
   target.setProducer('N-Vkit');
   target.setCreator('N-Vkit');
@@ -62,6 +63,7 @@ export async function assemble(sources: Source[], pages: PageRef[]): Promise<{ d
   }
   writeBookmarks(target, bookmarks);
   if (parts.size === 1) keepTitle(sources[used[0]].doc, target);
+  await last?.(target);
   const saved = await target.save({ addDefaultPage: false, updateFieldAppearances: false });
   return { data: saved as Uint8Array<ArrayBuffer>, losses: [...losses] };
 }

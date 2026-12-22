@@ -361,6 +361,11 @@ fn suffix(tool: &str) -> Option<&'static str> {
         "album" => "사진모음",
         "split" => "나눔",
         "image" => "그림",
+        "pad" => "여백",
+        "join" => "이어붙임",
+        "number" => "쪽번호",
+        "trim" => "여백자르기",
+        "steps" => "처리",
         _ => return None,
     })
 }
@@ -471,15 +476,28 @@ pub fn file_dates(window: WebviewWindow, benches: State<Benches>, ids: Vec<usize
         .collect()
 }
 
+/// 열어 둔 창은 옛 이름으로 노트를 저장하므로, 닫은 뒤에 바꾸게 한다.
+fn refuse_open(documents: &Documents, path: &Path) -> Result<(), String> {
+    match documents.window_showing(path) {
+        Some(_) => Err(format!("{}은(는) N-Vkit에서 열려 있습니다. 그 창을 먼저 닫아 주세요", name(path))),
+        None => Ok(()),
+    }
+}
+
+#[derive(Serialize)]
+pub struct Undone {
+    names: Vec<(usize, String)>,
+    /// 되돌린 파일 수. 목록에서 뺀 파일도 센다.
+    count: usize,
+}
+
 /// 확장자는 두고 이름만 바꾼다. 바뀐 번호와 이름을 돌려준다.
 #[tauri::command(async)]
 pub fn rename_files(app: AppHandle, window: WebviewWindow, documents: State<Documents>, benches: State<Benches>, changes: Vec<(usize, String)>) -> Result<Vec<(usize, String)>, String> {
     let mut plan = Vec::new();
     for (id, stem) in &changes {
         let from = benches.file(window.label(), *id).ok_or(NO_DOCUMENT)?;
-        if documents.window_showing(&from).is_some() {
-            return Err(format!("{}은(는) N-Vkit에서 열려 있습니다. 그 창을 먼저 닫아 주세요", name(&from)));
-        }
+        refuse_open(&documents, &from)?;
         plan.push((from.clone(), rename::target(&from, stem)?));
     }
     let done = rename::run(plan)?;
@@ -490,11 +508,15 @@ pub fn rename_files(app: AppHandle, window: WebviewWindow, documents: State<Docu
 
 /// 마지막으로 바꾼 이름을 되돌린다.
 #[tauri::command(async)]
-pub fn undo_rename(app: AppHandle, window: WebviewWindow, benches: State<Benches>) -> Result<Vec<(usize, String)>, String> {
+pub fn undo_rename(app: AppHandle, window: WebviewWindow, documents: State<Documents>, benches: State<Benches>) -> Result<Undone, String> {
     let done = benches.0.lock().unwrap().get(window.label()).map(|bench| bench.renamed.clone()).unwrap_or_default();
-    let changed = follow(&app, window.label(), &rename::undo(&done)?);
+    for (_, now) in rename::moves(&done) {
+        refuse_open(&documents, &now)?;
+    }
+    let back = rename::undo(&done)?;
+    let names = follow(&app, window.label(), &back);
     benches.set_renamed(window.label(), Steps::new());
-    Ok(changed)
+    Ok(Undone { names, count: rename::moves(&back).len() })
 }
 
 /// 노트와 최근 문서와 색인이 새 이름을 따라가게 한다. 경로로 찾으므로, 그대로 두면 이름을 넘겨받은 다른 문서에 붙는다.

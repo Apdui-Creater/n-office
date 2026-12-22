@@ -1,0 +1,137 @@
+import {
+  concatTransformationMatrix, drawObject, PDFDocument, PDFPage, popGraphicsState, pushGraphicsState, setGraphicsState, StandardFonts,
+  beginText, endText, rgb, setFillingColor, setFontAndSize, setTextMatrix, showText,
+  type PDFOperator,
+} from '@cantoo/pdf-lib';
+import { markSpots, type Rect, type Size } from '../images/edit.ts';
+import { shrink, type Encode, type Level } from './shrink.ts';
+
+/** 워터마크. 글도 그림으로 만들어 넣으므로 어느 글꼴이든 쓸 수 있다. */
+export interface Stamp {
+  png: ArrayBuffer;
+  /** 쪽의 짧은 변에 대한 크기 */
+  width: number;
+  height: number;
+  /** 0~1 */
+  opacity: number;
+  /** 3×3 칸에서의 자리. tile 이면 전체에 되풀이한다. */
+  place: number | 'tile';
+}
+
+export interface Numbers {
+  /** 쪽마다 적을 글. 빈 글이면 적지 않는다. */
+  texts: string[];
+  /** 3×3 칸에서의 자리 */
+  place: number;
+  /** pt */
+  size: number;
+}
+
+/** 모은 쪽에 마지막으로 할 일. 압축, 여백 자르기, 워터마크, 쪽 번호 차례로 한다. */
+export interface Finish {
+  /** 쪽마다 남길 자리. 보이는 방향에서의 비율이다. */
+  trims?: (Rect | undefined)[];
+  stamp?: Stamp;
+  numbers?: Numbers;
+  compress?: Level;
+}
+
+type Matrix = [number, number, number, number, number, number];
+
+const MM = 72 / 25.4;
+/** 쪽 번호와 용지 끝 사이 */
+const EDGE = 9 * MM;
+
+/** 보이는 쪽의 크기와, 보이는 쪽의 왼쪽 아래를 0으로 한 자리를 쪽 안의 자리로 옮기는 셈 */
+export function view(page: PDFPage): Size & { matrix: Matrix } {
+  const media = page.getMediaBox();
+  const crop = page.getCropBox();
+  // 용지 밖으로 나간 자르기 상자는 뷰어가 용지 안으로 줄여 본다.
+  const x = Math.max(media.x, crop.x);
+  const y = Math.max(media.y, crop.y);
+  const w = Math.min(media.x + media.width, crop.x + crop.width) - x;
+  const h = Math.min(media.y + media.height, crop.y + crop.height) - y;
+  switch (((page.getRotation().angle % 360) + 360) % 360) {
+    case 90:
+      return { width: h, height: w, matrix: [0, 1, -1, 0, x + w, y] };
+    case 180:
+      return { width: w, height: h, matrix: [-1, 0, 0, -1, x + w, y + h] };
+    case 270:
+      return { width: h, height: w, matrix: [0, -1, 1, 0, x, y + h] };
+    default:
+      return { width: w, height: h, matrix: [1, 0, 0, 1, x, y] };
+  }
+}
+
+/** 보이는 쪽에서 글 한 줄의 왼쪽 위 자리. 화면의 작은 그림도 같은 셈을 쓴다. */
+export function numberSpot(place: number, page: Size, text: Size): { x: number; y: number } {
+  const edge = Math.min(EDGE, page.width / 8, page.height / 8);
+  const along = (step: number, room: number, own: number) => [edge, (room - own) / 2, room - own - edge][step];
+  return { x: along(place % 3, page.width, text.width), y: along(Math.floor(place / 3), page.height, text.height) };
+}
+
+/** 보이는 쪽에서 워터마크가 놓일 자리 */
+export function stampSpots({ width, height, place }: Pick<Stamp, 'width' | 'height' | 'place'>, page: Size): Rect[] {
+  const short = Math.min(page.width, page.height);
+  const [w, h] = [width * short, height * short];
+  return markSpots(place, page, { width: w, height: h }).map(({ x, y }) => ({ x, y, w, h }));
+}
+
+export async function finish(doc: PDFDocument, { trims, stamp, numbers, compress }: Finish, encode?: Encode): Promise<void> {
+  // 새로 얹는 것까지 줄이지 않도록 먼저 한다.
+  if (compress && encode) await shrink(doc.context, compress, encode);
+  const pages = doc.getPages();
+  for (const [i, page] of pages.entries()) if (trims?.[i]) trim(page, trims[i]);
+  if (stamp) await drawStamp(doc, pages, stamp);
+  if (numbers) await drawNumbers(doc, pages, numbers);
+}
+
+function trim(page: PDFPage, { x, y, w, h }: Rect): void {
+  const { width, height, matrix: [a, b, c, d, e, f] } = view(page);
+  const place = (u: number, v: number) => [a * u + c * v + e, b * u + d * v + f];
+  const [x1, y1] = place(x * width, (1 - y - h) * height);
+  const [x2, y2] = place((x + w) * width, (1 - y) * height);
+  page.setCropBox(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
+}
+
+/** 앞 내용이 바꿔 둔 상태에 흔들리지 않도록 그 내용은 pdf-lib 가 따로 감싼다. */
+function draw(page: PDFPage, matrix: Matrix, operators: PDFOperator[]): void {
+  page.pushOperators(pushGraphicsState(), concatTransformationMatrix(...matrix), ...operators, popGraphicsState());
+}
+
+async function drawStamp(doc: PDFDocument, pages: PDFPage[], stamp: Stamp): Promise<void> {
+  const image = await doc.embedPng(stamp.png);
+  const state = doc.context.register(doc.context.obj({ Type: 'ExtGState', ca: stamp.opacity, CA: stamp.opacity }));
+  for (const page of pages) {
+    const { matrix, ...size } = view(page);
+    const name = page.node.newXObject('Stamp', image.ref);
+    draw(page, matrix, [
+      setGraphicsState(page.node.newExtGState('Stamp', state)),
+      ...stampSpots(stamp, size).flatMap(({ x, y, w, h }) => [
+        pushGraphicsState(),
+        concatTransformationMatrix(w, 0, 0, h, x, size.height - y - h),
+        drawObject(name),
+        popGraphicsState(),
+      ]),
+    ]);
+  }
+}
+
+async function drawNumbers(doc: PDFDocument, pages: PDFPage[], { texts, place, size }: Numbers): Promise<void> {
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  for (const [i, page] of pages.entries()) {
+    const text = texts[i];
+    if (!text) continue;
+    const { matrix, ...room } = view(page);
+    const { x, y } = numberSpot(place, room, { width: font.widthOfTextAtSize(text, size), height: size });
+    draw(page, matrix, [
+      beginText(),
+      setFillingColor(rgb(0.2, 0.2, 0.2)),
+      setFontAndSize(page.node.newFontDictionary('Number', font.ref), size),
+      // 글자는 밑줄 자리에서 시작한다.
+      setTextMatrix(1, 0, 0, 1, x, room.height - y - size * 0.8),
+      showText(font.encodeText(text)),
+      endText(),
+    ]);
+  }
+}

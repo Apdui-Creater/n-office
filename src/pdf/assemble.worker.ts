@@ -1,5 +1,7 @@
 import type { Paper } from './paper.ts';
-import { photoPdf, type PhotoPage } from './photos.ts';
+import { photoPdf, withoutInfo, type PhotoPage } from './photos.ts';
+import { finish, type Finish } from './finish.ts';
+import type { Encode } from './shrink.ts';
 import { assemble, openSource, type Loss, type PageRef, type Source } from './assemble.ts';
 
 export interface SourceFile {
@@ -13,7 +15,7 @@ export interface SourceFile {
   paper: Paper;
 }
 
-export type Job = { open: SourceFile } | { make: PageRef[] };
+export type Job = { open: SourceFile } | { make: PageRef[]; finish?: Finish };
 export type Answer = { opened: true } | { data: ArrayBuffer; losses: Loss[] } | { problem: string };
 
 /** 번호는 화면이 정한 파일 번호다. */
@@ -31,9 +33,24 @@ async function run(job: Job): Promise<Answer> {
     if (sources[id].doc.getPageCount() !== pages) return { problem: `${name}: 쪽 수가 맞지 않습니다. 파일을 빼고 다시 추가해 주세요` };
     return { opened: true };
   }
-  const { data, losses } = await assemble(sources, job.make);
+  const { data, losses } = await assemble(sources, job.make, job.finish && ((target) => finish(target, job.finish!, encode)));
   return { data: data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength), losses };
 }
+
+/** 색은 문서에 적힌 규칙으로 읽으므로 여기서는 값을 바꾸지 않는다. */
+const encode: Encode = async (pixels, side, quality) => {
+  // 문서는 사진에 적힌 방향을 보지 않는다. 그 표시를 떼어 브라우저도 돌리지 않게 한다.
+  const source = 'jpg' in pixels ? new Blob([withoutInfo(pixels.jpg) as Uint8Array<ArrayBuffer>]) : new ImageData(pixels.rgba, pixels.width, pixels.height);
+  const image = await createImageBitmap(source, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  const scale = Math.min(1, side / Math.max(image.width, image.height));
+  const canvas = new OffscreenCanvas(Math.max(1, Math.round(image.width * scale)), Math.max(1, Math.round(image.height * scale)));
+  const pen = canvas.getContext('2d')!;
+  pen.imageSmoothingQuality = 'high';
+  pen.drawImage(image, 0, 0, canvas.width, canvas.height);
+  image.close();
+  const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality });
+  return { data: new Uint8Array(await blob.arrayBuffer()), width: canvas.width, height: canvas.height };
+};
 
 self.onmessage = async ({ data }: MessageEvent<Job>) => {
   const answer = await run(data).catch((error): Answer => (console.error(error), { problem: 'PDF를 만들지 못했습니다' }));

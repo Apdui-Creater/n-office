@@ -1,4 +1,5 @@
 import type { PageRef } from './assemble.ts';
+import type { Finish } from './finish.ts';
 import type { Answer, Job, SourceFile } from './assemble.worker.ts';
 
 /** 새 PDF 를 만드는 일꾼. 저장할 때마다 새로 두고, 끝나면 버려 기억 공간을 돌려준다. */
@@ -16,8 +17,8 @@ export class Builder {
     if ('problem' in answer) throw new Error(answer.problem);
   }
 
-  async make(pages: PageRef[]): Promise<Extract<Answer, { data: ArrayBuffer }>> {
-    const answer = await this.ask({ make: pages });
+  async make(pages: PageRef[], finish?: Finish): Promise<Extract<Answer, { data: ArrayBuffer }>> {
+    const answer = await this.ask({ make: pages, finish });
     if ('data' in answer) return answer;
     throw new Error('problem' in answer ? answer.problem : '');
   }

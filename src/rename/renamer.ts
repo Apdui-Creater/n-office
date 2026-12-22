@@ -196,7 +196,13 @@ export class Renamer {
   private async undo(): Promise<void> {
     const { last, renamed } = this;
     if (!last) return;
-    await this.work(undoRename, (count) => {
+    let count = 0;
+    const act = async () => {
+      const undone = await undoRename();
+      count = undone.count;
+      return undone.names;
+    };
+    await this.work(act, () => {
       this.options = last;
       this.last = undefined;
       const lost = renamed - count;
@@ -204,7 +210,7 @@ export class Renamer {
     });
   }
 
-  private async work(act: () => Promise<[number, string][]>, done: (count: number) => void): Promise<void> {
+  private async work(act: () => Promise<[number, string][]>, done: () => void): Promise<void> {
     if (this.busy) return;
     const { turn } = this;
     this.busy = true;
@@ -216,7 +222,7 @@ export class Renamer {
       if (turn !== this.turn) return;
       for (const entry of this.entries) entry.name = names.get(entry.id) ?? entry.name;
       for (const { row, folder, name } of this.entries) row.title = `${folder}\\${name}`;
-      done(names.size);
+      done();
       this.drawPanel();
     } catch (error) {
       if (turn !== this.turn) return;
