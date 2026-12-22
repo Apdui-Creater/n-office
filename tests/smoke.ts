@@ -242,6 +242,9 @@ try {
 
   run([files[2]]);
   const slides = await windowOf('elements.pptx ');
+  // 칸을 열어 둔 설정은 곧바로 껐을 때 남지 않을 수 있어, 닫혀 있으면 연다.
+  await until('문서 열기', async () => (await evaluate<boolean>(slides, `document.body.dataset.state === 'complete'`)) || undefined);
+  await evaluate(slides, `document.getElementById('notes').hidden && document.getElementById('notes-toggle').click()`);
   const note = await until('남은 노트', async () => {
     await evaluate(slides, `document.getElementById('page').value = '1'; document.getElementById('page').dispatchEvent(new Event('change'))`);
     return (await evaluate<string>(slides, `document.querySelector('#notes textarea').value`)) || undefined;
