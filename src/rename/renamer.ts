@@ -7,6 +7,8 @@ import { plan, sorted, startOptions, type Item, type Options, type Plan } from '
 interface Entry extends Item {
   id: number;
   row: HTMLElement;
+  /** 이 드라이브에서 바꾼 이름을 되돌릴 수 있는가 */
+  canUndo: boolean;
 }
 
 /** 이름 한꺼번에 바꾸기. 바뀔 이름을 먼저 보여 주고, 바꾼 뒤에도 이 화면에서 되돌릴 수 있다. */
@@ -93,8 +95,8 @@ export class Renamer {
     const dates = new Map((await fileDates(files.map(({ id }) => id))).map((each) => [each.id, each]));
     if (turn !== this.turn) return;
     for (const { id, name, folder } of files) {
-      const { modified = null, taken = null } = dates.get(id) ?? {};
-      this.entries.push({ id, name, folder, modified, taken, row: element('li', { title: `${folder}\\${name}` }) });
+      const { modified = null, taken = null, can_undo: canUndo = true } = dates.get(id) ?? {};
+      this.entries.push({ id, name, folder, modified, taken, canUndo, row: element('li', { title: `${folder}\\${name}` }) });
     }
     this.arrange();
   }
@@ -120,13 +122,14 @@ export class Renamer {
     for (const [i, entry] of this.entries.entries()) this.drawRow(entry, plans[i]);
     const changed = plans.filter((each) => each.changed).length;
     const wrong = plans.filter((each) => each.problem).length;
+    const lasting = plans.filter((each, i) => each.changed && !this.entries[i].canUndo).length;
     this.save.textContent = changed ? `파일 ${changed}개 이름 바꾸기` : '이름 바꾸기';
     this.save.disabled = this.busy || !changed || wrong > 0;
     this.back.hidden = !this.last;
     this.back.disabled = this.busy;
     if (!this.entries.length) this.caption.textContent = '';
     else if (wrong) this.caption.textContent = `쓸 수 없는 이름이 ${wrong}개 있습니다. 붉은 줄을 확인해 주세요.`;
-    else this.caption.textContent = changed ? `${this.entries.length}개 중 ${changed}개의 이름이 바뀝니다.` : '오른쪽에서 바꿀 방법을 고르세요.';
+    else this.caption.textContent = changed ? `${this.entries.length}개 중 ${changed}개의 이름이 바뀝니다.${lasting ? ` 그중 ${lasting}개는 되돌릴 수 없는 드라이브에 있습니다.` : ''}` : '오른쪽에서 바꿀 방법을 고르세요.';
   }
 
   private drawRow(entry: Entry, { name, changed, problem, note }: Plan): void {
@@ -189,11 +192,12 @@ export class Renamer {
     const plans = plan(this.entries, this.options);
     if (this.busy || plans.some(({ problem }) => problem)) return;
     const changes = this.entries.flatMap(({ id }, i): [number, string][] => (plans[i].changed ? [[id, plans[i].stem]] : []));
-    await this.work(() => renameFiles(changes), ({ count }) => {
-      this.last = this.options;
+    await this.work(() => renameFiles(changes), ({ count, stuck }) => {
+      // 하나도 되돌릴 수 없으면 되돌리기 단추를 보이지 않는다.
+      this.last = stuck < count ? this.options : undefined;
       this.renamed = count;
       this.options = startOptions();
-      this.result.replaceChildren(`${count}개의 이름을 바꿨습니다. 이 화면을 닫기 전까지 되돌릴 수 있습니다.`);
+      this.result.replaceChildren(`${count}개의 이름을 바꿨습니다. ${stuck < count ? '이 화면을 닫기 전까지 되돌릴 수 있습니다.' : ''}${stuck ? `${stuck < count ? ' ' : ''}이 드라이브에서는 같은 파일인지 확인할 수 없어 ${stuck < count ? `${stuck}개는 ` : ''}되돌릴 수 없습니다.` : ''}`);
     });
   }
 

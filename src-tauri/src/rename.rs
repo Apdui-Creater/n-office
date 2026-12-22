@@ -24,6 +24,11 @@ impl Done {
         let marks = moves.iter().map(|(_, now)| Mark::of(now)).collect();
         Self { moves, marks }
     }
+
+    /// 파일을 가릴 수 없어 되돌릴 수 없는 수
+    pub fn stuck(&self) -> usize {
+        self.marks.iter().filter(|mark| mark.is_none()).count()
+    }
 }
 
 /// 이름이 같아도 다른 파일인지 가리는 값. 내용을 고쳐도 같다.
@@ -174,6 +179,11 @@ fn moves(done: &Steps) -> Steps {
     made
 }
 
+/// 이름을 바꾼 뒤 되돌릴 때 같은 파일인지 가릴 수 있는가
+pub fn can_undo(path: &Path) -> bool {
+    Mark::of(path).is_some()
+}
+
 /// 파일을 고친 때(1970년부터의 밀리초)와, 사진이면 찍은 때("2026-12-22 13:40:51")
 pub fn dates(path: &Path) -> (Option<u64>, Option<String>) {
     let modified = path.metadata().and_then(|data| data.modified()).ok();
@@ -251,6 +261,7 @@ mod tests {
         assert_eq!(undo(&done).unwrap().moves.len(), 2);
         assert_eq!(look(&folder), "1=1 3=3");
         assert!(undo(&Done::new(&vec![(folder.join("a"), folder.join("b"))])).is_err());
+        assert_eq!((done.stuck(), Done::new(&vec![(folder.join("a"), folder.join("b"))]).stuck()), (0, 1));
     }
 
     #[test]

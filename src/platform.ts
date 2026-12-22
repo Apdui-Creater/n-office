@@ -266,6 +266,8 @@ export interface FileDates {
   modified: number | null;
   /** 찍은 때. "2026-12-22 13:40:51" */
   taken: string | null;
+  /** 이 드라이브에서 바꾼 이름을 되돌릴 수 있는가 */
+  can_undo: boolean;
 }
 export const fileDates = (ids: number[]): Promise<FileDates[]> => invoke('file_dates', { ids });
 /** 확장자는 두고 이름만 바꾼다. 하나라도 안 되면 모두 그대로 두고 까닭을 던진다. */
@@ -277,6 +279,8 @@ export interface Renamed {
   names: [id: number, name: string][];
   /** 바꾼 파일 수. 목록에서 뺀 파일도 센다. */
   count: number;
+  /** 그 드라이브에서 같은 파일인지 가릴 수 없어, 나중에 되돌릴 수 없는 수 */
+  stuck: number;
   /** 새 이름을 따라가지 못한 기록의 이름 */
   behind: string[];
 }

@@ -486,6 +486,7 @@ pub struct Dates {
     id: usize,
     modified: Option<u64>,
     taken: Option<String>,
+    can_undo: bool,
 }
 
 #[tauri::command(async)]
@@ -494,7 +495,7 @@ pub fn file_dates(window: WebviewWindow, benches: State<Benches>, ids: Vec<usize
     files
         .map(|(id, path)| {
             let (modified, taken) = rename::dates(&path);
-            Dates { id, modified, taken }
+            Dates { id, modified, taken, can_undo: rename::can_undo(&path) }
         })
         .collect()
 }
@@ -512,6 +513,8 @@ pub struct Renamed {
     names: Vec<(usize, String)>,
     /// 바꾼 파일 수. 목록에서 뺀 파일도 센다.
     count: usize,
+    /// 그 드라이브에서 파일을 가릴 수 없어, 나중에 되돌릴 수 없는 수
+    stuck: usize,
     /// 새 이름을 따라가지 못한 기록
     behind: Vec<&'static str>,
 }
@@ -526,7 +529,7 @@ pub fn rename_files(app: AppHandle, window: WebviewWindow, documents: State<Docu
         plan.push((from.clone(), rename::target(&from, stem)?));
     }
     let done = rename::run(plan)?;
-    let renamed = follow(&app, window.label(), &done.moves);
+    let renamed = follow(&app, window.label(), &done);
     benches.set_renamed(window.label(), done);
     Ok(renamed)
 }
@@ -539,7 +542,7 @@ pub fn undo_rename(app: AppHandle, window: WebviewWindow, documents: State<Docum
         refuse_open(&documents, now)?;
     }
     let back = rename::undo(&done)?;
-    let renamed = follow(&app, window.label(), &back.moves);
+    let renamed = follow(&app, window.label(), &back);
     benches.set_renamed(window.label(), Done::default());
     Ok(renamed)
 }
@@ -552,9 +555,10 @@ pub fn retry_follow(app: AppHandle) -> Vec<&'static str> {
 
 /// 노트와 최근 문서와 색인이 새 이름을 따라가게 한다. 경로로 찾으므로, 그대로 두면 이름을 넘겨받은 다른 문서에 붙는다.
 /// 이름은 이미 바뀌었으므로, 기록을 옮기지 못한 것은 실패로 하지 않고 따로 알린다.
-fn follow(app: &AppHandle, label: &str, moves: &Steps) -> Renamed {
+fn follow(app: &AppHandle, label: &str, done: &Done) -> Renamed {
+    let moves = &done.moves;
     let behind = behind(app, app.state::<Notes>().follow(moves), app.state::<Recent>().follow(moves), app.state::<Index>().follow(moves));
-    Renamed { names: app.state::<Benches>().follow(label, moves), count: moves.len(), behind }
+    Renamed { names: app.state::<Benches>().follow(label, moves), count: moves.len(), stuck: done.stuck(), behind }
 }
 
 fn behind(app: &AppHandle, notes: io::Result<()>, recent: io::Result<()>, index: rusqlite::Result<()>) -> Vec<&'static str> {
