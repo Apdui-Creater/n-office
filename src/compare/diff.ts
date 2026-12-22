@@ -149,37 +149,69 @@ export function changes(before: string, after: string): Changes {
 
 const plain = (text: string) => text.replace(/\s+/g, '');
 
+/** "제2조 삭제" 처럼 자리만 남은 조문 */
+const isEmptied = ({ number, name, text }: Clause) => !!number && !name && /^삭제/.test(plain(text).slice(number.length));
+
+/** 남은 조문 가운데 많이 닮은 짝을 닮은 차례로 돌려준다. 겹치는 글자 쌍이 있는 것만 셈한다. */
+function similar(before: Clause[], after: Clause[], shapes: Map<Clause, Pairs>): [Clause, Clause][] {
+  const holders = new Map<string, [index: number, times: number][]>();
+  const sizes = after.map((b, i) => {
+    for (const [pair, n] of shapes.get(b)!) {
+      const list = holders.get(pair);
+      if (list) list.push([i, n]);
+      else holders.set(pair, [[i, n]]);
+    }
+    return count(shapes.get(b)!);
+  });
+  const found: { a: Clause; b: Clause; like: number }[] = [];
+  const shared = new Float64Array(after.length);
+  for (const a of before) {
+    shared.fill(0);
+    const pairs = shapes.get(a)!;
+    for (const [pair, n] of pairs) for (const [i, m] of holders.get(pair) ?? []) shared[i] += Math.min(n, m);
+    const size = count(pairs);
+    shared.forEach((both, i) => {
+      const like = (2 * both) / (size + sizes[i]);
+      if (like >= MOVED) found.push({ a, b: after[i], like });
+    });
+  }
+  return found.sort((x, y) => y.like - x.like).map(({ a, b }) => [a, b]);
+}
+
 /** 개정 전후의 조문을 짝짓는다. 번호가 밀린 조문은 제목과 내용으로 찾는다. */
 function pairClauses(before: Clause[], after: Clause[]): Map<Clause, Clause> {
   const pairs = new Map<Clause, Clause>();
   const used = new Set<Clause>();
   const shapes = new Map([...before, ...after].map((clause) => [clause, pairsOf(clause.text)]));
-  const like = (a: Clause, b: Clause) => likeness(shapes.get(a)!, shapes.get(b)!);
+  const alike = (a: Clause, b: Clause) => likeness(shapes.get(a)!, shapes.get(b)!) >= ALIKE;
   const link = (a: Clause, b: Clause) => {
+    if (pairs.has(a) || used.has(b)) return;
     pairs.set(a, b);
     used.add(b);
   };
-  const left = () => [before.filter((a) => !pairs.has(a)), after.filter((b) => !used.has(b))];
 
-  const key = (clause: Clause) => plain(`${clause.section}|${clause.number}`);
-  const passes: ((a: Clause, b: Clause) => boolean)[] = [
-    (a, b) => key(a) === key(b) && plain(a.name) === plain(b.name) && (!!a.name || like(a, b) >= ALIKE),
-    (a, b) => plain(a.section) === plain(b.section) && !!a.name && plain(a.name) === plain(b.name),
-    (a, b) => key(a) === key(b) && like(a, b) >= ALIKE,
+  const place = (clause: Clause) => plain(`${clause.section}|${clause.number}`);
+  const passes: { key: (clause: Clause) => string | undefined; same: (a: Clause, b: Clause) => boolean }[] = [
+    { key: (clause) => `${place(clause)}|${plain(clause.name)}`, same: (a, b) => !!a.name || alike(a, b) },
+    { key: ({ section, name }) => (name ? plain(`${section}|${name}`) : undefined), same: () => true },
+    { key: place, same: (a, b) => alike(a, b) || isEmptied(a) || isEmptied(b) },
   ];
-  for (const same of passes) {
-    const [as, bs] = left();
-    for (const a of as) {
-      const b = bs.find((b) => !used.has(b) && same(a, b));
+  for (const { key, same } of passes) {
+    const waiting = new Map<string | undefined, Clause[]>();
+    for (const b of after) if (!used.has(b)) waiting.set(key(b), [...(waiting.get(key(b)) ?? []), b]);
+    waiting.delete(undefined);
+    for (const a of before) {
+      if (pairs.has(a)) continue;
+      const b = waiting.get(key(a))?.find((b) => !used.has(b) && same(a, b));
       if (b) link(a, b);
     }
   }
   // 남은 것은 가장 닮은 것끼리 짝짓는다.
-  const [as, bs] = left();
-  const close = as.flatMap((a) => bs.map((b) => ({ a, b, like: like(a, b) }))).filter((pair) => pair.like >= MOVED);
-  for (const { a, b } of close.sort((x, y) => y.like - x.like)) if (!pairs.has(a) && !used.has(b)) link(a, b);
-  // 개정 이력 없는 문서 첫머리처럼 번호가 없고 많이 바뀐 것도 같은 자리면 짝이다.
-  if (before[0] && after[0] && !before[0].number && !after[0].number && !before[0].section && !after[0].section && !pairs.has(before[0]) && !used.has(after[0])) link(before[0], after[0]);
+  for (const [a, b] of similar(before.filter((a) => !pairs.has(a)), after.filter((b) => !used.has(b)), shapes)) link(a, b);
+  // 첫머리는 많이 바뀌어도 같은 자리면 짝이다.
+  const front = (clauses: Clause[]) => clauses.find((clause) => !clause.section && !clause.number && !clause.name);
+  const [a, b] = [front(before), front(after)];
+  if (a && b) link(a, b);
   return pairs;
 }
 

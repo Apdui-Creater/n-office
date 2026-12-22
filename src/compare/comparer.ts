@@ -31,7 +31,7 @@ interface Version {
 /** 조문의 이름. 번호가 없는 단위는 들어 있는 곳이나 첫 낱말들로 부른다. */
 function nameOf({ section, number, name, text }: Clause): string {
   if (number) return `${section ? `${section} ` : ''}${number}${name ? `(${name})` : ''}`;
-  if (section) return section;
+  if (section || name) return section || name;
   const first = text.trim().replace(/\s+/g, ' ');
   return first.length > 28 ? `${first.slice(0, 28)}…` : first;
 }
@@ -325,7 +325,7 @@ export class Comparer {
   }
 
   private labelOf({ before, after }: Row): string {
-    const name = (clause: Clause) => (this.byClause && !clause.number && !clause.section ? '첫머리' : nameOf(clause));
+    const name = (clause: Clause) => (this.byClause && !clause.number && !clause.section && !clause.name ? '첫머리' : nameOf(clause));
     const [old, now] = [before && name(before), after && name(after)];
     if (!this.byClause || !old || !now || old.replace(/\s/g, '') === now.replace(/\s/g, '')) return now ?? old!;
     return `${old} → ${now}`;

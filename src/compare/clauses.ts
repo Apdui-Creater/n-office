@@ -33,8 +33,21 @@ const PAGE_NUMBER = /^[-–—\s]*\d+\s*(?:쪽|페이지)?\s*(?:\/\s*\d+\s*(?:�
 /** 머리말과 꼬리말을 찾을 때 쪽마다 위아래에서 볼 줄 수 */
 const EDGE = 2;
 
-/** 쪽마다 되풀이되는 머리말, 꼬리말, 쪽 번호를 뺀 줄 */
-function linesOf(pages: readonly string[]): Line[] {
+interface Lines {
+  body: Line[];
+  /** 쪽마다 되풀이되는 머리말과 꼬리말. 같은 것은 한 번만 담는다. */
+  edges: Line[];
+}
+
+/** 쪽을 따라 하나씩 커지는 숫자는 쪽 번호다. 숫자를 쪽과의 차이로 바꿔 적으면 모든 쪽에서 같아진다. */
+function shapesOf({ text, page }: Line): string[] {
+  const tight = text.replace(/\s+/g, '');
+  const offset = (number: string) => `{${Number(number) - page}}`;
+  return [tight, tight.replace(/\d+/, offset), tight.replace(/\d+(?=\D*$)/, offset)];
+}
+
+/** 쪽 번호를 빼고, 되풀이되는 머리말과 꼬리말을 본문에서 떼어 낸다. 금액처럼 숫자만 있는 줄은 그대로 둔다. */
+function linesOf(pages: readonly string[]): Lines {
   const split = pages.map((source, page) => {
     const lines: Line[] = [];
     let from = 0;
@@ -45,16 +58,29 @@ function linesOf(pages: readonly string[]): Line[] {
     }
     return lines;
   });
-  const shape = (line: Line) => line.text.replace(/\s+/g, '').replace(/\d+/g, '#');
-  const edges = (lines: Line[]) => new Set(lines.length > EDGE * 2 ? [...lines.slice(0, EDGE), ...lines.slice(-EDGE)] : lines);
+  const edgesOf = (lines: Line[]) => new Set(lines.length > EDGE * 2 ? [...lines.slice(0, EDGE), ...lines.slice(-EDGE)] : lines);
   const seen = new Map<string, number>();
-  for (const lines of split) for (const text of new Set([...edges(lines)].map(shape))) seen.set(text, (seen.get(text) ?? 0) + 1);
+  for (const lines of split) for (const shape of new Set([...edgesOf(lines)].flatMap(shapesOf))) seen.set(shape, (seen.get(shape) ?? 0) + 1);
   const often = Math.max(3, pages.length * 0.4);
-  return split.flatMap((lines) => {
-    const edge = edges(lines);
-    return lines.filter((line) => !edge.has(line) || (!PAGE_NUMBER.test(line.text) && seen.get(shape(line))! < often));
+  const edges = new Map<string, Line>();
+  const body = split.flatMap((lines) => {
+    const edge = edgesOf(lines);
+    return lines.filter((line) => {
+      if (!edge.has(line)) return true;
+      const number = PAGE_NUMBER.test(line.text);
+      const shapes = shapesOf(line);
+      // 숫자만 있는 줄은 쪽을 따라 커질 때만 쪽 번호로 본다.
+      const [, ...moving] = shapes;
+      const repeated = (number ? moving : shapes).find((shape) => seen.get(shape)! >= (number && shape.includes('{1}') ? Math.min(2, often) : often));
+      if (repeated === undefined) return true;
+      if (!number && !edges.has(repeated)) edges.set(repeated, line);
+      return false;
+    });
   });
+  return { body, edges: [...edges.values()] };
 }
+
+const edgeClause = (edges: Line[]): Clause[] => (edges.length ? [{ section: '', number: '', name: '머리말과 꼬리말', ...join(edges) }] : []);
 
 interface Mark {
   /** 몇 번째 줄인가 */
@@ -109,7 +135,7 @@ function join(lines: Line[]): { text: string; pieces: Piece[] } {
 
 /** 문서를 조문으로 나눈다. 조문이 없으면 undefined */
 export function splitClauses(pages: readonly string[]): Clause[] | undefined {
-  const lines = linesOf(pages);
+  const { body: lines, edges } = linesOf(pages);
   const all: Mark[] = [];
   lines.forEach(({ text }, line) => {
     if (LEADER.test(text)) return;
@@ -139,9 +165,9 @@ export function splitClauses(pages: readonly string[]): Clause[] | undefined {
   marks.push(...chapters);
   marks.sort((a, b) => a.line - b.line);
 
-  const clauses: Clause[] = [];
+  const clauses = edgeClause(edges);
   const add = (section: string, number: string, name: string, from: number, to: number) => {
-    const made = join(lines.slice(from, to).filter((line) => !LEADER.test(line.text)));
+    const made = join(lines.slice(from, to));
     if (made.text) clauses.push({ section, number, name, ...made });
   };
   add('', '', '', 0, marks[0].line);
@@ -150,7 +176,8 @@ export function splitClauses(pages: readonly string[]): Clause[] | undefined {
     const to = marks[i + 1]?.line ?? lines.length;
     if (!mark.rank) section = mark.title;
     const [, number, name] = mark.rank ? /^(제\s*\d+\s*(?:편|장|절|관|조)(?:\s*의\s*\d+)?)\s*(.*)$/.exec(mark.title)! : ['', '', ''];
-    add(section, number.replace(/\s+/g, ''), name.replace(/^[(（【]|[)）】]$/g, '').trim(), mark.line, to);
+    // "제2조 삭제"의 "삭제"는 제목이 아니다.
+    add(section, number.replace(/\s+/g, ''), /^삭\s*제/.test(name) ? '' : name.replace(/^[(（【]|[)）】]$/g, '').trim(), mark.line, to);
   });
   return clauses;
 }
@@ -160,9 +187,9 @@ const BULLET = /^\s*(?:[-–•·∙◦○●□■▪▶※*]|\(?(?:\d{1,2}|[�
 
 /** 문서를 문단으로 나눈다. PDF 는 줄마다 나뉘어 있어, 줄 끝까지 찬 줄은 다음 줄과 잇는다. */
 export function splitParagraphs(pages: readonly string[]): Clause[] {
-  const lines = linesOf(pages);
+  const { body: lines, edges } = linesOf(pages);
   const lengths = lines.map(({ text }) => text.length).sort((a, b) => a - b);
-  const full = (lengths[Math.floor(lengths.length * 0.9)] ?? 0) * 0.75;
+  const full = Math.max(20, (lengths[Math.floor(lengths.length * 0.9)] ?? 0) * 0.75);
   const groups: Line[][] = [];
   for (const line of lines) {
     const last = groups.at(-1);
@@ -170,5 +197,5 @@ export function splitParagraphs(pages: readonly string[]): Clause[] {
     if (last && before.text.length >= full && !/[.?!:;。]\s*$/.test(before.text) && !BULLET.test(line.text)) last.push(line);
     else groups.push([line]);
   }
-  return groups.map((group) => ({ section: '', number: '', name: '', ...join(group) }));
+  return [...edgeClause(edges), ...groups.map((group) => ({ section: '', number: '', name: '', ...join(group) }))];
 }
