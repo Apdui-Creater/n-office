@@ -158,6 +158,16 @@ test('손대지 않은 칸에 문제가 있어도 다른 칸을 채운다', asyn
   await assert.rejects(run(doc, { answers: new Map([['code', '12345']]) }), { title: /4자/ });
 });
 
+test('고르는 칸을 그리지 못해도 값은 그대로 둔다', async () => {
+  const doc = await formDoc();
+  const bank = doc.getForm().createDropdown('odd');
+  bank.addToPage(doc.getPage(0), { x: 300, y: 200, width: 100, height: 20 });
+  bank.acroField.dict.set(N('Opt'), doc.context.obj([[PDFString.of('01'), PDFHexString.fromText('우리 😀')], [PDFString.of('02'), PDFHexString.fromText('국민')]]));
+  bank.acroField.dict.set(N('V'), PDFString.of('01'));
+  const made = await PDFDocument.load(await run(doc, { answers: new Map([['memo', '새 글']]) }));
+  assert.equal(made.getForm().getDropdown('odd').acroField.dict.lookup(N('V'), PDFHexString).decodeText(), '01');
+});
+
 test('목록 칸은 고른 항목이 보이게 그린다', async () => {
   const doc = await PDFDocument.create();
   const list = doc.getForm().createOptionList('list');

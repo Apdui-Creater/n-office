@@ -104,9 +104,12 @@ function scroll(field: PDFOptionList, font: PDFFont, size: number): void {
   const top = chosen < rows ? 0 : Math.min(chosen, options.length - rows);
   const before = dict.get(N('Opt'));
   dict.set(N('Opt'), doc(field).obj(options.slice(top).map((name) => PDFHexString.fromText(name))));
-  field.updateAppearances(font);
-  if (before) dict.set(N('Opt'), before);
-  else dict.delete(N('Opt'));
+  try {
+    field.updateAppearances(font);
+  } finally {
+    if (before) dict.set(N('Opt'), before);
+    else dict.delete(N('Opt'));
+  }
   dict.set(N('TI'), PDFNumber.of(top));
 }
 
@@ -128,8 +131,11 @@ async function choose(field: PDFDropdown | PDFOptionList, values: string[], lett
   };
   const shown = values.map((value) => options.find(([own]) => own === value)?.[1] ?? value);
   text(shown);
-  await show(field, (field instanceof PDFOptionList ? options.map(([, name]) => name) : shown).join(''), letters);
-  text(values);
+  try {
+    await show(field, (field instanceof PDFOptionList ? options.map(([, name]) => name) : shown).join(''), letters);
+  } finally {
+    text(values); // 그리지 못해도 보이는 글이 값으로 남지 않게 한다
+  }
   const chosen = options.flatMap(([own], i) => (values.includes(own) ? [i] : []));
   if (chosen.length) dict.set(N('I'), doc(field).obj(chosen.map((i) => PDFNumber.of(i))));
   else dict.delete(N('I'));
