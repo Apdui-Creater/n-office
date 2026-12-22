@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod index;
+mod library;
 mod notes;
 mod recent;
 mod show;
@@ -18,6 +20,7 @@ use tauri::{
 };
 use tauri_plugin_dialog::DialogExt;
 
+use index::{Index, Stamp};
 use notes::Notes;
 use recent::{Listing, Recent, View};
 use show::Shows;
@@ -27,20 +30,36 @@ const NO_DOCUMENT: &str = "이 창에 문서가 없음";
 
 /// 창 이름마다 그 창이 보여 주는 문서. 화면 쪽은 자기 창의 문서만 읽을 수 있다.
 #[derive(Default)]
-struct Documents(Mutex<HashMap<String, PathBuf>>);
+struct Documents(Mutex<HashMap<String, Opened>>);
+
+struct Opened {
+    path: PathBuf,
+    /// 화면이 읽어 간 때의 파일 상태
+    stamp: Option<Stamp>,
+}
 
 impl Documents {
     fn of(&self, label: &str) -> Option<PathBuf> {
-        self.0.lock().unwrap().get(label).cloned()
+        self.0.lock().unwrap().get(label).map(|opened| opened.path.clone())
     }
 
     fn window_showing(&self, path: &Path) -> Option<String> {
         let documents = self.0.lock().unwrap();
-        documents.iter().find(|(_, p)| *p == path).map(|(label, _)| label.clone())
+        documents.iter().find(|(_, opened)| opened.path == path).map(|(label, _)| label.clone())
     }
 
     fn assign(&self, label: &str, path: PathBuf) {
-        self.0.lock().unwrap().insert(label.to_owned(), path);
+        self.0.lock().unwrap().insert(label.to_owned(), Opened { path, stamp: None });
+    }
+
+    fn mark_read(&self, label: &str, stamp: Option<Stamp>) {
+        if let Some(opened) = self.0.lock().unwrap().get_mut(label) {
+            opened.stamp = stamp;
+        }
+    }
+
+    fn stamp(&self, label: &str) -> Option<Stamp> {
+        self.0.lock().unwrap().get(label)?.stamp
     }
 
     fn forget(&self, label: &str) {
@@ -113,6 +132,7 @@ fn document_name(window: WebviewWindow, documents: State<Documents>) -> Option<S
 #[tauri::command(async)]
 fn read_document(window: WebviewWindow, documents: State<Documents>) -> Result<Response, String> {
     let path = documents.of(window.label()).ok_or(NO_DOCUMENT)?;
+    documents.mark_read(window.label(), Stamp::of(&path));
     std::fs::read(path).map(Response::new).map_err(|e| e.to_string())
 }
 
@@ -302,6 +322,23 @@ fn main() {
             remove_notes,
             export_notes,
             import_notes,
+            library::index_status,
+            library::enable_index,
+            library::pause_index,
+            library::exclude_folder,
+            library::include_folder,
+            library::remove_indexed,
+            library::retry_indexed,
+            library::clear_index,
+            library::begin_index,
+            library::next_index_job,
+            library::read_index_job,
+            library::save_index,
+            library::fail_index,
+            library::search_index,
+            library::open_indexed,
+            library::take_jump,
+            library::open_library,
             show::screens,
             show::place_show,
             show::end_show,
@@ -319,6 +356,7 @@ fn main() {
             }
             WindowEvent::Destroyed => {
                 window.state::<Documents>().forget(window.label());
+                window.state::<Index>().forget_window(window.label());
                 show::forget(window.app_handle(), window.label());
             }
             _ => {}
@@ -326,6 +364,8 @@ fn main() {
         .setup(|app| {
             let folder = app.path().app_local_data_dir()?;
             app.manage(Recent::load(folder.join("recent.json")));
+            app.manage(Index::open(folder.join("index.db"), library::turned_off_by_policy())?);
+            app.manage(library::Jumps::default());
             app.manage(Notes::new(folder.join("notes")));
             let cwd = std::env::current_dir().unwrap_or_default();
             let paths = files_in(std::env::args(), &cwd);

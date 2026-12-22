@@ -82,6 +82,10 @@ impl Recent {
             .collect()
     }
 
+    pub fn paths(&self) -> Vec<PathBuf> {
+        self.entries.lock().unwrap().iter().map(|entry| entry.path.clone()).collect()
+    }
+
     pub fn contains(&self, path: &Path) -> bool {
         self.entries.lock().unwrap().iter().any(|entry| entry.path == path)
     }

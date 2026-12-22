@@ -4,17 +4,24 @@ import { button, element } from './dom.ts';
 import { openDocument } from './engines/index.ts';
 import type { Limit } from './engines/types.ts';
 import { DocumentError } from './errors.ts';
+import { fingerprint } from './fingerprint.ts';
+import { Indexer } from './indexer.ts';
+import { Library } from './library.ts';
 import { NotesPane } from './notes-pane.ts';
 import { Notebook } from './notebook.ts';
 import {
   documentName,
   onCloseAsked,
+  onJump,
+  openLibrary,
+  takeJump,
   onDocument,
   pickFiles,
   readDocument,
   releaseDocument,
   rememberDocument,
   saveView,
+  type Jump,
   type ViewState,
 } from './platform.ts';
 import { savePrefs } from './prefs.ts';
@@ -37,10 +44,25 @@ let notes: NotesPane | undefined;
 let source: Source | undefined;
 let show: Show | undefined;
 
+const indexer = new Indexer();
+const library = new Library($('library'));
+library.onBusy = (busy) => $('recent').classList.toggle('covered', busy);
+
+/** 전체 검색 결과에서 연 문서는 찾은 자리로 간다. */
+function jump({ page, query }: Jump): void {
+  if (!view || !side) return;
+  view.goTo(page);
+  side.open('search');
+  side.search.find(query, page);
+}
+
 function showPart(part: 'start' | 'message' | 'pages'): void {
   for (const id of ['start', 'message', 'pages']) $(id).hidden = id !== part;
   $('page-box').hidden = $('zoom-box').hidden = $('tool-box').hidden = part !== 'pages';
-  if (part === 'start') void showRecent($('recent'));
+  if (part === 'start') {
+    void showRecent($('recent'));
+    void library.refresh();
+  }
 }
 
 function showMessage(title: string, text: string, ...more: Node[]): void {
@@ -126,7 +148,11 @@ class ViewMemory {
 
 async function load(): Promise<void> {
   const name = await documentName();
-  if (!name) return showPart('start');
+  if (!name) {
+    showPart('start');
+    // 지난번에 다 하지 못한 색인을 이어서 한다.
+    return indexer.work();
+  }
   document.title = `${name} - N-office`;
   document.body.dataset.state = 'opening';
   status.replaceChildren();
@@ -154,7 +180,9 @@ async function load(): Promise<void> {
     if (signal.aborted) return engine.close();
     // 기록을 읽지 못해도 문서는 보여 준다.
     const saved = await rememberDocument().catch((error) => (console.error(error), null));
+    const to = await takeJump().catch((error) => (console.error(error), null));
     if (signal.aborted) return engine.close();
+    if (to && saved) saved.page = 0;
     showPart('pages');
     const current = (view = new PageView(scroller, $('pages'), engine));
     const words = (content = new Content(engine));
@@ -173,6 +201,7 @@ async function load(): Promise<void> {
       pane.update();
       memory.changed();
     };
+    let handedOver = false;
     const report = (error?: unknown) => {
       words.cut = error !== undefined;
       current.addPages();
@@ -182,6 +211,10 @@ async function load(): Promise<void> {
       memory.arrive(engine.complete || error !== undefined);
       const notes = [error ? '뒤쪽 일부를 불러오지 못했습니다' : '', memory.notice, firstPage].filter(Boolean);
       status.replaceChildren(...engine.limits.map(limitItem), ...notes.map((note) => element('span', {}, note)));
+      if (engine.complete && !handedOver) {
+        handedOver = true;
+        indexer.opened(words, hash, password !== '');
+      }
       document.body.dataset.state = error ? 'partial' : engine.complete ? 'complete' : 'loading';
     };
     current.onChange = refresh;
@@ -211,6 +244,7 @@ async function load(): Promise<void> {
     report();
     refresh();
     scroller.focus();
+    if (to) jump(to);
   } catch (error) {
     if (signal.aborted) return;
     const known = error instanceof DocumentError;
@@ -224,11 +258,6 @@ async function load(): Promise<void> {
     );
     document.body.dataset.state = 'failed';
   }
-}
-
-async function fingerprint(data: ArrayBuffer): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
-  return [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 let starting = false;
@@ -282,6 +311,7 @@ $('side-toggle').onclick = () => side?.toggle();
 $('search-open').onclick = () => side?.open('search');
 $('notes-toggle').onclick = () => notes?.toggle();
 $('show-start').onclick = () => void startShow('dialog');
+$('library-open').onclick = () => void openLibrary();
 $('copy').onclick = () => void copyPage();
 pageInput.onchange = () => {
   const page = Number.parseInt(pageInput.value, 10);
@@ -313,6 +343,12 @@ window.addEventListener('keydown', (event) => {
   if (event.ctrlKey && event.key.toLowerCase() === 'o') {
     event.preventDefault();
     void pickFiles();
+    return;
+  }
+  if (event.ctrlKey && event.shiftKey && event.code === 'KeyF') {
+    event.preventDefault();
+    if (view) void openLibrary();
+    else library.focus();
     return;
   }
   if (!view || !side) return;
@@ -349,6 +385,7 @@ window.addEventListener('keydown', (event) => {
 });
 
 onDocument(() => void load());
+onJump(() => void takeJump().then((to) => to && view && jump(to)));
 onCloseAsked(() => void show?.askClose());
 void load();
 

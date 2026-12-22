@@ -134,4 +134,27 @@ dialog .buttons { justify-content: flex-end; margin-top: 18px; }
 .summary h4 { margin: 14px 6px 4px; font-size: 13px; }
 .summary .buttons { padding: 2px 6px; }
 .summary .buttons button { padding: 3px 8px; font-size: 12px; }
-.exception { color: #7a4b00; font-size: 12px; }
+#library > div > .buttons { margin-top: 10px; }
+.exception { display: block; margin-top: 4px; color: #7a4b00; font-size: 12px; }
+#recent.covered { display: none; }
+#library { width: min(680px, 100%); margin-top: 28px; text-align: left; }
+.library-bar { display: flex; gap: 8px; }
+.library-bar input { flex: 1; min-width: 0; font: inherit; padding: 8px 12px; border: 1px solid #c3cad3; border-radius: 6px; }
+#start .library-note { margin: 8px 2px; font-size: 12px; }
+.library-note:empty { display: none; }
+.found-document, .consent { margin-top: 10px; padding: 10px 12px; background: #fff; border: 1px solid #d5dae1; border-radius: 8px; }
+.found-document header { display: flex; align-items: baseline; gap: 10px; padding: 0 8px 4px; }
+.found-document header .recent-place { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.found-document header b { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.consent h2 { margin: 0; font-size: 15px; }
+#start .consent p { margin: 8px 0 0; line-height: 1.6; }
+.consent .buttons { justify-content: flex-end; margin-top: 12px; }
+#library ul { margin: 8px 0 0; padding: 0; list-style: none; background: #fff; border: 1px solid #d5dae1; border-radius: 8px; }
+#library ul:empty { display: none; }
+#library li { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 12px; }
+#library li + li { border-top: 1px solid #e9ecf0; }
+#library li button { flex: none; }
+.managed { flex: 1; min-width: 0; }
+.managed span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#start .excluded { margin: 6px 2px; font-size: 12px; }
+#start { justify-content: flex-start; padding-top: 12vh; }

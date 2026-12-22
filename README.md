@@ -15,7 +15,13 @@
 - `src/audience.ts` 청중 화면 창. 발표를 시작할 때의 문서를 받아 따로 열고, `link.ts` 의 말로 이야기합니다.
 - `src/notebook.ts` 발표노트를 저장하고 복원합니다. 문서가 바뀌면 `note-links.ts` 가 쪽을 다시 찾습니다.
 - `src-tauri/src/show.rs`, `notes.rs` 발표 창과 모니터, 노트 파일을 다룹니다.
+- `src/summary.ts` 문서에서 핵심 문장과 핵심어를 고릅니다. 새 문장을 만들지 않습니다.
+- `src/library.ts`, `indexer.ts` 전체 문서 검색과 뒤에서 하는 색인. 저장과 검색은 `src-tauri/src/index.rs` 가 SQLite 로 합니다.
 - `src/viewer.ts` 쪽을 이어 보여 주는 화면. 보이는 쪽만 그립니다.
+
+## 색인 끄기(관리자)
+
+`%ProgramData%\N-office\policy.json` 에 `{"index": false}` 를 두면 모든 사용자의 색인이 꺼지고 켤 수 없습니다.
 
 ## 개발
 

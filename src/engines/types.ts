@@ -26,7 +26,7 @@ export interface Limit {
 export interface OpenOptions {
   /** 여는 중에 취소하면 중단된다. */
   signal: AbortSignal;
-  /** 암호를 묻는다. retry 는 앞서 넣은 암호가 틀렸다는 뜻이다. */
+  /** 암호를 묻는다. retry 는 앞서 넣은 암호가 틀렸다는 뜻이다. 거절하면 열기를 그만둔다. */
   askPassword(retry: boolean): Promise<string>;
 }
 

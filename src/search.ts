@@ -35,6 +35,15 @@ export function fold(text: string): Folded {
 
 const ARTICLE = /^제?(\d+)조(?:의(\d+))?$/;
 
+/** 색인에서 쪽을 추릴 때 쓰는 글. 조문이면 제목에 나오는 꼴도 함께 준다. */
+export function indexTerms(query: string): { wanted: string; first: string } {
+  const wanted = fold(query).text;
+  const article = ARTICLE.exec(wanted);
+  if (!article) return { wanted, first: '' };
+  const name = `${article[1]}조${article[2] ? `의${article[2]}` : ''}`;
+  return { wanted: name, first: `제${name}(` };
+}
+
 export function find(pages: readonly (Folded & { source: string })[], query: string): Match[] {
   const wanted = fold(query).text;
   if (!wanted) return [];

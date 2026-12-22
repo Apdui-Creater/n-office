@@ -233,6 +233,31 @@ try {
   const recent = await until('최근 문서', async () => (await evaluate<number>(start, `document.querySelectorAll('#recent li').length`)) || undefined);
   check(recent === files.length, `껐다 켠 뒤 최근 문서 ${recent}개`);
   await shoot(start, 'start');
+  // 색인을 켜면 열었던 문서를 뒤에서 읽고, 모두에서 찾아 그 쪽을 연다.
+  await evaluate(start, `[...document.querySelectorAll('.consent button')].find((b) => b.textContent === '사용').click()`);
+  await until('색인 켜짐', async () => (await evaluate<boolean>(start, `!!document.querySelector('.library-bar')`)) || undefined);
+  await evaluate(
+    start,
+    `const wanted = document.querySelector('#library input'); wanted.value = '시 험'; wanted.dispatchEvent(new Event('input'))`,
+  );
+  const everywhere = await until('전체 검색', async () => {
+    const found = await evaluate<number>(start, `document.querySelectorAll('.found-document').length`);
+    return found === files.length ? found : undefined;
+  });
+  check(true, `전체 검색으로 문서 ${everywhere}개에서 찾음`);
+  await shoot(start, 'library');
+  await evaluate(
+    start,
+    `[...document.querySelectorAll('.found-document')].find((d) => d.querySelector('header').textContent.startsWith('elements.docx')).querySelectorAll('.found')[2].click()`,
+  );
+  const opened = await windowOf('elements.docx ');
+  await until('찾은 자리', async () => (await evaluate<boolean>(opened, `!!document.querySelector('.mark.strong')`)) || undefined);
+  check((await evaluate<string>(opened, `document.getElementById('page').value`)) === '3', '전체 검색 결과에서 그 쪽이 열림');
+  await evaluate(opened, `[...document.querySelectorAll('.side-tabs button')].find((b) => b.textContent === '요약').click()`);
+  await until('요약', async () => (await evaluate<boolean>(opened, `!!document.querySelector('.summary .found')`)) || undefined);
+  await shoot(opened, 'summary');
+  await evaluate(start, `wanted.value = ''; wanted.dispatchEvent(new Event('input'))`);
+
   await evaluate(start, `[...document.querySelectorAll('.recent-open')].find((b) => b.title.endsWith('elements.pdf')).click()`);
   const page = await until('보던 쪽', async () => {
     const at = await evaluate<string>(await windowOf('elements.pdf '), `document.getElementById('page').value`);

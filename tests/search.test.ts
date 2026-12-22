@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { detectOutline } from '../src/outline.ts';
-import { find, fold, snippet } from '../src/search.ts';
+import { find, indexTerms, fold, snippet } from '../src/search.ts';
 
 const pagesOf = (...sources: string[]) => sources.map((source) => ({ source, ...fold(source) }));
 const found = (query: string, ...sources: string[]) =>
@@ -58,4 +58,9 @@ test('조문이 없으면 번호 제목으로 목차를 만든다', () => {
     { title: '1. 배경', level: 1, page: 0 },
     { title: 'Ⅱ. 결론', level: 0, page: 1 },
   ]);
+});
+
+test('색인에서 쪽을 추릴 글: 조문은 제목 꼴도 함께 준다', () => {
+  assert.deepEqual(indexTerms('조회 공시'), { wanted: '조회공시', first: '' });
+  assert.deepEqual(indexTerms('제15조의2'), { wanted: '15조의2', first: '제15조의2(' });
 });

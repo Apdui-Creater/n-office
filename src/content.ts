@@ -41,6 +41,7 @@ export class Content {
 
   private async readPages(): Promise<void> {
     let reported = performance.now();
+    let rested = reported;
     while (this.pages.length < this.engine.pages.length) {
       const text = await this.engine.text(this.pages.length).catch((error): PageText => {
         console.error(error);
@@ -49,10 +50,13 @@ export class Content {
       });
       this.texts.push(text);
       this.pages.push({ source: text.text, ...fold(text.text) });
+      // 화면 쪽에서 글을 뽑는 형식이 있어, 그사이 화면이 멈추지 않게 한다.
+      if (performance.now() - rested > 40) {
+        await new Promise((done) => setTimeout(done));
+        rested = performance.now();
+      }
       if (performance.now() - reported > 200) {
         this.onProgress?.();
-        // 화면 쪽에서 글을 뽑는 형식이 있어, 그사이 화면이 멈추지 않게 한다.
-        await new Promise((done) => setTimeout(done));
         reported = performance.now();
       }
     }

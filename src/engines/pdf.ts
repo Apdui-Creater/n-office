@@ -69,7 +69,7 @@ export async function openPdf(data: ArrayBuffer, { signal, askPassword }: OpenOp
   });
   signal.addEventListener('abort', () => void task.destroy(), { once: true });
   task.onPassword = (answer: (password: string) => void, reason: number) => {
-    void askPassword(reason === pdfjs.PasswordResponses.INCORRECT_PASSWORD).then(answer);
+    void askPassword(reason === pdfjs.PasswordResponses.INCORRECT_PASSWORD).then(answer, () => task.destroy());
   };
   const doc = await task.promise;
 

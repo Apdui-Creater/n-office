@@ -101,6 +101,95 @@ export function onCloseAsked(callback: () => void): void {
 
 export const windowLabel = (): string => (isTauri() ? getCurrentWindow().label : 'dev');
 
+export type IndexState = 'waiting' | 'running' | 'done' | 'failed';
+/** 색인할 때와 견준 지금 파일. 그대로, 내용이 바뀜, 없어짐 */
+export type IndexSource = 'same' | 'changed' | 'missing';
+
+export interface IndexedDocument {
+  id: number;
+  name: string;
+  folder: string;
+  state: IndexState;
+  error: string | null;
+  source: IndexSource;
+  /** 글자가 없는 문서 */
+  empty: boolean;
+}
+
+export interface IndexStatus {
+  /** 아직 고르지 않았으면 null */
+  enabled: boolean | null;
+  /** 회사 설정으로 꺼 두어 바꿀 수 없다. */
+  managed: boolean;
+  paused: boolean;
+  file: string;
+  size: number;
+  excluded: string[];
+  documents: IndexedDocument[];
+}
+
+export interface FoundDocument {
+  id: number;
+  name: string;
+  folder: string;
+  source: IndexSource;
+  /** 찾은 쪽의 전체 수. pages 에는 앞의 일부만 있다. */
+  total: number;
+  pages: { page: number; source: string }[];
+}
+
+export interface Jump {
+  page: number;
+  query: string;
+}
+
+export const indexStatus = async (): Promise<IndexStatus | null> => (isTauri() ? invoke('index_status') : null);
+export const enableIndex = (on: boolean): Promise<void> => invoke('enable_index', { on });
+export const pauseIndex = (on: boolean): Promise<void> => invoke('pause_index', { on });
+export const excludeFolder = (): Promise<void> => invoke('exclude_folder');
+export const includeFolder = (folder: string): Promise<void> => invoke('include_folder', { folder });
+export const removeIndexed = (id: number): Promise<void> => invoke('remove_indexed', { id });
+export const retryIndexed = (id: number): Promise<void> => invoke('retry_indexed', { id });
+export const clearIndex = (): Promise<void> => invoke('clear_index');
+
+/** 이 창의 문서를 색인해야 하면 번호를 준다. */
+export const beginIndex = async (hash: string): Promise<number | null> =>
+  isTauri() ? invoke('begin_index', { hash }) : null;
+
+/** 창 없이 색인할 다음 문서. 다른 창이 하고 있으면 없다. */
+export const nextIndexJob = async (): Promise<{ id: number; name: string } | null> =>
+  isTauri() ? invoke('next_index_job') : null;
+
+export const readIndexJob = (id: number): Promise<ArrayBuffer> => invoke('read_index_job', { id });
+
+export const saveIndex = (id: number, hash: string, pages: { source: string; folded: string }[]): Promise<void> =>
+  invoke('save_index', { id, hash, pages });
+
+export const failIndex = (id: number, reason: string): Promise<void> => invoke('fail_index', { id, reason });
+
+/** 띄어쓰기를 없앤 글로 찾는다. first 가 든 쪽이 앞에 온다. */
+export const searchIndex = (wanted: string, first: string): Promise<FoundDocument[]> =>
+  invoke('search_index', { wanted, first });
+
+/** 파일이 없으면 false */
+export const openIndexed = (id: number, jump: Jump): Promise<boolean> => invoke('open_indexed', { id, jump });
+
+/** 검색 결과에서 열었으면 갈 자리. 한 번만 준다. */
+export const takeJump = async (): Promise<Jump | null> => (isTauri() ? invoke('take_jump') : null);
+
+/** 문서가 없는 시작 창으로 간다. */
+export const openLibrary = async (): Promise<void> => (isTauri() ? invoke('open_library') : undefined);
+
+/** 색인이 바뀌거나 멈추고 다시 시작할 때마다 알려 준다. */
+export function onIndex(callback: (paused: boolean) => void): void {
+  if (isTauri()) void getCurrentWindow().listen<boolean>('index', ({ payload }) => callback(payload));
+}
+
+/** 이미 열려 있는 문서를 검색 결과에서 눌렀다. */
+export function onJump(callback: () => void): void {
+  if (isTauri()) void getCurrentWindow().listen('jump', callback);
+}
+
 /** 이 창에 새 문서가 배정되면 알려 준다. */
 export function onDocument(callback: () => void): void {
   if (isTauri()) void getCurrentWindow().listen('document', callback);

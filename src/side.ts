@@ -228,6 +228,7 @@ class SearchPane {
   private matches: Match[] = [];
   private items: HTMLButtonElement[] = [];
   private index = -1;
+  private near: number | undefined;
   private timer: number | undefined;
   private view: PageView;
   private content: Content;
@@ -245,6 +246,7 @@ class SearchPane {
     );
     this.body = element('div', { className: 'side-body search' }, box, this.note, this.list);
     this.input.oninput = () => {
+      this.near = undefined;
       clearTimeout(this.timer);
       this.timer = window.setTimeout(() => this.start(), TYPING_DELAY);
     };
@@ -261,8 +263,10 @@ class SearchPane {
     this.input.select();
   }
 
-  find(query: string): void {
+  /** near 를 주면 그 쪽에 있는 결과부터 보여 준다. */
+  find(query: string, near?: number): void {
     this.input.value = query;
+    this.near = near;
     this.start();
   }
 
@@ -292,8 +296,10 @@ class SearchPane {
 
   /** 지금 보는 쪽부터 가장 가까운 결과로 간다. 조문은 제목으로 간다. */
   private selectFirst(): void {
-    const heading = this.matches.findIndex((m) => m.heading);
-    const near = heading >= 0 ? heading : this.matches.findIndex((m) => m.page >= this.view.current);
+    const heading = this.near === undefined ? this.matches.findIndex((m) => m.heading) : -1;
+    const from = this.near ?? this.view.current;
+    const here = this.matches.findIndex((m) => m.page === from && m.heading);
+    const near = heading >= 0 ? heading : here >= 0 ? here : this.matches.findIndex((m) => m.page >= from);
     if (near >= 0) this.select(near);
     else if (this.matches.length && this.content.complete) this.select(0);
   }
