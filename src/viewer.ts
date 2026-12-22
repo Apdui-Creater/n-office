@@ -19,6 +19,8 @@ export type Fit = 'width' | 'page' | undefined;
 export class PageView {
   private hosts: HTMLElement[] = [];
   private pages: LazyPages;
+  /** 여러 쪽이 한 화면에 보이면 스크롤 자리만으로는 어느 쪽을 골랐는지 알 수 없다. */
+  private chosen: { page: number; top: number } | undefined;
   private resize: ResizeObserver;
   /** 창 크기에 맞추는 중이면 그 방식, 직접 고른 확대율이면 undefined */
   fit: Fit = 'width';
@@ -51,14 +53,24 @@ export class PageView {
     scroller.addEventListener('scroll', this.scrolled);
   }
 
-  private scrolled = () => this.onChange?.();
+  private scrolled = () => {
+    if (this.chosen && Math.abs(this.scroller.scrollTop - this.chosen.top) > 1) this.chosen = undefined;
+    this.onChange?.();
+  };
+
+  /** 스크롤을 움직이기 전까지 이 쪽을 보고 있는 것으로 친다. */
+  private choose(page: number): void {
+    this.chosen = { page, top: this.scroller.scrollTop };
+    this.onChange?.();
+  }
 
   get pageCount(): number {
     return this.hosts.length;
   }
 
-  /** 화면 가운데에 걸린 쪽(0부터) */
+  /** 골라서 간 쪽. 고르지 않았으면 화면 가운데에 걸린 쪽(0부터) */
   get current(): number {
+    if (this.chosen) return this.chosen.page;
     const middle = this.scroller.scrollTop + this.scroller.clientHeight / 2;
     let low = 0;
     let high = this.hosts.length - 1;
@@ -74,7 +86,7 @@ export class PageView {
   addPages(): void {
     const added = document.createDocumentFragment();
     for (let i = this.hosts.length; i < this.engine.pages.length; i++) {
-      const host = element('div', { className: 'page' });
+      const host = element('div', { className: 'page', onclick: () => this.choose(i) });
       this.hosts.push(host);
       this.applySize(i);
       this.pages.add(host);
@@ -88,7 +100,7 @@ export class PageView {
   goTo(page: number): void {
     const index = Math.min(this.hosts.length - 1, Math.max(0, page));
     this.scroller.scrollTop = this.hosts[index].offsetTop - GAP / 2;
-    this.onChange?.();
+    this.choose(index);
   }
 
   /** 쪽 안의 자리가 화면 위쪽 3분의 1쯤에 오게 한다. 이미 보이면 움직이지 않는다. */
@@ -101,7 +113,7 @@ export class PageView {
     }
     const left = host.offsetLeft + box.x * this.scale;
     if (left < scrollLeft || left + box.w * this.scale > scrollLeft + clientWidth) this.scroller.scrollLeft = left - GAP;
-    this.onChange?.();
+    this.choose(page);
   }
 
   /** 표시할 자리가 바뀌었을 때 부른다. */
@@ -128,6 +140,7 @@ export class PageView {
     this.pages.releaseAll();
     this.hosts.forEach((_, i) => this.applySize(i));
     this.scroller.scrollTop = anchor.offsetTop + offset * next;
+    if (this.chosen) this.chosen.top = this.scroller.scrollTop;
     this.center();
     this.pages.watch();
     this.onChange?.();
