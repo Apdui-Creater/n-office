@@ -349,8 +349,11 @@ async function bundle(start: Target, folder: string): Promise<void> {
     await shoot(start, `to-${kind}`);
     for (const name of names) {
       const file = join(folder, `${name}.${kind}`);
-      const inside = await (await JSZip.loadAsync(readFileSync(file))).file(part)?.async('string');
-      check(kind === 'pptx' ? !!inside?.includes('<p:pic>') : !!inside?.includes('시험') && (inside.includes('<w:tbl>') || name === '발표'), `${target}로 바꾸기`, name, `${statSync(file).size}바이트`);
+      const zip = await JSZip.loadAsync(readFileSync(file));
+      const inside = await zip.file(part)!.async('string');
+      // 그림으로 만든 PPT 에는 글이 하나도 남지 않아야 한다.
+      const whole = kind === 'pptx' ? zip.file(/slides\/slide\d+\.xml$/).length === 5 && zip.file(/media\/page\d+\.jpg$/).length === 5 && inside.includes('<p:pic>') && !inside.includes('시험') : inside.includes('시험') && (inside.includes('<w:tbl>') || name === '발표');
+      check(whole, `${target}로 바꾸기`, name, `${statSync(file).size}바이트`);
       cpSync(file, join('smoke-out', `${name}.${kind}`));
     }
   }

@@ -3,7 +3,7 @@ import { DocumentError } from '../errors.ts';
 import { pictureOf } from '../pdf/export.ts';
 import { layOut } from './layout.ts';
 import { browser, Painter } from './painter.ts';
-import { readScan } from '../ocr/scan.ts';
+import { poorNote, readScan } from '../ocr/scan.ts';
 import { Reader } from '../ocr/reader.ts';
 import { readLeaf } from './pdf.ts';
 import { writeSlides, type Slide } from './slides.ts';
@@ -39,6 +39,7 @@ export async function pdfToWord(doc: PDFDocumentProxy, pages: Turned[], scans: b
   const painter = new Painter(browser);
   const reader = new Reader(signal);
   let read = false;
+  const poor: number[] = [];
   try {
     const writing = await layOut(pages.length, async (i) => {
       signal.throwIfAborted();
@@ -46,6 +47,7 @@ export async function pdfToWord(doc: PDFDocumentProxy, pages: Turned[], scans: b
       const { index, turns } = pages[i];
       const leaf = await readLeaf(doc, index, turns, painter);
       const layer = scans && (await readScan(doc, index, turns, reader, signal));
+      if (layer && layer.poor) poor.push(i + 1);
       if (!layer || !layer.readings.length || layer.width !== leaf.width) return leaf;
       read = true;
       leaf.words.push(...layer.readings.map((reading) => ({ ...reading, font: '', bold: false, italic: false, color: '000000', hidden: true })));
@@ -53,6 +55,7 @@ export async function pdfToWord(doc: PDFDocumentProxy, pages: Turned[], scans: b
       return leaf;
     });
     signal.throwIfAborted();
+    if (poor.length) writing.notes.unshift(poorNote(poor));
     if (read) writing.notes.unshift('스캔에서 읽은 글자는 틀릴 수 있음');
     step('Word 파일을 만드는 중…');
     return await work({ writing }, signal);

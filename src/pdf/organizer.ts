@@ -37,6 +37,7 @@ import type { Finish } from './finish.ts';
 import { Grid } from './grid.ts';
 import { pictureOf, type Picture } from './export.ts';
 import { every, ranges, type Group } from './order.ts';
+import { poorNote } from '../ocr/scan.ts';
 import { turned, type Mark, type MarkKind, type Placed } from './marks.ts';
 import { stampImage } from './stamp.ts';
 import type { Paper } from './paper.ts';
@@ -728,7 +729,7 @@ export class Organizer {
         layers.push(await readScan(entry.doc!, index, turns, reader, signal));
       }
       if (!layers.some((layer) => layer)) throw new DocumentError('이미 글이 있는 PDF라 읽을 스캔이 없음', '');
-      if (!layers.some((layer) => layer?.readings.length)) throw new DocumentError('읽을 수 있는 글자를 찾지 못함', '');
+      if (!layers.some((layer) => layer?.readings.length)) throw new DocumentError(layers.some((layer) => layer?.poor) ? '글자를 읽지 못함. 쪽이 눕거나 뒤집혔으면 [쪽 정리]에서 돌린 뒤 다시 하세요' : '읽을 수 있는 글자를 찾지 못함', '');
       return layers;
     } finally {
       reader.close();
@@ -898,7 +899,10 @@ export class Organizer {
       const [{ entry }] = own;
       const make = this.tool === 'word' ? this.converting(signal) : this.assembling(signal, losses);
       try {
-        const { data, kind, notes = [] } = await make(own, this.tool === 'word' ? undefined : await this.finishOf(own, own, signal));
+        const finish = this.tool === 'word' ? undefined : await this.finishOf(own, own, signal);
+        const { data, kind, notes = [] } = await make(own, finish);
+        const poor = own.flatMap(({ index }, i) => (finish?.read?.[i]?.poor ? [index + 1] : []));
+        if (poor.length) notes.push(poorNote(poor));
         signal.throwIfAborted();
         // 거의 줄지 않은 새 파일은 남길 까닭이 없다.
         if (this.tool === 'compress' && data.byteLength > entry.file.size * 0.97) throw new DocumentError('이미 충분히 작아 저장하지 않음', '');

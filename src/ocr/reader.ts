@@ -10,6 +10,8 @@ export interface Text extends Spot {
 export interface Page {
   texts: Text[];
   rules: Stroke[];
+  /** 글줄은 많은데 거의 읽지 못했다. 눕거나 뒤집힌 쪽일 때가 많다. */
+  poor: boolean;
   /** 바로 세우려고 그림 가운데를 중심으로 왼쪽으로 돌린 각도(라디안) */
   tilt: number;
 }
@@ -56,7 +58,8 @@ export class Reader {
     const pen = straight.getContext('2d', { willReadFrequently: true })!;
     const rules = findRules(pen.getImageData(0, 0, straight.width, straight.height), dpi * 0.35, dpi / 24);
     if (straight !== canvas) straight.width = straight.height = 0;
-    return { texts: texts.filter(Boolean), rules, tilt };
+    const read = texts.filter(Boolean);
+    return { texts: read, rules, tilt, poor: spots.length >= 5 && read.length < spots.length * 0.5 };
   }
 
   close(): void {
