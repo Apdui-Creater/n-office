@@ -1,5 +1,5 @@
 import {
-  concatTransformationMatrix, drawObject, PDFDocument, PDFPage, popGraphicsState, pushGraphicsState, setGraphicsState, StandardFonts,
+  concatTransformationMatrix, decodePDFRawStream, drawObject, PDFArray, PDFDocument, PDFName, PDFPage, PDFRawStream, popGraphicsState, pushGraphicsState, setGraphicsState, StandardFonts,
   beginText, endText, rgb, setFillingColor, setFontAndSize, setTextMatrix, showText,
   type PDFOperator,
 } from '@cantoo/pdf-lib';
@@ -82,6 +82,7 @@ export async function finish(doc: PDFDocument, { trims, stamp, numbers, compress
   if (compress && encode) await shrink(doc.context, compress, encode);
   const pages = doc.getPages();
   for (const [i, page] of pages.entries()) if (trims?.[i]) trim(page, trims[i]);
+  if (stamp || numbers) for (const page of pages) balance(page);
   if (stamp) await drawStamp(doc, pages, stamp);
   if (numbers) await drawNumbers(doc, pages, numbers);
 }
@@ -92,6 +93,50 @@ function trim(page: PDFPage, { x, y, w, h }: Rect): void {
   const [x1, y1] = place(x * width, (1 - y - h) * height);
   const [x2, y2] = place((x + w) * width, (1 - y) * height);
   page.setCropBox(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
+}
+
+/** 내용에서 상태를 담아 둔 수(q)와 되돌린 수(Q)의 차이. least 는 담아 둔 것보다 더 되돌린 만큼, last 는 끝까지 되돌리지 않은 만큼이다. */
+export function depthOf(content: string): { least: number; last: number } {
+  let [least, depth] = [0, 0];
+  // 글, 주석, 그림 자료 속의 글자는 명령이 아니므로 통째로 건너뛴다.
+  const tokens = /%[^\r\n]*|<<|>>|<[^>]*>|\bID\s[^]*?\sEI(?=\s|$)|[^\s()<>[\]{}/%]+|\/[^\s()<>[\]{}/%]*|[^]/g;
+  for (let found = tokens.exec(content); found; found = tokens.exec(content)) {
+    const [token] = found;
+    if (token[0] === '(') {
+      // 괄호가 겹친 글은 짝이 맞을 때까지 한 글자씩 본다.
+      let inside = 1;
+      let at = found.index + 1;
+      for (; at < content.length && inside; at++) {
+        if (content[at] === '\\') at++;
+        else if (content[at] === '(') inside++;
+        else if (content[at] === ')') inside--;
+      }
+      tokens.lastIndex = at;
+    } else if (token === 'q') depth++;
+    else if (token === 'Q') least = Math.min(least, --depth);
+  }
+  return { least: Math.abs(least), last: depth - least };
+}
+
+/** 상태를 되돌리지 않고 끝난 쪽에서는 새로 얹는 것의 크기와 자리가 틀어진다. 모자란 만큼 채운다. */
+function balance(page: PDFPage): void {
+  const { context } = page.doc;
+  const contents = page.node.Contents();
+  if (!contents) return;
+  const parts = contents instanceof PDFArray ? contents.asArray() : [page.node.get(PDFName.of('Contents'))!];
+  let text = '';
+  try {
+    for (const part of parts) {
+      const stream = context.lookup(part);
+      if (stream instanceof PDFRawStream) text += `${new TextDecoder('latin1').decode(decodePDFRawStream(stream).decode())}\n`;
+    }
+  } catch {
+    return; // 읽지 못하는 내용은 화면에도 나오지 않는다
+  }
+  const { least, last } = depthOf(text);
+  if (!least && !last) return;
+  const more = (mark: string, count: number) => (count ? [context.register(context.stream(`\n${mark.repeat(count)}`))] : []);
+  page.node.set(PDFName.of('Contents'), context.obj([...more('q ', least), ...parts, ...more('Q ', last)]));
 }
 
 /** 앞 내용이 바꿔 둔 상태에 흔들리지 않도록 그 내용은 pdf-lib 가 따로 감싼다. */

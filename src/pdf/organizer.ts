@@ -540,14 +540,17 @@ export class Organizer {
   }
 
   /** 새 PDF 에 할 일. own 은 그 파일의 모든 쪽, chosen 은 그 가운데 만들 쪽이다. */
-  private async finishOf(chosen: Page[], own: Page[]): Promise<Finish> {
+  private async finishOf(chosen: Page[], own: Page[], signal: AbortSignal): Promise<Finish> {
     const does = new Set(this.decors);
     const { number, compress } = this.decor;
     const finish: Finish = {};
     if (does.has('compress')) finish.compress = compress.level;
     if (does.has('trim')) {
       finish.trims = [];
-      for (const page of chosen) finish.trims.push(await this.trimOf(page));
+      for (const page of chosen) {
+        signal.throwIfAborted();
+        finish.trims.push(await this.trimOf(page));
+      }
     }
     if (does.has('mark')) finish.stamp = await stampOf(await this.markMade());
     if (does.has('number')) {
@@ -700,7 +703,7 @@ export class Organizer {
       const [{ entry }] = own;
       const make = this.assembling(signal, losses);
       try {
-        const { data } = await make(own, await this.finishOf(own, own));
+        const { data } = await make(own, await this.finishOf(own, own, signal));
         signal.throwIfAborted();
         // 거의 줄지 않은 새 파일은 남길 까닭이 없다.
         if (this.tool === 'compress' && data.byteLength > entry.file.size * 0.97) throw new DocumentError('이미 충분히 작아 저장하지 않음', '');
@@ -733,7 +736,7 @@ export class Organizer {
     void compare(`${entry.file.name} ${index + 1}쪽`, entry.doc!, index, turns, async (signal) => {
       const make = this.assembling(signal, new Set());
       try {
-        return (await make([page], await this.finishOf([page], own))).data;
+        return (await make([page], await this.finishOf([page], own, signal))).data;
       } finally {
         make.end();
       }

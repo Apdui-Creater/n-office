@@ -442,7 +442,14 @@ export class Tools {
 
   private async load(entry: Entry, same = false): Promise<{ blob: Blob; kind: ImageKind }> {
     const data = await readImage(entry.file.id, same).catch((error) => {
-      if (error === CHANGED) throw new DocumentError('미리 본 뒤 내용이 바뀜. 눌러서 다시 확인해 주세요', '');
+      if (error === CHANGED) {
+        // 이어 붙인 모습은 저장이 끝나면 다시 그리므로, 작은 그림만 버리면 바뀐 내용이 보인다.
+        entry.small = undefined;
+        throw new DocumentError(
+          this.tool === 'join' ? `${entry.file.name}의 내용이 미리 본 뒤 바뀌어 다시 그렸습니다. 확인하고 저장해 주세요` : '미리 본 뒤 내용이 바뀜. 눌러서 다시 확인해 주세요',
+          '',
+        );
+      }
       console.error(error);
       throw new DocumentError('사진을 읽을 수 없습니다', '파일이 옮겨졌거나 읽을 권한이 없습니다.');
     });
@@ -489,7 +496,7 @@ export class Tools {
     const parts: { blob: Blob; kind: ImageKind }[] = [];
     for (const [i, entry] of entries.entries()) {
       signal?.throwIfAborted();
-      parts.push(side ? { blob: smalls[i].blob, kind: 'webp' } : await this.load(entry));
+      parts.push(side ? { blob: smalls[i].blob, kind: 'webp' } : await this.load(entry, true));
     }
     const made = await editor.join(parts, { spots, size, color: gapColor, output: side ? { kind: 'webp', quality: 0.9 } : this.outputFor() });
     if ('problem' in made) throw new DocumentError(made.problem, '');
@@ -523,6 +530,7 @@ export class Tools {
     try {
       if (tool === 'join') return await this.drawJoined(turn);
       const { blob, kind } = await this.load(entry);
+      entry.small = undefined; // 그사이 바뀐 파일이면 크기도 다르다
       if (turn !== this.turn) return;
       if (entry.note.className === 'recent-place') entry.note.textContent = this.noteFor(entry);
       const placing = tool === 'crop' || tool === 'hide';

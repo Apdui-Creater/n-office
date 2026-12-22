@@ -5,7 +5,7 @@ import { deflateSync } from 'node:zlib';
 import { degrees, PDFDocument, PDFName, PDFNumber, PDFRawStream } from '@cantoo/pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { assemble, openSource } from '../src/pdf/assemble.ts';
-import { finish, numberSpot, type Finish } from '../src/pdf/finish.ts';
+import { depthOf, finish, numberSpot, type Finish } from '../src/pdf/finish.ts';
 import { unfilter, type Encode } from '../src/pdf/shrink.ts';
 
 async function run(doc: PDFDocument, last: Finish, encode?: Encode): Promise<Uint8Array> {
@@ -104,4 +104,25 @@ test('PNG 식으로 적은 줄을 푼다', () => {
   // 한 줄에 두 점, 한 점에 한 칸
   const lines = [[0, 10, 20], [1, 5, 5], [2, 1, 1], [3, 1, 1], [4, 1, 1]];
   assert.deepEqual([...unfilter(Uint8Array.from(lines.flat()), 2, 1)], [10, 20, 5, 10, 6, 11, 4, 8, 5, 9]);
+});
+
+test('담아 둔 상태와 되돌린 상태를 센다. 글과 그림 속의 글자는 세지 않는다', () => {
+  const same = (content: string, least: number, last: number) => assert.deepEqual(depthOf(content), { least, last }, content);
+  same('q 1 0 0 1 0 0 cm Q', 0, 0);
+  same('q q Q q', 0, 2);
+  same('Q Q q', 2, 1);
+  same('q (Q (Q) \\) Q) Tj <51> Tj /Q gs % Q\nBT/F1 1 Tf(a)Tj ET Q', 0, 0);
+  same('q BI /W 1 /H 1 ID Q Q (( Q EI Q', 0, 0);
+  same('q[(Q)3(q)]TJ/a<</MCID 0>>BDC EMC Q', 0, 0);
+});
+
+test('상태를 되돌리지 않고 끝난 쪽에도 제자리에 번호를 적는다', async () => {
+  for (const content of ['q 0.1 0 0 0.1 5 5 cm q 2 0 0 2 0 0 cm q', 'Q Q 0.1 0 0 0.1 0 0 cm', '0.1 0 0 0.1 0 0 cm q']) {
+    const doc = await PDFDocument.create();
+    const page = doc.addPage([400, 600]);
+    page.node.set(PDFName.of('Contents'), doc.context.register(doc.context.stream(content)));
+    const { texts: [found] } = await seen(await run(doc, { numbers: { texts: ['7'], place: 6, size: 10 } }), 1);
+    const spot = numberSpot(6, { width: 400, height: 600 }, { width: 0, height: 10 });
+    assert.ok(Math.abs(found.x - spot.x) < 0.01 && Math.abs(found.y - spot.y - 8) < 0.01, `${content}: ${JSON.stringify(found)}`);
+  }
 });
