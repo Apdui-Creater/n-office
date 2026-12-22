@@ -85,7 +85,7 @@ export async function readScan(doc: PDFDocumentProxy, index: number, turns: numb
 export function sizesOf(lines: { text: string; w: number; h: number }[]): number[] {
   const rough = lines.map(({ text, w, h }) => {
     // 한글은 폭이 글자 크기와 거의 같다. 짧은 글은 높이가 더 믿을 만하다.
-    const wide = [...text].reduce((sum, letter) => sum + (letter === ' ' ? 0.32 : letter > '\u2e80' ? 0.96 : 0.54), 0);
+    const wide = [...text].reduce((sum, letter) => sum + (letter === ' ' ? 0.32 : letter > '\u2e80' ? 1 : 0.55), 0);
     const tall = h * 0.8;
     return wide >= 8 ? Math.min(tall * 1.25, Math.max(tall * 0.7, w / wide)) : tall;
   });

@@ -42,8 +42,8 @@ export const widthOf = ({ w, h }: Spot): number => Math.min(3200, Math.max(16, M
 
 /** 자신이 없는 글은 비운다. 얼룩이나 도장을 글로 읽은 것이 많다. */
 export async function readLine(photo: Photo, { recognize, letters }: Pick<Models, 'recognize' | 'letters'>): Promise<{ text: string; sure: number }> {
-  const { text, sure } = decode(await recognize(tensor(photo, [0.5, 0.5, 0.5], [0.5, 0.5, 0.5])), letters);
-  return { text: sure > 0.5 ? text.trim() : '', sure };
+  const { read, at, steps, sure } = decode(await recognize(tensor(photo, [0.5, 0.5, 0.5], [0.5, 0.5, 0.5])), letters);
+  return { text: sure > 0.5 ? spaced(read, at, steps, photo).normalize('NFC').trim() : '', sure };
 }
 
 /** 그림의 폭과 높이는 32의 배수여야 한다. */
@@ -97,19 +97,73 @@ function tensor({ data, width, height }: Photo, mean: number[], deviation: numbe
   return { data: made, dims: [1, 3, height, width] };
 }
 
-/** 같은 글자가 이어지면 하나로 치고 빈칸표는 뺀다. */
-export function decode({ data, dims }: Tensor, letters: string[]): { text: string; sure: number } {
+/** 같은 글자가 이어지면 하나로 치고 빈칸표는 뺀다. at 은 글자마다 읽은 걸음이다. */
+export function decode({ data, dims }: Tensor, letters: string[]): { read: string[]; at: number[]; steps: number; sure: number } {
   const [, steps, kinds] = dims;
-  let [text, before, sum, count] = ['', 0, 0, 0];
+  const read: string[] = [];
+  const at: number[] = [];
+  let [before, sum] = [0, 0];
   for (let step = 0; step < steps; step++) {
     let best = 0;
     for (let kind = 1; kind < kinds; kind++) if (data[step * kinds + kind] > data[step * kinds + best]) best = kind;
     if (best && best !== before) {
-      text += letters[best] ?? '';
+      read.push(letters[best] ?? '');
+      at.push(step);
       sum += data[step * kinds + best];
-      count++;
     }
     before = best;
   }
-  return { text: text.normalize('NFC'), sure: count ? sum / count : 0 };
+  return { read, at, steps, sure: read.length ? sum / read.length : 0 };
+}
+
+/** 모델은 띄어쓰기를 자주 빠뜨린다. 글자 사이의 빈 자리를 그림에서 재어 채운다. */
+export function spaced(read: string[], at: number[], steps: number, { data, width, height }: Photo): string {
+  // 바탕보다 짙은 점이 없는 세로줄
+  const light = new Float32Array(width);
+  let [low, high] = [255, 0];
+  for (let x = 0; x < width; x++) {
+    let least = 255;
+    let most = 0;
+    for (let y = Math.round(height * 0.12); y < height * 0.88; y++) {
+      const i = (y * width + x) * 4;
+      const bright = data[i] * 0.3 + data[i + 1] * 0.59 + data[i + 2] * 0.11;
+      least = Math.min(least, bright);
+      most = Math.max(most, bright);
+    }
+    light[x] = least;
+    [low, high] = [Math.min(low, least), Math.max(high, most)];
+  }
+  const blank = high - (high - low) * 0.35;
+  const stride = width / steps;
+  /** 두 글자 가운데 사이에서 가장 넓은 빈 자리 */
+  const gapBetween = (from: number, to: number): number => {
+    let [widest, run] = [0, 0];
+    for (let x = Math.round((from + 0.5) * stride); x < (to + 0.5) * stride && x < width; x++) {
+      run = light[x] > blank ? run + 1 : 0;
+      widest = Math.max(widest, run);
+    }
+    return widest;
+  };
+  const middle = (values: number[]) => values.sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
+  const tight: number[] = [];
+  const loose: number[] = [];
+  const gaps = read.map((letter, i) => {
+    if (!i || letter === ' ') return 0;
+    const parted = read[i - 1] === ' ' && i > 1;
+    const gap = gapBetween(at[parted ? i - 2 : i - 1], at[i]);
+    (parted ? loose : tight).push(gap);
+    return gap;
+  });
+  // 줄마다 글자 사이가 다르므로, 그 줄의 붙여 쓴 사이와 띄어 쓴 사이를 견준다.
+  const inner = middle(tight);
+  const outer = Math.max(inner + height * 0.16, loose.length > 1 ? middle(loose) : inner + height * 0.26);
+  const enough = inner + (outer - inner) * 0.6;
+  return read
+    .map((letter, i) => {
+      const before = read[i - 1];
+      if (!i || before === ' ' || letter === ' ' || gaps[i] < enough) return letter;
+      const close = /[([{‘“「『<·]/.test(before) || /[)\]}’”」』>·,.:;]/.test(letter) || (/[\d.,-]/.test(before) && /[\d.,-]/.test(letter));
+      return close ? letter : ` ${letter}`;
+    })
+    .join('');
 }

@@ -761,6 +761,7 @@ export class Organizer {
         if (this.tool === 'form') return this.entries.some(({ forms }) => forms.size) ? '칸을 눌러 채우세요.' : '입력 칸이 없는 PDF입니다. 글을 얹으려면 위의 [표시]를 누르세요.';
         if (this.tool === 'secret') return '암호가 걸린 PDF가 없습니다.';
       }
+      if (this.tool === 'scan') return '스캔한 PDF를 추가하세요. 사진은 먼저 위의 [사진을 PDF로]를 눌러 묶으세요.';
       return changing ? 'PDF로 바꿀 한글, Word, PPT 문서를 추가하세요.' : 'PDF를 추가하세요. 사진은 [사진 도구]에서 고칠 수 있습니다.';
     }
     if (this.tool !== 'split') return total ? [{ at: [...this.pages.keys()] }] : '남은 쪽이 없습니다.';
