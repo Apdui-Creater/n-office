@@ -29,6 +29,9 @@ jobs:
       - run: npm test
       - run: cargo test --release
         working-directory: src-tauri
+      # 되살린 캐시에 지난 버전의 설치 파일이 남아 있으면 두 개가 된다.
+      - run: rm -rf src-tauri/target/release/bundle
+        shell: bash
       - run: npx tauri build
       - uses: actions/upload-artifact@v4
         with:
