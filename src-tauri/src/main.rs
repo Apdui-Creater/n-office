@@ -108,6 +108,7 @@ fn new_window(app: &AppHandle, path: Option<PathBuf>) -> tauri::Result<()> {
 /// 이미 열린 문서는 그 창을 앞으로 가져온다. 아니면 비어 있는 `from` 창에, 그것도 아니면 새 창에 연다.
 fn open_paths(app: &AppHandle, paths: Vec<PathBuf>, from: Option<&str>) {
     let documents = app.state::<Documents>();
+    let benches = app.state::<Benches>();
     for path in images::one_per_folder(paths) {
         let path = std::path::absolute(&path).unwrap_or(path);
         if let Some(window) = documents
@@ -118,7 +119,8 @@ fn open_paths(app: &AppHandle, paths: Vec<PathBuf>, from: Option<&str>) {
             let _ = window.set_focus();
             continue;
         }
-        match from.filter(|label| documents.of(label).is_none()) {
+        // 사진 도구를 쓰는 창은 비어 있지 않다. 하던 저장이 끊기지 않게 새 창에 연다.
+        match from.filter(|label| documents.of(label).is_none() && !benches.is_open(label)) {
             Some(label) => {
                 documents.assign(label, path);
                 let _ = app.emit_to(label, "document", ());

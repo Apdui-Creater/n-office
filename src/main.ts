@@ -212,8 +212,9 @@ async function goToPhoto(index: number): Promise<void> {
   if (!place || stepping) return;
   stepping = true;
   try {
-    if (!(await goToImage(index))) return;
-    place = (await imagePlace()) ?? place;
+    const next = await goToImage(index);
+    if (!next) return;
+    place = next;
     document.title = `${await documentName()} - N-Vkit`;
     const data = await readDocument();
     const kind = detectImage(new Uint8Array(data));

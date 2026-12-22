@@ -224,8 +224,9 @@ export function onDocument(callback: () => void): void {
 export const imagePlace = async (): Promise<{ index: number; total: number } | null> =>
   isTauri() ? invoke('image_place') : { index: 0, total: 1 };
 
-/** 같은 폴더의 그 사진을 이 창의 문서로 삼는다. 없으면 false */
-export const goToImage = async (index: number): Promise<boolean> => (isTauri() ? invoke('go_to_image', { index }) : false);
+/** 같은 폴더의 그 사진을 이 창의 문서로 삼고 자리를 돌려준다. 옮기지 않았으면 null */
+export const goToImage = async (index: number): Promise<{ index: number; total: number } | null> =>
+  isTauri() ? invoke('go_to_image', { index }) : null;
 
 export const fillScreen = async (on: boolean): Promise<void> => (isTauri() ? invoke('fill_screen', { on }) : undefined);
 

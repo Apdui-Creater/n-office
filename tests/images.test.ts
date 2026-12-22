@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
-import { detectImage } from '../src/detect.ts';
+import { detectImage, isMoving } from '../src/detect.ts';
 import { DocumentError } from '../src/errors.ts';
 import { between } from '../src/images/areas.ts';
+import { upright } from '../src/images/tiff.ts';
 import { bytes, centered, kindFor, markSpots, pixels, resized } from '../src/images/edit.ts';
 
 const PHOTOS = new URL('fixtures/photos/', import.meta.url);
@@ -33,6 +34,36 @@ test('문서와 글은 사진으로 보지 않고, HEIC 는 까닭을 알려 준
   assert.equal(detectImage(text('<html><body>svg</body></html>')), undefined);
   assert.equal(detectImage(new Uint8Array()), undefined);
   assert.throws(() => detectImage(text('\0\0\0\x18ftypheic\0\0\0\0')), DocumentError);
+});
+
+test('움직이는 사진을 가려낸다', () => {
+  const read = (path: string) => readFileSync(new URL(`fixtures/${path}`, import.meta.url));
+  assert.equal(isMoving(read('photos-moving/a.webp'), 'webp'), true);
+  assert.equal(isMoving(read('photos-moving/a.gif'), 'gif'), true);
+  assert.equal(isMoving(read('photos-moving/a.png'), 'png'), true);
+  assert.equal(isMoving(read('photos/3.webp'), 'webp'), false);
+  assert.equal(isMoving(read('photos-moving/still.gif'), 'gif'), false);
+  assert.equal(isMoving(read(encodeURI('photos/10 투명.png')), 'png'), false);
+  assert.equal(isMoving(read('photos/8.avif'), 'avif'), false);
+  assert.equal(isMoving(new Uint8Array(20), 'gif'), false);
+});
+
+test('방향이 적힌 TIFF 는 바로 세운다', () => {
+  // 바로 선 모습 [1 2 3 / 4 5 6] 을 방향마다 어떻게 적어 두는지
+  const stored: Record<number, [number, number[]]> = {
+    1: [3, [1, 2, 3, 4, 5, 6]],
+    2: [3, [3, 2, 1, 6, 5, 4]],
+    3: [3, [6, 5, 4, 3, 2, 1]],
+    4: [3, [4, 5, 6, 1, 2, 3]],
+    5: [2, [1, 4, 2, 5, 3, 6]],
+    6: [2, [3, 6, 2, 5, 1, 4]],
+    7: [2, [6, 3, 5, 2, 4, 1]],
+    8: [2, [4, 1, 5, 2, 6, 3]],
+  };
+  for (const [orientation, [width, pixels]] of Object.entries(stored)) {
+    const made = upright(Uint32Array.from(pixels), { width, height: 6 / width }, Number(orientation));
+    assert.deepEqual([made.width, made.height, [...made.data]], [3, 2, [1, 2, 3, 4, 5, 6]], `방향 ${orientation}`);
+  }
 });
 
 test('크기 조절은 비율을 지키고 상자 안에 맞춘다', () => {

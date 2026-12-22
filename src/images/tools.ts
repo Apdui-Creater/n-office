@@ -1,4 +1,4 @@
-import { detectImage, type ImageKind } from '../detect.ts';
+import { detectImage, isMoving, type ImageKind } from '../detect.ts';
 import { button, element } from '../dom.ts';
 import { DocumentError } from '../errors.ts';
 import { drawIcons } from '../icons.ts';
@@ -16,6 +16,7 @@ import {
 import { Areas } from './areas.ts';
 import { bytes, centered, kindFor, type Edit, type Kind, type Output, type Rect, type Size, type Tool } from './edit.ts';
 import type { Answer } from './edit.worker.ts';
+import { Tiff } from './tiff.ts';
 import { Editor } from './worker.ts';
 
 export const TOOLS: { tool: Tool; name: string; what: string }[] = [
@@ -43,6 +44,8 @@ const LEVELS: [name: string, quality: number][] = [
   ['보통', 0.7],
   ['용량 우선', 0.45],
 ];
+
+const FIRST_ONLY = '첫 장면만 저장';
 
 /** 도구마다 고른 값. 도구를 바꿔도 남아 있다. */
 const start = () => ({
@@ -77,7 +80,8 @@ interface Entry {
   note: HTMLElement;
   crop?: Rect;
   hidden: Rect[];
-  kind?: ImageKind;
+  /** 여러 장면이나 여러 쪽이 들어 있어 첫 것만 저장된다. */
+  many?: boolean;
   /** 자를 자리를 정하는 데 쓴다. 한 번이라도 보여 준 사진에만 있다. */
   size?: Size;
 }
@@ -92,7 +96,10 @@ export class Tools {
   /** 미리보기와 저장은 일꾼을 따로 둔다. 값을 바꿀 때마다 앞 미리보기는 그만둔다. */
   private preview = new Editor();
   private saver = new Editor();
-  private saving = false;
+  /** 하고 있는 저장. 그만두거나 도구를 닫으면 끊는다. */
+  private job: AbortController | undefined;
+  /** 새 미리보기를 시작할 때마다 는다. 앞서 시작한 것은 버린다. */
+  private turn = 0;
   private timer: number | undefined;
   private output = '';
   private urls: string[] = [];
@@ -139,6 +146,10 @@ export class Tools {
     drawIcons(host);
   }
 
+  private get saving(): boolean {
+    return !!this.job;
+  }
+
   get open(): boolean {
     return !this.host.hidden;
   }
@@ -156,12 +167,22 @@ export class Tools {
   }
 
   async close(): Promise<void> {
+    clearTimeout(this.timer);
+    this.turn++;
     this.preview.stop();
-    this.saver.stop();
+    this.stopSaving();
     this.clearStage();
     this.host.hidden = true;
     this.onClose?.();
     await closeBench();
+  }
+
+  /** 파일을 읽거나 쓰기를 기다리는 중이어도 다음 사진으로 넘어가지 않는다. */
+  private stopSaving(): void {
+    this.job?.abort();
+    this.job = undefined;
+    this.saver.stop();
+    this.panel.inert = false;
   }
 
   private add(files: ImageFile[]): void {
@@ -224,6 +245,7 @@ export class Tools {
     this.folder.textContent = `저장할 곳: ${this.output || '원본과 같은 폴더'}`;
     this.labelSave();
     this.preview.stop();
+    this.turn++;
     clearTimeout(this.timer);
     if (!this.chosen) {
       this.clearStage();
@@ -301,9 +323,10 @@ export class Tools {
       console.error(error);
       throw new DocumentError('사진을 읽을 수 없습니다', '파일이 옮겨졌거나 읽을 권한이 없습니다.');
     });
-    const kind = detectImage(new Uint8Array(data));
+    const seen = new Uint8Array(data);
+    const kind = detectImage(seen);
     if (!kind) throw new DocumentError('사진이 아닙니다', '');
-    entry.kind = kind;
+    entry.many = kind === 'tiff' ? tiffPages(data) > 1 : isMoving(seen, kind);
     return { blob: new Blob([data]), kind };
   }
 
@@ -320,10 +343,11 @@ export class Tools {
   }
 
   private async drawPreview(entry: Entry): Promise<void> {
-    const { tool } = this;
+    const { tool, turn } = this;
     this.caption.textContent = '미리보기를 만드는 중…';
     try {
       const { blob, kind } = await this.load(entry);
+      if (turn !== this.turn) return;
       const placing = tool === 'crop' || tool === 'hide';
       const problem = this.problem();
       const edit = placing || problem ? {} : this.editFor(entry);
@@ -331,7 +355,7 @@ export class Tools {
       // 자리를 정하는 도구는 원본을 보여 주고 그 위에 네모를 그린다.
       const output = placing || problem ? { kind: 'webp' as const, quality: 0.85 } : this.outputFor();
       const made = await this.preview.run(blob, kind, edit, output);
-      if (entry !== this.chosen || tool !== this.tool) return;
+      if (turn !== this.turn) return;
       if ('problem' in made) throw new DocumentError(made.problem, '');
       const image = this.picture(made.blob);
       await image.decode();
@@ -345,7 +369,7 @@ export class Tools {
         this.caption.textContent = problem || this.describe(entry, made);
       }
     } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return;
+      if (turn !== this.turn) return;
       if (!(error instanceof DocumentError)) console.error(error);
       this.clearStage();
       this.caption.textContent = error instanceof DocumentError ? [error.title, error.message].filter(Boolean).join('. ') : '미리보기를 만들지 못했습니다.';
@@ -360,7 +384,7 @@ export class Tools {
   private describe(entry: Entry, made: Extract<Answer, { blob: Blob }>): string {
     const { size } = entry.file;
     const less = this.tool === 'compress' ? (made.blob.size < size ? ` (${Math.round((1 - made.blob.size / size) * 100)}% 줄어듦)` : ' (더 줄지 않음)') : '';
-    return `${made.width} × ${made.height} · ${made.kind.toUpperCase()} · ${bytes(size)} → ${bytes(made.blob.size)}${less}${entry.kind === 'gif' || entry.kind === 'tiff' ? ' · 첫 장면만 저장' : ''}`;
+    return `${made.width} × ${made.height} · ${made.kind.toUpperCase()} · ${bytes(size)} → ${bytes(made.blob.size)}${less}${entry.many ? ` · ${FIRST_ONLY}` : ''}`;
   }
 
   /** 그림과 똑같은 크기의 틀에 네모 그리는 판을 덮는다. */
@@ -402,14 +426,14 @@ export class Tools {
 
   /** 한 장이 실패해도 나머지는 이어서 하고, 실패한 사진에는 까닭을 남긴다. */
   private async saveAll(): Promise<void> {
-    if (this.saving) return this.saver.stop();
-    this.saving = true;
+    if (this.job) return this.job.abort(), this.saver.stop();
+    const job = (this.job = new AbortController());
     this.panel.inert = true;
     this.choose(this.tool);
     const output = this.outputFor();
     let saved = 0;
     let skipped = 0;
-    let stopped = false;
+    let firstOnly = 0;
     const entries = this.ready;
     const { length } = entries;
     for (const { note, file } of this.entries) {
@@ -417,39 +441,42 @@ export class Tools {
       note.textContent = bytes(file.size);
     }
     for (const [i, entry] of entries.entries()) {
+      if (job.signal.aborted) break;
       this.result.textContent = `${length}장 중 ${i + 1}번째를 처리하는 중…`;
       try {
-        entry.note.textContent = await this.saveOne(entry, output);
+        entry.note.textContent = await this.saveOne(entry, output, job.signal);
         entry.note.classList.add('done');
         saved++;
+        if (entry.many) firstOnly++;
       } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') {
-          stopped = true;
-          break;
-        }
+        if (job.signal.aborted) break;
         if (!(error instanceof DocumentError)) console.error(error);
         entry.note.textContent = error instanceof DocumentError ? error.title : '저장하지 못함';
         entry.note.classList.add('failed');
         skipped++;
       }
     }
-    this.saving = false;
-    this.panel.inert = false;
-    if (!this.open) return;
+    // 그사이 도구를 닫았다. 다시 열려 있더라도 그 화면은 이 저장과 상관없다.
+    if (this.job !== job) return;
+    const stopped = job.signal.aborted;
+    this.stopSaving();
     this.choose(this.tool);
     const parts = [saved ? `${saved}장을 새 파일로 저장했습니다.` : '저장한 사진이 없습니다.'];
     if (skipped) parts.push(`${skipped}장은 저장하지 않았습니다. 까닭은 목록에 적었습니다.`);
+    if (firstOnly) parts.push(`움직이거나 여러 쪽인 사진 ${firstOnly}장은 첫 장면만 저장했습니다.`);
     if (stopped) parts.push('나머지는 그만두었습니다.');
     this.result.replaceChildren(parts.join(' '));
     if (saved) this.result.append(' ', button('폴더에서 보기', () => void showSaved().catch(console.error)));
   }
 
-  private async saveOne(entry: Entry, output: Output): Promise<string> {
+  private async saveOne(entry: Entry, output: Output, signal: AbortSignal): Promise<string> {
     const { blob, kind } = await this.load(entry);
+    signal.throwIfAborted();
     if (this.tool === 'crop' && !entry.crop && this.options.ratio && !entry.size) {
       // 한 번도 보여 주지 않은 사진은 크기를 모른다.
       const seen = await this.saver.run(blob, kind, {}, { kind: 'jpg', quality: 0.3 });
       if ('width' in seen) entry.size = seen;
+      signal.throwIfAborted();
     }
     const edit = this.editFor(entry);
     if (typeof edit === 'string') throw new DocumentError(edit, '');
@@ -459,11 +486,13 @@ export class Tools {
     if (this.tool === 'compress' && made.blob.size >= entry.file.size && made.kind === kindFor(kind, undefined)) {
       throw new DocumentError('이미 충분히 작아 저장하지 않음', '');
     }
-    const name = await saveImage(entry.file.id, this.tool, made.kind, await made.blob.arrayBuffer()).catch((error) => {
+    const data = await made.blob.arrayBuffer();
+    signal.throwIfAborted();
+    const name = await saveImage(entry.file.id, this.tool, made.kind, data).catch((error) => {
       console.error(error);
       throw new DocumentError('이 폴더에 저장할 수 없음', '');
     });
-    return `${name} · ${bytes(made.blob.size)}`;
+    return `${name} · ${bytes(made.blob.size)}${entry.many ? ` · ${FIRST_ONLY}` : ''}`;
   }
 
   private drawPanel(): void {
@@ -605,6 +634,14 @@ export class Tools {
       note(`${what}. 원본은 그대로 두고 새 파일을 만들며, 촬영 위치 같은 정보는 새 파일에 남지 않습니다.`),
       ...parts,
     );
+  }
+}
+
+function tiffPages(data: ArrayBuffer): number {
+  try {
+    return new Tiff(data).count;
+  } catch {
+    return 1; // 읽지 못하는 까닭은 일꾼이 알려 준다
   }
 }
 

@@ -158,6 +158,18 @@ async function present(): Promise<void> {
   check((await evaluate<string>(main, `document.getElementById('page').value`)) === '2', '끝낸 뒤 발표하던 쪽');
 }
 
+/** 마우스로 사진 위에 네모를 그린다. */
+async function drawArea(target: Target): Promise<void> {
+  const box = await until('가릴 곳을 그릴 판', () =>
+    evaluate<{ x: number; y: number; width: number; height: number } | undefined>(target, `document.querySelector('.areas')?.getBoundingClientRect().toJSON()`),
+  );
+  const mouse = (type: string, x: number, y: number) =>
+    command(target, 'Input.dispatchMouseEvent', { type, x: box.x + box.width * x, y: box.y + box.height * y, button: 'left', buttons: 1, clickCount: 1 });
+  await mouse('mousePressed', 0.6, 0.1);
+  await mouse('mouseMoved', 0.8, 0.3);
+  await mouse('mouseReleased', 0.9, 0.4);
+}
+
 /** 사진을 넘겨 보고, 도구로 새 파일을 만든다. 원본이 그대로인지도 본다. */
 async function photos(): Promise<void> {
   const folder = mkdtempSync(join(tmpdir(), 'photos-'));
@@ -195,15 +207,25 @@ async function photos(): Promise<void> {
     ['압축', '', '1_압축.jpg'],
     ['형식 변환', `[...document.querySelectorAll('.tool-options button')].find((b) => b.textContent === 'WebP').click()`, '1_변환.webp'],
     ['워터마크', `const mark = document.querySelector('.tool-options input[type=text]'); mark.value = '대외비'; mark.dispatchEvent(new Event('input'))`, '1_워터마크.jpg'],
+    ['자르기', `[...document.querySelectorAll('.tool-options button')].find((b) => b.textContent === '1:1').click()`, '1_자르기.jpg'],
+    ['돌리기', `[...document.querySelectorAll('.tool-options button')].find((b) => b.textContent === '오른쪽으로 90도').click()`, '1_돌리기.jpg'],
+    ['사진 보정', `const bright = document.querySelector('.tool-options input[type=range]'); bright.value = '150'; bright.dispatchEvent(new Event('input'))`, '1_보정.jpg'],
+    ['가리기', '', '1_가림.jpg'],
   ]) {
-    await evaluate(first, `[...document.querySelectorAll('.tool-tabs button')].find((b) => b.textContent === '${tab}').click(); ${setUp}`);
-    await until('미리보기', async () => (await evaluate<string>(first, `document.querySelector('.tool-caption').textContent`)).includes('→') || undefined);
+    await evaluate(first, `[...document.querySelectorAll('.tool-tabs button')].find((b) => b.textContent === '${tab}').click(); document.querySelector('.tool-caption').textContent = ''; ${setUp}`);
+    if (tab === '가리기') await drawArea(first);
+    await until(`${tab} 미리보기`, async () => /→|남길 크기|가릴 곳 1곳/.test(await evaluate<string>(first, `document.querySelector('.tool-caption').textContent`)) || undefined);
     if (tab === '워터마크') await shoot(first, 'photo-tools');
     await evaluate(first, `document.querySelector('.tool-save').click()`);
     await until(`${tab} 저장`, async () => existsSync(join(folder, made)) || undefined);
     await until(`${tab} 끝`, async () => (await evaluate<string>(first, `document.querySelector('.tool-result').textContent`)).startsWith('1장을') || undefined);
     check(true, '사진 도구', made, `${readFileSync(join(folder, made)).length}바이트`);
   }
+  const sizeOf = (name: string) =>
+    evaluate<string>(first, `createImageBitmap(new Blob([Uint8Array.from(atob('${readFileSync(join(folder, name)).toString('base64')}'), (c) => c.charCodeAt(0))])).then((i) => i.width + 'x' + i.height)`);
+  const sizes = [];
+  for (const name of ['1_크기조절.jpg', '1_자르기.jpg', '1_돌리기.jpg', '1_보정.jpg', '1_가림.jpg']) sizes.push(await sizeOf(name));
+  check(sizes.join() === '600x400,800x800,800x1200,1200x800,1200x800', '저장한 사진의 크기', sizes);
   check(readFileSync(join(folder, '1_압축.jpg')).length < readFileSync(join(folder, '1.jpg')).length, '압축하면 작아짐');
   check(contents() === original, '사진 원본은 그대로임');
   await press(first, '폴더에서 보기');

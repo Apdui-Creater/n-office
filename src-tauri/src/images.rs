@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering as Atomic};
 use std::sync::Mutex;
 
 use serde::Serialize;
@@ -58,8 +59,10 @@ fn name(path: &Path) -> String {
 fn images_in(folder: &Path) -> io::Result<Vec<PathBuf>> {
     let mut found: Vec<PathBuf> = std::fs::read_dir(folder)?
         .filter_map(|entry| entry.ok())
+        // 폴더를 읽을 때 함께 온 정보만 본다. 파일마다 물으면 네트워크 폴더에서 느리다.
+        .filter(|entry| entry.file_type().is_ok_and(|kind| !kind.is_dir()))
         .map(|entry| entry.path())
-        .filter(|path| is_image(path) && path.is_file())
+        .filter(|path| is_image(path))
         .collect();
     found.sort_by(|a, b| natural(&name(a), &name(b)).then_with(|| a.cmp(b)));
     Ok(found)
@@ -108,16 +111,15 @@ pub fn image_place(window: WebviewWindow, documents: State<Documents>) -> Option
     Some(Place { index, total: album.len() })
 }
 
-/// 같은 폴더의 `index` 번째 사진을 이 창의 문서로 삼는다. 목록 밖이면 false.
+/// 같은 폴더의 `index` 번째 사진을 이 창의 문서로 삼고 그 자리를 돌려준다. 목록 밖이면 None.
 #[tauri::command(async)]
-pub fn go_to_image(window: WebviewWindow, documents: State<Documents>, index: usize) -> bool {
-    let Some(path) = documents.of(window.label()) else { return false };
-    let (album, now) = album(&path);
+pub fn go_to_image(window: WebviewWindow, documents: State<Documents>, index: usize) -> Option<Place> {
+    let (album, now) = album(&documents.of(window.label())?);
     if index == now || index >= album.len() {
-        return false;
+        return None;
     }
     documents.assign(window.label(), album[index].clone());
-    true
+    Some(Place { index, total: album.len() })
 }
 
 #[tauri::command(async)]
@@ -131,7 +133,7 @@ pub struct Benches(Mutex<HashMap<String, Bench>>);
 
 #[derive(Default)]
 struct Bench {
-    files: Vec<PathBuf>,
+    files: Vec<(usize, PathBuf)>,
     /// 없으면 원본과 같은 폴더
     output: Option<PathBuf>,
     saved: Option<PathBuf>,
@@ -154,28 +156,31 @@ impl Benches {
         self.0.lock().unwrap().remove(label);
     }
 
-    /// 이미 있는 사진은 빼고 더한 것만 돌려준다. 번호는 창을 닫을 때까지 바뀌지 않는다.
+    /// 이미 있는 사진은 빼고 더한 것만 돌려준다.
+    /// 번호는 프로그램이 끝날 때까지 다시 쓰지 않는다: 도구를 닫았다 열어도 앞 번호가 다른 사진을 가리키지 않는다.
     pub fn add(&self, label: &str, paths: Vec<PathBuf>) -> Vec<Item> {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
         let mut benches = self.0.lock().unwrap();
         let Some(bench) = benches.get_mut(label) else { return Vec::new() };
         let mut added = Vec::new();
         for path in paths {
-            if bench.files.contains(&path) {
+            if bench.files.iter().any(|(_, file)| *file == path) {
                 continue;
             }
+            let id = NEXT.fetch_add(1, Atomic::Relaxed);
             added.push(Item {
-                id: bench.files.len(),
+                id,
                 name: name(&path),
                 folder: path.parent().unwrap_or(Path::new("")).to_string_lossy().into_owned(),
                 size: path.metadata().map_or(0, |data| data.len()),
             });
-            bench.files.push(path);
+            bench.files.push((id, path));
         }
         added
     }
 
     fn file(&self, label: &str, id: usize) -> Option<PathBuf> {
-        self.0.lock().unwrap().get(label)?.files.get(id).cloned()
+        self.0.lock().unwrap().get(label)?.files.iter().find(|(own, _)| *own == id).map(|(_, path)| path.clone())
     }
 }
 
@@ -357,10 +362,15 @@ mod tests {
         let benches = Benches::default();
         assert!(benches.add("doc-0", vec![folder.join("1.jpg")]).is_empty());
         benches.0.lock().unwrap().insert("doc-0".into(), Bench::default());
-        assert_eq!(benches.add("doc-0", images_from(&[folder.join("1.jpg")])).len(), 1);
+        let first = benches.add("doc-0", images_from(&[folder.join("1.jpg")]))[0].id;
         let added = benches.add("doc-0", images_from(&[folder.clone(), folder.join("글.hwp")]));
-        assert_eq!(added.iter().map(|item| (item.id, item.name.as_str())).collect::<Vec<_>>(), [(1, "2.png")]);
-        assert_eq!(benches.file("doc-0", 1), Some(folder.join("2.png")));
-        assert_eq!(benches.file("doc-1", 0), None);
+        assert_eq!(added.iter().map(|item| item.name.as_str()).collect::<Vec<_>>(), ["2.png"]);
+        assert_eq!(benches.file("doc-0", added[0].id), Some(folder.join("2.png")));
+        assert_eq!(benches.file("doc-1", first), None);
+        // 닫았다 다시 열면 앞 번호로는 아무것도 읽거나 쓸 수 없다.
+        benches.0.lock().unwrap().insert("doc-0".into(), Bench::default());
+        let again = benches.add("doc-0", vec![folder.join("2.png")])[0].id;
+        assert_eq!(benches.file("doc-0", first), None);
+        assert_eq!(benches.file("doc-0", again), Some(folder.join("2.png")));
     }
 }

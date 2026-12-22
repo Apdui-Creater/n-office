@@ -64,6 +64,48 @@ export function detectImage(data: Uint8Array): ImageKind | undefined {
   return undefined;
 }
 
+/** 움직이는 사진인가. 도구는 첫 장면만 저장하므로 미리 알려 주는 데 쓴다. */
+export function isMoving(data: Uint8Array, kind: ImageKind): boolean {
+  const at = (offset: number, text: string) => startsWith(data, ascii(text), offset);
+  switch (kind) {
+    case 'webp':
+      return at(12, 'VP8X') && (data[20] & 2) !== 0;
+    case 'avif':
+      return at(8, 'avis');
+    case 'png':
+      // 움직이는 PNG 는 그림 내용(IDAT)보다 앞에 표시가 있다.
+      for (let i = 8; i + 8 <= data.length && !at(i + 4, 'IDAT'); ) {
+        if (at(i + 4, 'acTL')) return true;
+        i += 12 + new DataView(data.buffer, data.byteOffset + i, 4).getUint32(0);
+      }
+      return false;
+    case 'gif':
+      return gifScenes(data) > 1;
+    default:
+      return false;
+  }
+}
+
+/** 두 장면이 넘으면 더 세지 않는다. */
+function gifScenes(data: Uint8Array): number {
+  const palette = (flags: number) => (flags & 0x80 ? 3 << ((flags & 7) + 1) : 0);
+  let i = 13 + palette(data[10]);
+  let scenes = 0;
+  const skipBlocks = () => {
+    while (i < data.length && data[i]) i += data[i] + 1;
+    i++;
+  };
+  while (i < data.length && scenes < 2) {
+    if (data[i] === 0x21) i += 2;
+    else if (data[i] === 0x2c) {
+      scenes++;
+      i += 11 + palette(data[i + 9]);
+    } else break;
+    skipBlocks();
+  }
+  return scenes;
+}
+
 const isExcel = () =>
   new DocumentError('지원하지 않는 형식입니다', '엑셀 문서는 N-Vkit에서 열지 않습니다. 엑셀에서 열어 주세요.');
 
