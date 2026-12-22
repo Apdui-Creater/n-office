@@ -57,7 +57,10 @@
             <h2 id="area-view">문서 보기</h2>
             <p>받은 한글, PPT, PDF, Word 파일과 사진을 바로 엽니다.</p>
             <div id="formats"></div>
-            <button id="open-big" class="primary" type="button" data-icon="open">파일 열기</button>
+            <div class="buttons">
+              <button id="open-big" class="primary" type="button" data-icon="open">파일 열기</button>
+              <button id="compare-big" type="button" data-icon="versus" title="개정 전후의 규정이나 계약서를 나란히 놓고 바뀐 조문과 문장을 찾습니다">두 문서 비교</button>
+            </div>
             <p class="hint">파일을 이 창에 끌어다 놓아도 됩니다.</p>
           </section>
           <section class="area-card" aria-labelledby="area-show">
@@ -97,6 +100,7 @@
       <section id="tools" class="bench" aria-label="사진 도구" hidden></section>
       <section id="pdf-tools" class="bench" aria-label="PDF 도구" hidden></section>
       <section id="bundle" class="bench" aria-label="문서 묶음" hidden></section>
+      <section id="versus" class="bench" aria-label="두 문서 비교" hidden></section>
       <section id="renamer" class="bench" aria-label="이름 한꺼번에 바꾸기" hidden></section>
     </main>
     <aside id="notes" aria-label="발표노트" hidden></aside>

@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { splitClauses, splitParagraphs } from '../src/compare/clauses.ts';
+import { changes, compare, type Row } from '../src/compare/diff.ts';
+
+const marked = (text: string, ranges: [number, number][]) => ranges.map(([from, to]) => text.slice(from, to));
+const brief = (rows: Row[]) => rows.map(({ kind, before, after }) => `${kind} ${before?.number || before?.section || '-'} ${after?.number || after?.section || '-'}`);
+const law = (...pages: string[]) => splitClauses(pages)!;
+
+test('바뀐 낱말만 찾고 띄어쓰기와 줄바꿈은 견주지 않음', () => {
+  const a = '회사는 매월 10일까지 보고서를 제출한다.';
+  const b = '회사는 매월 15일까지\n보고서를 감사에게 제출 한다.';
+  const { removed, added } = changes(a, b);
+  assert.deepEqual(marked(a, removed), ['10일까지']);
+  assert.deepEqual(marked(b, added), ['15일까지', '감사에게']);
+  assert.deepEqual(changes('가. 보관한다.', '가. 보관한다.\n나. 폐기한다.').removed, []);
+  assert.deepEqual(changes('보고 하여야 한다', '보고하여야\n한다'), { removed: [], added: [], spots: [] });
+});
+
+test('같은 자리를 빼면 두 글이 같아짐', () => {
+  let seed = 7;
+  const random = (n: number) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+  for (let round = 0; round < 300; round++) {
+    const words = Array.from({ length: 12 }, () => ['가나', '다라마', '바', '사아자', '하여야', '하여'][random(6)]);
+    const other = words.flatMap((word) => (random(4) ? [word] : random(2) ? [] : [word, '보내야']));
+    const [a, b] = [words.join(' '), other.join(' ')];
+    const { removed, added } = changes(a, b);
+    const without = (text: string, ranges: [number, number][]) => ranges.reduceRight((left, [from, to]) => left.slice(0, from) + left.slice(to), text).replace(/\s+/g, '');
+    assert.equal(without(a, removed), without(b, added), `${a} / ${b}`);
+  }
+});
+
+test('조문이 끼어들어 번호가 밀려도 같은 조문끼리 견줌', () => {
+  const a = law('규정\n제1조(목적) 이 규정은 업무를 정한다.\n제2조(보고) 매월 보고한다.\n제3조(감사) 감사는 해마다 한다.\n제4조(폐지) 이 조는 없어진다.');
+  const b = law('규정\n제1조(목적) 이 규정은 업무를 정한다.\n제2조(정의) 용어의 뜻은 다음과 같다.\n제3조(보고) 매주 보고한다.\n제4조(감사) 감사는 해마다 한다.');
+  const rows = compare(a, b, true);
+  assert.deepEqual(brief(rows), ['same - -', 'same 제1조 제1조', 'added - 제2조', 'changed 제2조 제3조', 'changed 제3조 제4조', 'removed 제4조 -']);
+});
+
+test('차례, 머리말, 쪽 번호, 줄 앞에 온 인용은 조문으로 보지 않음', () => {
+  const body = ['제1조(목적) 이 규정은', '제2조(정의) 뜻은', '제3조(보고) 보고는', '제4조(감사) 감사는'];
+  const pages = ['차례\n제1조(목적) 1\n제2조(정의) 2\n제3조(보고) 3\n제4조(감사) 4\n부칙 5', ...body.map((line, i) => `업무 규정\n${line} 정한다.\n앞의\n${i === 3 ? '제2조(정의)\n를 따른다.\n' : ''}다음\n- ${i + 1} -`), '업무 규정\n부칙\n제1조(시행일) 오늘부터 시행한다.\n끝\n- 5 -'];
+  const made = law(...pages);
+  assert.deepEqual(made.map(({ section, number, name }) => [section, number, name].join('|')), ['||', '|제1조|목적', '|제2조|정의', '|제3조|보고', '|제4조|감사', '부칙||', '부칙|제1조|시행일']);
+  assert.match(made[4].text, /제2조\(정의\)\n를 따른다/);
+  assert.ok(made.slice(1).every(({ text }) => !/업무 규정|- \d -/.test(text)));
+});
+
+test('원본에서의 자리를 앎', () => {
+  const pages = ['제1조(목적) 이 규정은\n뜻을', '정한다.\n제2조 삭제'];
+  const [first, second] = law(...pages);
+  assert.equal(first.text, '제1조(목적) 이 규정은\n뜻을\n정한다.');
+  for (const clause of [first, second]) for (const { at, length, page, from } of clause.pieces) assert.equal(clause.text.slice(at, at + length), pages[page].slice(from, from + length));
+});
+
+test('조문이 없는 문서는 문단으로 견줌', () => {
+  const a = ['사업 개요\n매출은 100억 원이다.\n인력은 20명이다.'];
+  const b = ['사업 개요\n새로 넣은 문단\n매출은 120억 원이다.\n인력은 20명이다.'];
+  assert.equal(splitClauses(a), undefined);
+  assert.deepEqual(compare(splitParagraphs(a), splitParagraphs(b), false).map((row) => row.kind), ['same', 'added', 'changed', 'same']);
+});

@@ -4,7 +4,7 @@ import { button, element } from './dom.ts';
 import type { Engine } from './engines/types.ts';
 import { audienceLabelOf, openLink, type FromAudience, type Shown, type ToAudience } from './link.ts';
 import type { Notes } from './notebook.ts';
-import { closeWindow, endShow, placeShow, screens, windowLabel, type Screen } from './platform.ts';
+import { endShow, placeShow, screens, windowLabel, type Screen } from './platform.ts';
 import { prefs, savePrefs } from './prefs.ts';
 import { PresenterView } from './presenter.ts';
 import { AudienceStage } from './slide.ts';
@@ -192,13 +192,13 @@ export class Show {
   }
 
   /** 창을 닫으려 할 때 */
-  async askClose(): Promise<void> {
-    if (dialogOpen()) return;
+  /** 발표를 끝내고 창을 닫기로 했으면 발표를 끝내고 참을 돌려준다. */
+  async askClose(): Promise<boolean> {
+    if (dialogOpen()) return false;
     const answer = await ask('발표 중입니다', '발표를 끝내고 문서를 닫을까요?', '계속 발표', '끝내고 닫기');
-    if (answer !== 1) return;
+    if (answer !== 1) return false;
     await this.end();
-    await this.source.notebook.flush();
-    await closeWindow();
+    return true;
   }
 
   private buildView(): void {

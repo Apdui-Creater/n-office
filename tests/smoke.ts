@@ -1,7 +1,7 @@
 // 설치된 N-Vkit 로 시험 문서를 열어 보고, 창마다 끝까지 열렸는지 확인한다. Windows 에서만 돈다.
 // 화면을 들여다보는 포트는 windows.yml 이 WebView2 정책으로 열어 둔다.
 import { execFileSync, spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -322,6 +322,33 @@ async function bundle(start: Target, folder: string): Promise<void> {
   await until('시작 화면', async () => (await evaluate<boolean>(start, `!document.getElementById('start').hidden`)) || undefined);
 }
 
+/** 파일을 고르는 창은 자동으로 누를 수 없어, 저장해 둔 묶음의 파일을 비교 화면에 넘긴다. */
+async function versus(start: Target): Promise<void> {
+  await evaluate(start, `document.getElementById('compare-big').click()`);
+  await sleep(500);
+  await evaluate(
+    start,
+    `(async () => {
+       const tauri = window.__TAURI_INTERNALS__;
+       const { files } = await tauri.invoke('open_bundle', { id: 2 });
+       const listeners = Object.getOwnPropertyNames(window).map((name) => window[name]).find((value) => value && typeof value === 'object' && Object.hasOwn(value, 'images-added'))['images-added'];
+       for (const id of Object.getOwnPropertyNames(listeners)) tauri.runCallback(listeners[id].handlerId, { event: 'images-added', id: Number(id), payload: files.map(({ file }) => file) });
+     })()`,
+  );
+  const found = await until('두 문서 비교', async () => (await evaluate<string>(start, `[...document.querySelectorAll('.versus-index button')].map((b) => b.textContent).join('|')`)) || undefined);
+  check(found === '신설제2조(정의)|변경제2조(보관) → 제3조(보관)|번호만 바뀜제3조(열람) → 제4조(열람)|번호만 바뀜제4조(보고) → 제5조(보고)|삭제제5조(수수료)|변경부칙 제1조(시행일)', '바뀐 조문을 모두 찾음', found);
+  await shoot(start, 'versus');
+  await evaluate(start, `document.querySelectorAll('.versus-open')[1].click()`);
+  await until('원본 쪽', async () => (await evaluate<number>(start, `document.querySelectorAll('.versus-pages .mark').length`)) >= 6 || undefined);
+  await shoot(start, 'versus-pages');
+  await press(start, '닫기');
+  await press(start, '대비표 복사');
+  await until('대비표 복사', async () => (await evaluate<string>(start, `document.querySelector('#versus .tool-result').textContent`)).includes('복사했습니다') || undefined);
+  check(true, '대비표를 복사함');
+  await evaluate(start, `document.querySelector('#versus .tool-back').click()`);
+  await until('시작 화면', async () => (await evaluate<boolean>(start, `!document.getElementById('start').hidden`)) || undefined);
+}
+
 /** 사진을 넘겨 보고, 도구로 새 파일을 만든다. 원본이 그대로인지도 본다. */
 async function photos(): Promise<void> {
   const folder = mkdtempSync(join(tmpdir(), 'photos-'));
@@ -608,7 +635,17 @@ try {
   const bundled = mkdtempSync(join(tmpdir(), 'bundle-'));
   for (const [name, { from }] of Object.entries(BUNDLE)) cpSync(join('tests/fixtures', from), join(bundled, name));
   const members = Object.entries(BUNDLE).map(([name, { start }]) => ({ path: join(bundled, name), start }));
-  writeFileSync(join(process.env.LOCALAPPDATA!, 'kr.n-office.viewer', 'bundles.json'), JSON.stringify([{ id: 1, name: '회의', files: members }]));
+  // 먼저 고친 것을 개정 전으로 보므로 고친 때를 정해 둔다.
+  const rules = ['rule-before.docx', 'rule-after.docx'].map((name, i) => {
+    const path = join(bundled, name);
+    cpSync(join('tests/fixtures', name), path);
+    utimesSync(path, new Date(2026, i), new Date(2026, i));
+    return { path, start: 0 };
+  });
+  writeFileSync(
+    join(process.env.LOCALAPPDATA!, 'kr.n-office.viewer', 'bundles.json'),
+    JSON.stringify([{ id: 1, name: '회의', files: members }, { id: 2, name: '규정', files: rules }]),
+  );
   app = run([]);
   const empty = await windowOf('N-Vkit');
   await until('시작 화면', async () => (await evaluate<boolean>(empty, `!!document.querySelector('.library-bar')`)) || undefined);
@@ -624,6 +661,7 @@ try {
   await photos();
   await pdfTools();
   await bundle(empty, bundled);
+  await versus(empty);
   // 덮어 설치와 제거 시험에 쓸 노트를 남긴다.
   await evaluate(
     reopened,

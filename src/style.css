@@ -62,17 +62,19 @@ input, select { border: 1px solid var(--line); border-radius: 8px; color: inheri
 .area-card h2 { margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -0.02em; }
 #start .area-card p { margin: 6px 0 16px; line-height: 1.5; }
 #start .area-card .hint { margin: 12px 0 0; font-size: 12px; }
-.area-card > button { margin-top: auto; padding: 12px 24px; border-radius: 10px; font-size: 16px; }
+.area-card > .buttons { margin-top: auto; }
+.area-card > button, .area-card > .buttons button { padding: 12px 24px; border-radius: 10px; font-size: 16px; }
+.area-card > button { margin-top: auto; }
 .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; width: 100%; }
 @media (max-width: 720px) { #areas { grid-template-columns: 1fr; } }
 #formats { display: flex; gap: 8px; margin-bottom: 18px; }
 .file-icon { flex: none; display: inline-flex; align-items: flex-end; justify-content: center; width: 36px; height: 44px; padding-bottom: 6px; border-radius: 7px 14px 7px 7px; background: #7b8299; color: #fff; font-size: 10px; font-weight: 700; letter-spacing: -0.02em; }
-.file-icon.hwp { background: #2f7de1; }
-.file-icon.show { background: #e58a1f; }
-.file-icon.pptx { background: #e0592a; }
-.file-icon.pdf { background: #d8364b; }
+.file-icon.hwp-kind { background: #2f7de1; }
+.file-icon.show-kind { background: #e58a1f; }
+.file-icon.pptx-kind { background: #e0592a; }
+.file-icon.pdf-kind { background: #d8364b; }
 .file-icon.photo-kind { background: #00836d; }
-.file-icon.docx { background: #3a55b8; }
+.file-icon.docx-kind { background: #3a55b8; }
 #start p { margin: 14px 0 0; color: var(--muted); }
 #message h2 { margin: 0 0 8px; font-size: 20px; }
 #message p { margin: 0; max-width: 560px; line-height: 1.6; }
@@ -155,8 +157,8 @@ textarea { font: inherit; line-height: 1.6; padding: 8px 10px; border: 1px solid
 .thumbnails .noted::after { content: '노트'; position: absolute; right: 6px; bottom: 4px; padding: 0 4px; border-radius: 4px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 400; }
 dialog { max-width: 520px; padding: 20px 24px; border: 0; border-radius: 16px; color: inherit; box-shadow: 0 20px 60px rgb(28 43 41 / 25%); }
 dialog::backdrop { background: rgb(0 0 0 / 35%); }
-dialog h2 { margin: 0 0 12px; font-size: 20px; font-weight: 800; letter-spacing: -0.02em; }
-dialog p { margin: 0; line-height: 1.6; }
+dialog h2:not(:where(.page *)) { margin: 0 0 12px; font-size: 20px; font-weight: 800; letter-spacing: -0.02em; }
+dialog p:not(:where(.page *)) { margin: 0; line-height: 1.6; }
 dialog .buttons { justify-content: flex-end; margin-top: 18px; }
 .show-start label { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
 .screen-map { position: relative; margin: 6px auto 10px; }
@@ -385,6 +387,43 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 .grouped .card[data-group='1'] { border-top-color: #e58a1f; }
 .ask p { white-space: pre-line; overflow-wrap: anywhere; }
 .ask input { width: 100%; margin-top: 14px; padding: 8px 10px; font: inherit; }
+/* 두 문서 비교 */
+.versus-slots { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 10px; }
+.versus-slot { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 6px 10px; border-radius: 10px; background: var(--back); }
+.versus-slot > div { flex: 1; min-width: 0; }
+.versus-slot :is(b, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.versus-slot small { color: var(--muted); font-size: 12px; }
+.versus-slot small.failed { color: #a02020; white-space: normal; }
+.versus-slot .file-icon { width: 28px; height: 35px; font-size: 8px; padding-bottom: 5px; }
+#versus .tool-body { grid-template-columns: minmax(0, 1fr) 300px; }
+.versus-rows { flex: 1; min-height: 0; overflow: auto; }
+.versus-row { margin: 0 2px 12px; border: 2px solid transparent; border-radius: 12px; background: #fff; box-shadow: var(--shadow); overflow: hidden; content-visibility: auto; contain-intrinsic-size: auto 160px; }
+.versus-row.current { border-color: var(--accent); }
+.versus-row > header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.versus-row > header b { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.versus-open { flex: none; padding: 4px 9px; font-size: 12px; }
+.versus-kind { flex: none; padding: 2px 7px; border-radius: 6px; background: #fff3d6; color: #7a4b00; font-size: 12px; font-weight: 700; }
+.versus-kind.added { background: var(--soft); color: var(--accent-dark); }
+.versus-kind.removed { background: #fbe4e4; color: #a02020; }
+.versus-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.versus-cell { padding: 12px 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.versus-cell + .versus-cell { border-left: 1px solid var(--line); }
+.versus-cell.none { color: var(--muted); }
+.versus-cell del { background: #fbdcdc; color: #8a1a1a; }
+.versus-cell ins { background: #cdeee5; color: #00513f; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.versus-more { display: flex; margin: 4px 0; padding: 2px 8px; border-style: dashed; color: var(--muted); font-size: 12px; }
+.versus-none { padding: 40px; text-align: center; }
+.versus-index { margin: 0 0 10px; padding: 0; list-style: none; }
+.versus-index button { justify-content: flex-start; width: 100%; padding: 6px 8px; border-color: transparent; background: none; text-align: left; overflow-wrap: anywhere; }
+.versus-index .current button { background: var(--soft); font-weight: 700; }
+.versus-pages { width: 96vw; }
+.versus-leaves { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.versus-leaves > section { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.versus-leaves > section + section { border-left: 1px solid var(--line); }
+.versus-leaves b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.versus-leaves header button { padding: 4px; }
+.versus-stage { flex: 1; min-height: 0; overflow: auto; padding: 16px; background: var(--back); }
+.versus-page { width: 100%; height: 100%; }
 @media (max-width: 860px) {
   .tool-body { display: block; overflow: auto; }
   .tool-body > .tool-middle { height: 340px; }

@@ -1,7 +1,7 @@
 import {
   ArrowLeftRight, BookOpen, ChevronLeft, ChevronRight, CircleQuestionMark, Copy, FolderOpen, Library, Maximize, Minus,
   FileImage, FileOutput, Files, Images, LayoutGrid, TextCursorInput, NotebookPen, Split, Trash2, PanelLeft, Plus, Presentation, Search, Settings, createElement,
-  Crop, Expand, EyeOff, Minimize2, Pencil, RefreshCcw, RotateCw, Scaling, Stamp, SunMedium, FileDigit, FoldVertical, Frame, GalleryVertical, ListChecks, Layers, type IconNode,
+  Crop, Expand, EyeOff, Minimize2, Pencil, RefreshCcw, RotateCw, Scaling, Stamp, SunMedium, FileDigit, FoldVertical, Frame, GalleryVertical, ListChecks, Layers, Columns2, type IconNode,
 } from 'lucide';
 import { element } from './dom.ts';
 
@@ -46,6 +46,8 @@ const ICONS: Record<string, IconNode> = {
   join: GalleryVertical,
   steps: ListChecks,
   bundle: Layers,
+  versus: Columns2,
+  swap: ArrowLeftRight,
 };
 
 /** HTML 에 data-icon 으로 적어 둔 자리에 그림을 넣는다. */
@@ -61,8 +63,8 @@ const PHOTOS = ['jpg', 'jpeg', 'jfif', 'png', 'gif', 'webp', 'bmp', 'svg', 'avif
 
 export const isPhoto = (name: string): boolean => PHOTOS.includes(name.split('.').pop()!.toLowerCase());
 
-/** 형식을 색으로 알아보게 하는 문서 그림 */
+/** 형식을 색으로 알아보게 하는 문서 그림. Word 엔진이 쓰는 `docx` 와 겹치지 않게 이름 뒤에 -kind 를 붙인다. */
 export function fileIcon(name: string): HTMLElement {
   const extension = name.split('.').pop()!.toLowerCase();
-  return element('span', { className: `file-icon ${KINDS[extension] ?? (isPhoto(name) ? 'photo-kind' : '')}`, ariaHidden: 'true' }, extension.slice(0, 4).toUpperCase());
+  return element('span', { className: `file-icon ${KINDS[extension] ?? (isPhoto(name) ? 'photo' : 'other')}-kind`, ariaHidden: 'true' }, extension.slice(0, 4).toUpperCase());
 }

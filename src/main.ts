@@ -1,6 +1,7 @@
 import { BundleEditor, type Draft } from './bundle/editor.ts';
 import { JoinedEngine, openMember, type Member } from './bundle/joined.ts';
 import { JoinedNotes } from './bundle/notes.ts';
+import { Comparer } from './compare/comparer.ts';
 import { Content } from './content.ts';
 import { ask, askSecret, dialogOpen } from './dialog.ts';
 import { button, element, toolCards } from './dom.ts';
@@ -83,7 +84,7 @@ function jump({ page, query }: Jump): void {
   side.search.find(query, page);
 }
 
-const PARTS = ['start', 'message', 'pages', 'photo', 'tools', 'pdf-tools', 'renamer', 'bundle'] as const;
+const PARTS = ['start', 'message', 'pages', 'photo', 'tools', 'pdf-tools', 'renamer', 'bundle', 'versus'] as const;
 type Part = (typeof PARTS)[number];
 
 function showPart(part: Part): void {
@@ -336,6 +337,14 @@ function openRenamer(): void {
   void renamer.show().catch(console.error);
 }
 
+const comparer = new Comparer($('versus'));
+comparer.onClose = () => showPart('start');
+$('compare-big').onclick = () => {
+  status.replaceChildren();
+  showPart('versus');
+  void comparer.show().catch(console.error);
+};
+
 const editor = new BundleEditor($('bundle'));
 /** 이어서 보고 있는 묶음 */
 let joined: JoinedEngine | undefined;
@@ -455,6 +464,7 @@ async function backToEditor(): Promise<void> {
 }
 
 onImagesAdded((files) => {
+  if (comparer.open) return void comparer.add(files).catch(console.error);
   if (!editor.open && !joined) return;
   // 발표 중에 떨어뜨린 파일은 담지 않는다. 나중에 다시 추가할 수 있게 목록에서도 뺀다.
   if (show) return files.forEach(({ id }) => void removeImage(id).catch(console.error));
@@ -570,6 +580,7 @@ async function load(): Promise<void> {
   if (tools.open) await tools.close();
   if (organizer.open) await organizer.close();
   if (renamer.open) await renamer.close();
+  if (comparer.open) await comparer.close();
   const draft = sessionStorage.getItem(DRAFT);
   sessionStorage.removeItem(DRAFT);
   if (draft) return openEditor(() => editor.restore(JSON.parse(draft) as Draft));
@@ -785,6 +796,7 @@ window.addEventListener('keydown', (event) => {
     else library.focus();
     return;
   }
+  if (comparer.open) return comparer.key(event);
   if (tools.open || organizer.open || renamer.open || editor.open) return;
   if (place) return photoKey(event);
   if (!view || !side) return;
@@ -829,8 +841,9 @@ onCleared(() => {
   });
 });
 onCloseAsked(() => {
-  if (show) void show.askClose();
-  else if (!dialogOpen()) void closeAfterAsking().catch(console.error);
+  void (async () => {
+    if (show ? await show.askClose() : !dialogOpen()) await closeAfterAsking();
+  })().catch(console.error);
 });
 drawIcons(document);
 $('formats').append(...['hwp', 'hwpx', 'pptx', 'pdf', 'docx', 'jpg'].map((kind) => fileIcon(`.${kind}`)));
