@@ -1,0 +1,56 @@
+name: Windows 시험판
+# 설치 파일을 만들고, 실제 Windows 에 설치해 시험 문서를 모두 열어 본다.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target
+          key: windows-${{ hashFiles('src-tauri/Cargo.lock') }}
+      - run: npm ci
+      - run: npm test
+      - run: cargo test --release
+        working-directory: src-tauri
+      - run: npx tauri build
+      - name: 설치
+        shell: pwsh
+        run: |
+          $setup = Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe
+          Start-Process $setup -ArgumentList '/S' -Wait
+          $size = (Get-ChildItem "$env:LOCALAPPDATA/N-office" -Recurse | Measure-Object Length -Sum).Sum
+          "설치 파일 {0:N1}MB, 설치 후 {1:N1}MB" -f ($setup.Length / 1MB), ($size / 1MB)
+      - name: 문서 열기
+        run: node tests/smoke.ts
+      - name: 제거
+        shell: pwsh
+        run: |
+          Start-Process "$env:LOCALAPPDATA/N-office/uninstall.exe" -ArgumentList '/S' -Wait
+          Start-Sleep 5
+          if (Test-Path "$env:LOCALAPPDATA/N-office/n-office.exe") { throw '제거 뒤에도 프로그램이 남아 있음' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: N-office-setup
+          path: src-tauri/target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-screens
+          path: smoke-out/

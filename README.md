@@ -1,0 +1,32 @@
+# N-office
+
+한글(HWP·HWPX), 발표(PPTX), PDF, Word(DOCX) 문서를 한곳에서 여는 Windows 프로그램입니다.
+문서는 PC 안에서만 처리하고 외부로 보내지 않습니다.
+
+## 구조
+
+- `src-tauri/` 창과 파일을 다루는 Rust 코드. 창마다 문서 하나를 배정하고, 화면은 자기 창의 문서만 읽습니다.
+- `src/detect.ts` 확장자가 아니라 내용으로 형식을 가립니다.
+- `src/engines/` 형식별 엔진. 모두 `types.ts` 의 공통 규칙을 따릅니다.
+- `src/viewer.ts` 쪽을 이어 보여 주는 화면. 보이는 쪽만 그립니다.
+
+## 개발
+
+```
+npm ci
+npm test                # 형식 구분 시험
+npx tauri dev           # 실행
+npx tauri build         # 설치 파일
+```
+
+`tests/fixtures/` 에는 직접 만든 문서만 둡니다. 회사 자료나 받은 문서는 올리지 않습니다.
+화면만 볼 때는 `N_OFFICE_CORPUS=<문서 폴더> npm run dev` 뒤 `http://localhost:5173/?file=/@fs/<문서 경로>` 를 엽니다.
+
+## 문서 엔진
+
+| 형식 | 엔진 | 라이선스 |
+| --- | --- | --- |
+| HWP·HWPX | [@rhwp/core](https://www.npmjs.com/package/@rhwp/core) | MIT |
+| PPTX | [@aiden0z/pptx-renderer](https://www.npmjs.com/package/@aiden0z/pptx-renderer) | Apache-2.0 |
+| PDF | [pdfjs-dist](https://www.npmjs.com/package/pdfjs-dist) | Apache-2.0 |
+| DOCX | [docx-preview](https://www.npmjs.com/package/docx-preview) | Apache-2.0 |

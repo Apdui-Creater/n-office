@@ -1,0 +1,193 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
+
+use tauri::ipc::Response;
+use tauri::{
+    AppHandle, DragDropEvent, Emitter, Manager, State, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
+};
+use tauri_plugin_dialog::DialogExt;
+
+const EXTENSIONS: &[&str] = &["hwp", "hwpx", "show", "pptx", "pdf", "docx"];
+
+/// 창 이름마다 그 창이 보여 주는 문서. 화면 쪽은 자기 창의 문서만 읽을 수 있다.
+#[derive(Default)]
+struct Documents(Mutex<HashMap<String, PathBuf>>);
+
+impl Documents {
+    fn of(&self, label: &str) -> Option<PathBuf> {
+        self.0.lock().unwrap().get(label).cloned()
+    }
+
+    fn window_showing(&self, path: &Path) -> Option<String> {
+        let documents = self.0.lock().unwrap();
+        documents.iter().find(|(_, p)| *p == path).map(|(label, _)| label.clone())
+    }
+
+    fn assign(&self, label: &str, path: PathBuf) {
+        self.0.lock().unwrap().insert(label.to_owned(), path);
+    }
+
+    fn forget(&self, label: &str) {
+        self.0.lock().unwrap().remove(label);
+    }
+}
+
+/// 새 창을 연다. 문서를 먼저 배정해야 화면이 뜨자마자 그 문서를 읽는다.
+fn new_window(app: &AppHandle, path: Option<PathBuf>) -> tauri::Result<()> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let label = format!("doc-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    if let Some(path) = path {
+        app.state::<Documents>().assign(&label, path);
+    }
+    let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::default())
+        .title("N-office")
+        .inner_size(1100.0, 800.0)
+        .min_inner_size(480.0, 360.0)
+        .build();
+    if built.is_err() {
+        app.state::<Documents>().forget(&label);
+    }
+    built.map(|_| ())
+}
+
+/// 이미 열린 문서는 그 창을 앞으로 가져온다. 아니면 비어 있는 `from` 창에, 그것도 아니면 새 창에 연다.
+fn open_paths(app: &AppHandle, paths: Vec<PathBuf>, from: Option<&str>) {
+    let documents = app.state::<Documents>();
+    for path in paths {
+        let path = std::path::absolute(&path).unwrap_or(path);
+        if let Some(window) = documents
+            .window_showing(&path)
+            .and_then(|label| app.get_webview_window(&label))
+        {
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+            continue;
+        }
+        match from.filter(|label| documents.of(label).is_none()) {
+            Some(label) => {
+                documents.assign(label, path);
+                let _ = app.emit_to(label, "document", ());
+            }
+            None => {
+                if let Err(error) = new_window(app, Some(path)) {
+                    eprintln!("창을 열지 못함: {error}");
+                }
+            }
+        }
+    }
+}
+
+/// 실행할 때 넘어온 파일. 첫 항목은 프로그램 자신이다.
+fn files_in(args: impl IntoIterator<Item = String>, cwd: &Path) -> Vec<PathBuf> {
+    args.into_iter()
+        .skip(1)
+        .map(|arg| cwd.join(arg))
+        .filter(|path| path.is_file())
+        .collect()
+}
+
+#[tauri::command]
+fn document_name(window: WebviewWindow, documents: State<Documents>) -> Option<String> {
+    let path = documents.of(window.label())?;
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    let _ = window.set_title(&format!("{name} - N-office"));
+    Some(name)
+}
+
+#[tauri::command(async)]
+fn read_document(window: WebviewWindow, documents: State<Documents>) -> Result<Response, String> {
+    let path = documents.of(window.label()).ok_or("이 창에 문서가 없음")?;
+    std::fs::read(path).map(Response::new).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn pick_files(app: AppHandle, window: WebviewWindow) {
+    let label = window.label().to_owned();
+    app.dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter("문서", EXTENSIONS)
+        .add_filter("모든 파일", &["*"])
+        .pick_files(move |picked| {
+            let paths = picked
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|file| file.into_path().ok())
+                .collect();
+            // 창 만들기는 다른 스레드에서 해야 Windows 에서 멈추지 않는다.
+            std::thread::spawn(move || open_paths(&app, paths, Some(&label)));
+        });
+}
+
+fn main() {
+    tauri::Builder::default()
+        // 두 번째로 실행하면 파일만 먼저 켜진 프로그램에 넘기고 끝난다.
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            let app = app.clone();
+            let paths = files_in(args, Path::new(&cwd));
+            std::thread::spawn(move || {
+                if paths.is_empty() {
+                    let _ = new_window(&app, None);
+                } else {
+                    open_paths(&app, paths, None);
+                }
+            });
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .manage(Documents::default())
+        .invoke_handler(tauri::generate_handler![document_name, read_document, pick_files])
+        .on_window_event(|window, event| match event {
+            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+                let app = window.app_handle().clone();
+                let label = window.label().to_owned();
+                let files = paths.iter().filter(|p| p.is_file()).cloned().collect();
+                std::thread::spawn(move || open_paths(&app, files, Some(&label)));
+            }
+            WindowEvent::Destroyed => window.state::<Documents>().forget(window.label()),
+            _ => {}
+        })
+        .setup(|app| {
+            let cwd = std::env::current_dir().unwrap_or_default();
+            let paths = files_in(std::env::args(), &cwd);
+            if paths.is_empty() {
+                new_window(app.handle(), None)?;
+            } else {
+                open_paths(app.handle(), paths, None);
+            }
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("N-office 를 시작하지 못함");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_files_skip_program_and_missing_paths() {
+        let dir = std::env::temp_dir();
+        let file = dir.join("n-office-start-test.hwp");
+        std::fs::write(&file, b"x").unwrap();
+        let args = ["n-office.exe", "n-office-start-test.hwp", "없는 파일.hwp"].map(String::from);
+        assert_eq!(files_in(args, &dir), vec![file.clone()]);
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn each_window_sees_only_its_own_document() {
+        let documents = Documents::default();
+        documents.assign("doc-0", "a.hwp".into());
+        documents.assign("doc-1", "b.pdf".into());
+        assert_eq!(documents.of("doc-0"), Some("a.hwp".into()));
+        assert_eq!(documents.of("doc-2"), None);
+        assert_eq!(documents.window_showing(Path::new("b.pdf")).as_deref(), Some("doc-1"));
+        documents.forget("doc-1");
+        assert_eq!(documents.window_showing(Path::new("b.pdf")), None);
+    }
+}

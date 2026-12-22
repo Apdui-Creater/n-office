@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <title>N-office</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header id="toolbar">
+      <button id="open" type="button">열기</button>
+      <span id="page-box" hidden>
+        <input id="page" type="text" inputmode="numeric" aria-label="쪽 번호" /> / <span id="page-count"></span>
+      </span>
+      <span id="zoom-box" hidden>
+        <button id="zoom-out" type="button" aria-label="축소">−</button>
+        <span id="zoom"></span>
+        <button id="zoom-in" type="button" aria-label="확대">+</button>
+        <button id="fit-width" type="button">폭 맞춤</button>
+        <button id="fit-page" type="button">쪽 맞춤</button>
+      </span>
+      <span id="status" role="status"></span>
+    </header>
+    <main id="view" tabindex="0">
+      <section id="start">
+        <h1>N-office</h1>
+        <button id="open-big" type="button">문서 열기</button>
+        <p>파일을 이 창에 끌어다 놓아도 열립니다.</p>
+        <p class="formats">HWP · HWPX · PPTX · PDF · DOCX</p>
+      </section>
+      <section id="message" hidden></section>
+      <div id="pages" hidden></div>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,26 @@
+{
+  "name": "n-office",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "test": "node --test \"tests/*.test.ts\"",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@aiden0z/pptx-renderer": "1.4.0",
+    "@rhwp/core": "0.9.3",
+    "@tauri-apps/api": "2.13.0",
+    "docx-preview": "0.4.1",
+    "pdfjs-dist": "6.5.438"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1",
+    "@types/node": "22.20.8",
+    "typescript": "7.1.2",
+    "vite": "8.4.5"
+  }
+}

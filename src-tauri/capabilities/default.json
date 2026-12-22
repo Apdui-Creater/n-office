@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "모든 창: 창에 배정된 문서 알림만 받는다. 파일은 직접 만든 명령으로만 읽는다.",
+  "windows": ["*"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}
