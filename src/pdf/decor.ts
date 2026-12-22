@@ -6,8 +6,8 @@ import type { Stamp } from './finish.ts';
 import type { Level } from './shrink.ts';
 
 /** 쪽을 꾸미는 도구. 하는 차례대로 적는다. */
-export type Decor = 'trim' | 'mark' | 'number' | 'compress';
-export const DECORS: Decor[] = ['trim', 'mark', 'number', 'compress'];
+export type Decor = 'compress' | 'trim' | 'mark' | 'number';
+export const DECORS: Decor[] = ['compress', 'trim', 'mark', 'number'];
 
 export const startDecor = () => ({
   trim: { by: 'auto' as 'auto' | 'sides', keep: 5, top: '10', bottom: '10', left: '10', right: '10' },

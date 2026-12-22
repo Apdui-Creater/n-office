@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PDFDocument } from '@cantoo/pdf-lib';
 
 const PORT = 9222;
@@ -171,6 +172,13 @@ async function drawArea(target: Target): Promise<void> {
   await mouse('mouseReleased', 0.9, 0.4);
 }
 
+async function textOf(file: string): Promise<string[]> {
+  const doc = await getDocument({ data: new Uint8Array(readFileSync(file)) }).promise;
+  const texts = [];
+  for (let n = 1; n <= doc.numPages; n++) texts.push((await (await doc.getPage(n)).getTextContent()).items.map((item) => ('str' in item ? item.str : '')).join(''));
+  return texts;
+}
+
 /** 열어 둔 PDF 에서 쪽을 지우고 돌려 저장하고, 두 파일로 나눈다. */
 async function pdfTools(): Promise<void> {
   const folder = mkdtempSync(join(tmpdir(), 'pdf-'));
@@ -205,6 +213,24 @@ async function pdfTools(): Promise<void> {
   await until('그림 저장', async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-result').textContent`)).includes('저장했습니다') || undefined);
   const pictures = readdirSync(folder).filter((name) => name.endsWith('.jpg'));
   check(pictures.length === 5 && pictures.every((name) => readFileSync(join(folder, name)).length > 5000), 'PDF 쪽을 그림으로', pictures);
+  const decorate = async (tab: string, setUp: string, made: string) => {
+    await press(target, tab);
+    await evaluate(target, `${setUp}; document.querySelector('#pdf-tools .tool-result').textContent = ''`);
+    const [angles] = await save([made]);
+    const text = await textOf(join(folder, made));
+    check(angles.join() === '90,0,0,0,0', 'PDF 꾸미기', made, `${readFileSync(join(folder, made)).length}바이트`);
+    return text;
+  };
+  const before = await textOf(join(folder, '쪽 시험_정리.pdf'));
+  const numbered = await decorate('쪽 번호', `[...document.querySelectorAll('.tool-options button')].find((b) => b.textContent === '- 1 -').click()`, '쪽 시험_쪽번호.pdf');
+  check(numbered.every((text, i) => text.includes(before[i]) && text.includes(`- ${i + 1} -`)), '쪽 번호를 적고 글은 그대로임');
+  await press(target, '워터마크');
+  await evaluate(target, `const mark = document.querySelector('.tool-options input[type=text]'); mark.value = '대외비'; mark.dispatchEvent(new Event('input'))`);
+  const all = await decorate('여러 단계', `for (const n of [1, 2, 3, 4]) document.querySelector('.steps li:nth-child(' + n + ') input').click()`, '쪽 시험_처리.pdf');
+  check(all.every((text, i) => text.includes(`- ${i + 1} -`)), '여러 단계를 한 번에');
+  await shoot(target, 'pdf-steps');
+  await evaluate(target, `document.querySelector('.task-save input').value = '메일용'; document.querySelector('.task-save').requestSubmit()`);
+  await until('작업 저장', async () => (await evaluate<boolean>(target, `!!document.querySelector('.tasks li')`)) || undefined);
   check(readFileSync(file).equals(original), 'PDF 원본은 그대로임');
   await evaluate(target, `document.querySelector('#pdf-tools .tool-back').click()`);
   await sleep(500);
@@ -252,6 +278,9 @@ async function photos(): Promise<void> {
     ['돌리기', `[...document.querySelectorAll('.tool-options button')].find((b) => b.textContent === '오른쪽으로 90도').click()`, '1_돌리기.jpg'],
     ['사진 보정', `const bright = document.querySelector('.tool-options input[type=range]'); bright.value = '150'; bright.dispatchEvent(new Event('input'))`, '1_보정.jpg'],
     ['가리기', '', '1_가림.jpg'],
+    ['여백 넣기', `document.querySelector('.tool-options input[type=checkbox]').click()`, '1_여백.jpg'],
+    // 앞에서 고른 값대로 크기 조절, 여백, 압축을 이어서 한다.
+    ['여러 단계', `for (const n of [3, 5, 8]) document.querySelector('.steps li:nth-child(' + n + ') input').click()`, '1_처리.jpg'],
   ]) {
     await evaluate(first, `[...document.querySelectorAll('.tool-tabs button')].find((b) => b.textContent === '${tab}').click(); document.querySelector('.tool-caption').textContent = ''; ${setUp}`);
     if (tab === '가리기') await drawArea(first);
@@ -265,8 +294,8 @@ async function photos(): Promise<void> {
   const sizeOf = (name: string) =>
     evaluate<string>(first, `createImageBitmap(new Blob([Uint8Array.from(atob('${readFileSync(join(folder, name)).toString('base64')}'), (c) => c.charCodeAt(0))])).then((i) => i.width + 'x' + i.height)`);
   const sizes = [];
-  for (const name of ['1_크기조절.jpg', '1_자르기.jpg', '1_돌리기.jpg', '1_보정.jpg', '1_가림.jpg']) sizes.push(await sizeOf(name));
-  check(sizes.join() === '600x400,800x800,800x1200,1200x800,1200x800', '저장한 사진의 크기', sizes);
+  for (const name of ['1_크기조절.jpg', '1_자르기.jpg', '1_돌리기.jpg', '1_보정.jpg', '1_가림.jpg', '1_여백.jpg', '1_처리.jpg']) sizes.push(await sizeOf(name));
+  check(sizes.join() === '600x400,800x800,800x1200,1200x800,1200x800,1280x1280,640x640', '저장한 사진의 크기', sizes);
   check(readFileSync(join(folder, '1_압축.jpg')).length < readFileSync(join(folder, '1.jpg')).length, '압축하면 작아짐');
   check(contents() === original, '사진 원본은 그대로임');
   await press(first, '폴더에서 보기');
