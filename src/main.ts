@@ -34,6 +34,7 @@ import {
   type Jump,
   type ViewState,
 } from './platform.ts';
+import { tasksOf, type Task } from './tasks.ts';
 import { Organizer, PDF_TOOLS, type PdfTool } from './pdf/organizer.ts';
 import { applyListSize, prefs, savePrefs } from './prefs.ts';
 import { showRecent } from './recent.ts';
@@ -81,6 +82,7 @@ function showPart(part: Part): void {
   if (part === 'start') {
     void showRecent($('recent'));
     void library.refresh();
+    showTasks();
   }
 }
 
@@ -263,11 +265,11 @@ async function fillWithPhoto(on: boolean): Promise<void> {
 
 const tools = new Tools($('tools'));
 
-function openTools(tool: Tool): void {
+function openTools(tool: Tool, task?: Task): void {
   void fillWithPhoto(false);
   status.replaceChildren();
   showPart('tools');
-  void tools.show(tool, !!place).catch(console.error);
+  void tools.show(tool, !!place, task).catch(console.error);
 }
 tools.onClose = () => {
   showPart(place ? 'photo' : 'start');
@@ -277,7 +279,7 @@ tools.onClose = () => {
 const organizer = new Organizer($('pdf-tools'));
 
 /** 문서나 사진을 보다가 열었으면 닫을 때 보던 자리와 아래 안내로 돌아간다. */
-function openPdfTools(tool: PdfTool): void {
+function openPdfTools(tool: PdfTool, task?: Task): void {
   void fillWithPhoto(false);
   const { part } = document.body.dataset;
   const own = part === 'pages' || part === 'photo';
@@ -292,7 +294,20 @@ function openPdfTools(tool: PdfTool): void {
     if (part === 'pages') view?.comeBack();
     else photo.fit();
   };
-  void organizer.show(tool, own, own ? source?.password : '').catch(console.error);
+  void organizer.show(tool, own, own ? source?.password : '', task).catch(console.error);
+}
+
+/** 저장해 둔 작업을 시작 화면에 단추로 보여 준다. */
+function showTasks(): void {
+  const cards = [...tasksOf('pdf'), ...tasksOf('photo')].map((task) => {
+    const card = button('', () => (task.kind === 'pdf' ? openPdfTools('steps', task) : openTools('steps', task)), { className: 'tool-card', title: `저장해 둔 단계를 ${task.kind === 'pdf' ? 'PDF' : '사진'}에 한 번에 합니다` });
+    card.dataset.icon = 'steps';
+    card.append(element('span', {}, task.name, element('small', {}, task.kind === 'pdf' ? 'PDF' : '사진')));
+    return card;
+  });
+  $('task-cards').replaceChildren(...cards);
+  $('tasks').hidden = !cards.length;
+  drawIcons($('task-cards'));
 }
 
 const renamer = new Renamer($('renamer'));
@@ -626,8 +641,8 @@ onCleared(() => {
 onCloseAsked(() => void show?.askClose());
 drawIcons(document);
 $('formats').append(...['hwp', 'hwpx', 'pptx', 'pdf', 'docx', 'jpg'].map((kind) => fileIcon(`.${kind}`)));
-$('tool-cards').append(...toolCards(TOOLS, openTools), ...toolCards([{ tool: 'rename', name: '이름 바꾸기', what: '사진과 문서의 이름을 한꺼번에 바꿉니다' }], openRenamer));
-$('pdf-cards').append(...toolCards(PDF_TOOLS, openPdfTools));
+$('tool-cards').append(...toolCards(TOOLS, (tool) => openTools(tool)), ...toolCards([{ tool: 'rename', name: '이름 바꾸기', what: '사진과 문서의 이름을 한꺼번에 바꿉니다' }], openRenamer));
+$('pdf-cards').append(...toolCards(PDF_TOOLS, (tool) => openPdfTools(tool)));
 drawIcons($('start'));
 applyListSize();
 void load();

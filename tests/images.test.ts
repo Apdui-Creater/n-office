@@ -5,7 +5,7 @@ import { detectImage, isMoving } from '../src/detect.ts';
 import { DocumentError } from '../src/errors.ts';
 import { between } from '../src/images/areas.ts';
 import { upright } from '../src/images/tiff.ts';
-import { bytes, centered, kindFor, markSpots, pixels, resized } from '../src/images/edit.ts';
+import { bytes, canDraw, centered, joined, kindFor, markSpots, padded, pixels, resized } from '../src/images/edit.ts';
 
 const PHOTOS = new URL('fixtures/photos/', import.meta.url);
 
@@ -104,4 +104,23 @@ test('워터마크 자리', () => {
 test('쓸 수 없는 형식은 PNG 로 저장하고 용량은 알맞은 단위로 적는다', () => {
   assert.deepEqual([kindFor('jpg', undefined), kindFor('avif', undefined), kindFor('avif', 'webp')], ['jpg', 'png', 'webp']);
   assert.deepEqual([bytes(10), bytes(150 * 1024), bytes(2.5 * 1024 * 1024)], ['1KB', '150KB', '2.5MB']);
+});
+
+test('여백은 짧은 변을 기준으로 넣고 정사각형으로도 맞춘다', () => {
+  assert.deepEqual(padded({ width: 200, height: 100 }, { percent: 10, square: false }), { width: 220, height: 120, x: 10, y: 10 });
+  assert.deepEqual(padded({ width: 200, height: 100 }, { percent: 10, square: true }), { width: 220, height: 220, x: 10, y: 60 });
+});
+
+test('이어 붙인 사진은 틈 없이 이어지고 한계를 넘지 않는다', () => {
+  const sizes = [{ width: 300, height: 200 }, { width: 150, height: 101 }, { width: 299, height: 77 }];
+  const down = joined(sizes, { way: 'down', gap: 0 }, 333);
+  for (const [i, { y, h }] of down.spots.entries()) assert.equal(y + h, down.spots[i + 1]?.y ?? down.height);
+  assert.ok(down.spots.every(({ w }) => w === down.width) && down.height <= 333);
+  const across = joined(sizes, { way: 'across', gap: 10 });
+  assert.equal(across.height, 200);
+  assert.equal(across.spots[1].x, 320);
+  const grid = joined(sizes, { way: 'grid', gap: 0 });
+  assert.deepEqual([grid.width, grid.height, grid.spots[2].x, grid.spots[2].y > 200], [600, 400, 0, true]);
+  const huge = joined(Array(100).fill({ width: 6000, height: 4000 }), { way: 'grid', gap: 0 });
+  assert.ok(canDraw(huge) && huge.width * huge.height <= 100_100_000);
 });

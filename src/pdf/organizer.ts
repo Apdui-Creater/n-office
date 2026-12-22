@@ -392,7 +392,7 @@ export class Organizer {
     this.tool = tool;
     this.tabs.replaceChildren(
       ...PDF_TOOLS.map((each) => {
-        const tab = button(each.name, () => (this.result.replaceChildren(), this.choose(each.tool)), {
+        const tab = button(each.name, () => (this.result.replaceChildren(), this.resetNotes(), this.choose(each.tool)), {
           role: 'tab',
           ariaSelected: String(each.tool === tool),
           disabled: !!this.job,
@@ -684,10 +684,15 @@ export class Organizer {
     if (names.length) this.result.append(' ', button('폴더에서 보기', () => void showSaved().catch(console.error)));
   }
 
+  /** 앞서 저장한 결과를 목록에서 지운다. */
+  private resetNotes(): void {
+    for (const { note, what, count } of this.entries) if (count) [note.textContent, note.className] = [what, 'recent-place'];
+  }
+
   /** 파일마다 따로 만든다. 하나가 실패해도 나머지는 이어서 하고, 까닭은 목록에 적는다. */
   private async saveEach(groups: Group[], signal: AbortSignal, losses: Set<Loss>, names: string[]): Promise<number> {
     let skipped = 0;
-    for (const { note, what, count } of this.entries) if (count) [note.textContent, note.className] = [what, 'recent-place'];
+    this.resetNotes();
     for (const [n, { at }] of groups.entries()) {
       signal.throwIfAborted();
       this.result.textContent = groups.length > 1 ? `${groups.length}개 중 ${n + 1}번째를 만드는 중…` : '새 파일을 만드는 중…';
@@ -697,7 +702,8 @@ export class Organizer {
       try {
         const { data } = await make(own, await this.finishOf(own, own));
         signal.throwIfAborted();
-        if (this.tool === 'compress' && data.byteLength >= entry.file.size) throw new DocumentError('이미 충분히 작아 저장하지 않음', '');
+        // 거의 줄지 않은 새 파일은 남길 까닭이 없다.
+        if (this.tool === 'compress' && data.byteLength > entry.file.size * 0.97) throw new DocumentError('이미 충분히 작아 저장하지 않음', '');
         const name = await saveImage(entry.file.id, this.tool, 'pdf', data).catch((error) => {
           console.error(error);
           throw new DocumentError('이 폴더에 저장할 수 없음', '');
@@ -848,7 +854,7 @@ export class Organizer {
             chosen: this.steps,
             options: this.decor,
             changed: redraw,
-            edit: (key) => this.choose(key as Decor),
+            edit: (key) => (this.resetNotes(), this.choose(key as Decor)),
             use: (task) => (this.use(task), redraw()),
           }),
         );
