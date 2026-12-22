@@ -440,8 +440,9 @@ function gapBefore(row: Word[], i: number): string {
   // 여러 칸을 띄워 줄을 맞춘 곳
   if (gap > size * 1.1) return ' '.repeat(Math.round(gap / (size * 0.5)) - (/\s$/.test(before.text) ? 1 : 0));
   // Word 는 한글과 숫자 사이를 빈칸 없이 조금 벌린다.
-  const shifted = HANGUL.test(before.text.at(-1)!) !== HANGUL.test(word.text[0]);
-  return gap > size * (shifted ? 0.33 : 0.15) && !/\s$/.test(before.text) && !/^\s/.test(word.text) ? ' ' : '';
+  const [a, b] = [before.text.at(-1)!, word.text[0]];
+  const shifted = (HANGUL.test(a) && /[\dA-Za-z]/.test(b)) || (/[\dA-Za-z]/.test(a) && HANGUL.test(b));
+  return gap > size * (shifted ? 0.27 : 0.15) && !/\s$/.test(before.text) && !/^\s/.test(word.text) ? ' ' : '';
 }
 
 /** 양쪽 끝을 맞추느라 낱말 사이를 고르게 벌린 줄인지 */

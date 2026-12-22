@@ -170,7 +170,10 @@ function drawn(fns: number[], args: unknown[][], start: Matrix, page: { width: n
       const letter = glyph.unicode.normalize('NFC').replace(/[\ufb00-\ufb06]/g, (each) => each.normalize('NFKC')).replace(/[\0-\x1f\u00ad\ufeff]/g, '');
       if (!letter) continue;
       if (!letter.trim()) {
-        if (word && !word.text.endsWith(' ')) word.text += ' ';
+        // 글과 띄어쓰기를 따로 그리는 문서도 있다.
+        const last = word ?? words.at(-1);
+        const near = last && Math.abs(last.y - f) < last.size * 0.1 && Math.abs(last.x + last.w - e) < last.size * 0.5;
+        if (near && !last.text.endsWith(' ')) last.text += ' ';
         word = undefined;
         continue;
       }
