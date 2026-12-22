@@ -144,8 +144,8 @@ async function present(): Promise<void> {
   await until('청중 화면 첫 쪽', async () => (await shown()).includes('발표 자료 시험') || undefined);
   await shoot(audience, 'show-audience');
   await shoot(main, 'show-presenter');
-  const full = await evaluate<boolean>(main, 'innerWidth === screen.width && innerHeight === screen.height');
-  check(full, '발표자 화면이 모니터에 꽉 참');
+  const full = await evaluate<boolean>(main, 'innerWidth === screen.width && document.documentElement.clientWidth === innerWidth && document.documentElement.clientHeight === screen.height');
+  check(full, '발표자 화면이 스크롤 막대 없이 모니터에 꽉 참');
   check((await evaluate<string>(main, `document.querySelector('.presenter textarea').value`)) === NOTE, '발표자 화면의 노트');
   // 청중 화면에서 누른 키도 발표를 넘겨야 한다.
   await evaluate(audience, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', code: 'PageDown' }))`);
