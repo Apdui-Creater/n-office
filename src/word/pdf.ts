@@ -140,7 +140,8 @@ function drawn(fns: number[], args: unknown[][], start: Matrix, page: { width: n
   let unread = 0;
   // 세로로 쓰거나 돌린 글. 다음 글자가 올 자리에 오면 잇는다.
   let leaning: { word: Word; box: Box; x: number; y: number; dx: number; dy: number } | undefined;
-  const facing = [0, 0, 0, 0];
+  // 오른쪽, 위, 왼쪽, 아래로 나아가는 글자의 수. 보이는 것과 숨은 것을 따로 센다.
+  const facing = [[0, 0, 0, 0], [0, 0, 0, 0]];
   const rules: Rule[] = [];
   const fills: Fill[] = [];
   const art: Box[] = [];
@@ -204,13 +205,13 @@ function drawn(fns: number[], args: unknown[][], start: Matrix, page: { width: n
       const tall = Math.hypot(c, d) * Math.abs(size);
       const flat = Math.hypot(a, b) || 1;
       const [dx, dy] = font.upright ? [-c, -d].map((side) => side / (Math.hypot(c, d) || 1)) : [(a / flat) * way, (b / flat) * way];
-      facing[Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 0 : 2) : font.upright ? 0 : dy < 0 ? 1 : 3]++;
       const turned = font.upright || dx < 0.995;
       const long = Math.abs(wide) * (font.upright ? Math.hypot(c, d) : now.stretch * flat);
       const [x, y] = turned ? [e, f] : [e + c * now.rise, f + d * now.rise];
       if (x > page.width || x + long < 0 || y < 0 || y - tall > page.height) continue;
       // 굵게 보이려고 조금 비껴 여러 번 쓴 글자
       const hidden = now.mode === 3 || now.mode === 7;
+      if (font.upright || Math.max(Math.abs(dx), Math.abs(dy)) > 0.99) facing[hidden ? 1 : 0][font.upright || dx > 0.9 ? 0 : dx < -0.9 ? 2 : dy < 0 ? 1 : 3]++;
       const spots = [-1, 0, 1].map((step) => `${letter}${hidden ? ' ' : ''}${Math.round(y / 4) + step}`);
       const again = spots.flatMap((spot) => near.get(spot) ?? []).find((each) => Math.hypot(each.x - x, each.y - y) < tall * 0.08)?.word;
       if (again) {
@@ -407,8 +408,11 @@ function drawn(fns: number[], args: unknown[][], start: Matrix, page: { width: n
     }
   }
   // 글이 거의 다 한쪽으로 누웠으면 쪽을 돌려야 바로 읽힌다.
-  const most = facing.indexOf(Math.max(...facing));
-  const across = facing[most] > facing.reduce((sum, count) => sum + count, 0) * 0.7 ? most : 0;
+  // 스캔은 읽어 둔 글만 본다. 옆면에 찍은 문서번호나 워터마크를 따라 돌리지 않는다.
+  const scanned = pictures.some(({ seen }) => seen.w * seen.h > page.width * page.height * 0.5);
+  const own = facing[1].map((count, i) => count + (scanned ? 0 : facing[0][i]));
+  const most = own.indexOf(Math.max(...own));
+  const across = own[most] >= 100 && own[most] > own.reduce((sum, count) => sum + count, 0) * 0.7 ? most : 0;
   return { rules, fills, art, pictures, words, unread, across };
 }
 

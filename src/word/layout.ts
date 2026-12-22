@@ -125,7 +125,7 @@ export async function layOut(count: number, read: (index: number) => Promise<Lea
       sections.push({
         width,
         height,
-        margin: { left, right: width - right, top: Math.max(top, header ? header.at + 14 : 0), bottom: Math.max(height - bottom, footer ? footer.at + 14 : 0) * 0.98, header: header?.at ?? 28, footer: footer?.at ?? 28, gutter: 0 },
+        margin: { left, right: width - right, top: Math.max(top, header ? header.at + 14 : 0), bottom: Math.max(height - bottom, footer ? footer.at + 14 : 0) * 0.98, header: header?.at ?? 0, footer: footer?.at ?? 0, gutter: 0 },
         columns: { count: gap ? 2 : 1, gap, line: false },
         joined: i > 0,
         startPage: i ? undefined : start,
@@ -296,6 +296,9 @@ async function piecesOf(leaf: Leaf, body: Span, base: Omit<Setting, 'underlines'
     return drawn < w * h * 0.15 || words.filter((word) => inside(spot(word), { x, y, w, h })).length > grid.cells.length;
   });
   const figures: Box[] = [];
+  // 그림이 자라며 함께 떠낼 바탕. 글이 여럿 든 큰 네모는 그림이 아니라 글의 바탕이다.
+  const backdrops = leaf.fills.filter((fill) => fill.color !== 'FFFFFF' && !whole(fill));
+  const crowded = new Set(backdrops.filter((fill) => words.filter((word) => inside(spot(word), fill)).length > 4));
   for (const box of art) {
     const grid = grids.find((grid) => inside(center(box), grid.box));
     if (grid) {
@@ -310,7 +313,7 @@ async function piecesOf(leaf: Leaf, body: Span, base: Omit<Setting, 'underlines'
       continue;
     }
     // 그림 둘레의 눈금과 막대도 함께 떠낸다.
-    figures.push(grow(box, [...leaf.fills.filter((fill) => fill.color !== 'FFFFFF' && !whole(fill)), ...leaf.rules.filter((rule) => !grids.some((grid) => inside({ x: rule.x1, y: rule.y1 }, grid.box))).map(({ x1, x2, y1, y2 }) => ({ x: x1, y: y1, w: x2 - x1, h: y2 - y1 }))]));
+    figures.push(grow(box, [...backdrops.filter((fill) => !crowded.has(fill) || fill.w * fill.h < box.w * box.h * 4), ...leaf.rules.filter((rule) => !grids.some((grid) => inside({ x: rule.x1, y: rule.y1 }, grid.box))).map(({ x1, x2, y1, y2 }) => ({ x: x1, y: y1, w: x2 - x1, h: y2 - y1 }))]));
   }
   for (const figure of gather(figures, 1)) {
     const own = words.filter((word) => inside(spot(word), figure));
