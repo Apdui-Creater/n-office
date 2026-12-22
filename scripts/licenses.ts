@@ -57,7 +57,9 @@ function textsIn(folder: string, depth = 2): string[] {
 
 // 같은 전문은 한 번만 싣고, 그것을 쓰는 이름을 위에 모은다.
 const users = new Map<string, string[]>();
-const parts = [...npm, ...cargo].sort((a, b) => a.name.localeCompare(b.name));
+// npm 이나 cargo 로 받지 않고 저장소에 넣어 둔 것
+const own: Part[] = [{ name: 'PP-OCRv5 (글자 찾기, 한국어 글자 인식)', license: 'Apache-2.0', url: 'https://github.com/PaddlePaddle/PaddleOCR', folder: 'public/ocr' }];
+const parts = [...npm, ...cargo, ...own].sort((a, b) => a.name.localeCompare(b.name));
 for (const { name, folder } of parts) {
   if (!existsSync(folder)) throw new Error(`설치되지 않은 구성 요소: ${name}`);
   for (const file of textsIn(folder)) {

@@ -3,8 +3,8 @@ import { MAX_AREA, MAX_SIDE } from '../images/edit.ts';
 
 export type Picture = 'jpg' | 'png';
 
-/** 쪽 하나를 그림으로. 너무 큰 쪽은 그릴 수 있는 크기까지 줄인다. over 는 다 그린 뒤에 덧그린다. */
-export async function pictureOf(doc: PDFDocumentProxy, index: number, turns: number, kind: Picture, dpi: number, signal: AbortSignal, over?: (pen: CanvasRenderingContext2D) => void): Promise<ArrayBuffer> {
+/** 쪽 하나를 그린 그림판. 너무 큰 쪽은 그릴 수 있는 크기까지 줄인다. 다 쓰면 크기를 0으로 해 바로 놓는다. */
+export async function canvasOf(doc: PDFDocumentProxy, index: number, turns: number, dpi: number, signal: AbortSignal): Promise<HTMLCanvasElement> {
   const page = await doc.getPage(index + 1);
   signal.throwIfAborted();
   const rotation = (page.rotate + turns * 90) % 360;
@@ -18,13 +18,25 @@ export async function pictureOf(doc: PDFDocumentProxy, index: number, turns: num
   signal.addEventListener('abort', stop, { once: true });
   try {
     await task.promise;
+    return canvas;
+  } catch (error) {
+    canvas.width = canvas.height = 0;
+    throw error;
+  } finally {
+    signal.removeEventListener('abort', stop);
+    page.cleanup();
+  }
+}
+
+/** 쪽 하나를 그림 파일로. over 는 다 그린 뒤에 덧그린다. */
+export async function pictureOf(doc: PDFDocumentProxy, index: number, turns: number, kind: Picture, dpi: number, signal: AbortSignal, over?: (pen: CanvasRenderingContext2D) => void): Promise<ArrayBuffer> {
+  const canvas = await canvasOf(doc, index, turns, dpi, signal);
+  try {
     over?.(canvas.getContext('2d')!);
     const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, kind === 'jpg' ? 'image/jpeg' : 'image/png', 0.92));
     if (!blob) throw new Error('쪽이 너무 커서 그림으로 만들지 못했습니다');
     return await blob.arrayBuffer();
   } finally {
-    signal.removeEventListener('abort', stop);
-    page.cleanup();
     canvas.width = canvas.height = 0; // 큰 그림이 치워지기를 기다리지 않고 바로 놓는다
   }
 }

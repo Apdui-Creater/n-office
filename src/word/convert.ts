@@ -3,6 +3,8 @@ import { DocumentError } from '../errors.ts';
 import { pictureOf } from '../pdf/export.ts';
 import { layOut } from './layout.ts';
 import { browser, Painter } from './painter.ts';
+import { readScan } from '../ocr/scan.ts';
+import { Reader } from '../ocr/reader.ts';
 import { readLeaf } from './pdf.ts';
 import { writeSlides, type Slide } from './slides.ts';
 import type { WordJob, WordReply } from './word.worker.ts';
@@ -32,19 +34,30 @@ function work(job: WordJob, signal: AbortSignal, transfer: Transferable[] = []):
 /** 한글 문서에 적힌 글, 표, 그림을 그대로 Word 로 옮긴다. */
 export const hwpToWord = (data: ArrayBuffer, zipped: boolean, signal: AbortSignal): Promise<Made> => work({ data, zipped }, signal, [data]);
 
-/** PDF 는 글자의 자리만 알므로 문단과 표를 어림해 다시 짠다. doc 은 글꼴 이름을 남겨 연 것이어야 한다. */
-export async function pdfToWord(doc: PDFDocumentProxy, pages: Turned[], signal: AbortSignal, step: Step): Promise<Made> {
+/** PDF 는 글자의 자리만 알므로 문단과 표를 어림해 다시 짠다. scans 면 스캔한 쪽의 글자도 읽는다. doc 은 글꼴 이름을 남겨 연 것이어야 한다. */
+export async function pdfToWord(doc: PDFDocumentProxy, pages: Turned[], scans: boolean, signal: AbortSignal, step: Step): Promise<Made> {
   const painter = new Painter(browser);
+  const reader = new Reader(signal);
+  let read = false;
   try {
     const writing = await layOut(pages.length, async (i) => {
       signal.throwIfAborted();
       step(`글과 표를 찾는 중… ${i + 1} / ${pages.length}쪽`);
-      return await readLeaf(doc, pages[i].index, pages[i].turns, painter);
+      const { index, turns } = pages[i];
+      const leaf = await readLeaf(doc, index, turns, painter);
+      const layer = scans && (await readScan(doc, index, turns, reader, signal));
+      if (!layer || !layer.readings.length || layer.width !== leaf.width) return leaf;
+      read = true;
+      leaf.words.push(...layer.readings.map((reading) => ({ ...reading, font: '', bold: false, italic: false, color: '000000', hidden: true })));
+      leaf.rules.push(...layer.rules.map((rule) => ({ ...rule, color: '000000' })));
+      return leaf;
     });
     signal.throwIfAborted();
+    if (read) writing.notes.unshift('스캔에서 읽은 글자는 틀릴 수 있음');
     step('Word 파일을 만드는 중…');
     return await work({ writing }, signal);
   } finally {
+    reader.close();
     painter.close();
   }
 }

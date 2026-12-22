@@ -44,7 +44,7 @@ import type { PhotoPage } from './photos.ts';
 import { formPages } from './sheet.ts';
 import { decorate, drawPage, drawPhoto, Thumbs, type Look } from './thumbs.ts';
 
-export type PdfTool = 'merge' | 'arrange' | 'split' | 'document' | 'word' | 'album' | 'image' | Decor | 'steps' | 'write' | 'form' | 'hide' | 'secret';
+export type PdfTool = 'merge' | 'arrange' | 'split' | 'document' | 'word' | 'album' | 'image' | Decor | 'steps' | 'write' | 'form' | 'hide' | 'secret' | 'scan';
 
 export const PDF_TOOLS: { tool: PdfTool; name: string; what: string }[] = [
   { tool: 'merge', name: '합치기', what: '여러 PDF를 하나로 만듭니다' },
@@ -54,6 +54,7 @@ export const PDF_TOOLS: { tool: PdfTool; name: string; what: string }[] = [
   { tool: 'word', name: 'Word·PPT로', what: 'PDF와 한글을 Word나 PPT 파일로 바꿉니다' },
   { tool: 'album', name: '사진을 PDF로', what: '사진 여러 장을 한 PDF로 묶습니다' },
   { tool: 'image', name: '그림으로 저장', what: '쪽마다 JPG나 PNG로 저장합니다' },
+  { tool: 'scan', name: '글자 인식', what: '스캔한 PDF에서 글을 찾고 복사할 수 있게 합니다' },
   { tool: 'compress', name: '압축', what: '문서 안의 사진을 줄여 용량을 낮춥니다' },
   { tool: 'number', name: '쪽 번호', what: '쪽마다 번호를 적습니다' },
   { tool: 'mark', name: '워터마크', what: '모든 쪽에 글이나 그림을 넣습니다' },
@@ -105,7 +106,7 @@ type State = { entries: Entry[]; pages: Page[]; marks: readonly Mark[] };
 type SplitBy = 'ranges' | 'every' | 'chosen';
 
 const startPicture = () => ({ kind: 'jpg' as Picture, dpi: 150, chosen: false });
-const startOffice = () => ({ kind: 'docx' as 'docx' | 'pptx', dpi: 150 });
+const startOffice = () => ({ kind: 'docx' as 'docx' | 'pptx', dpi: 150, scans: true });
 const startSecret = () => ({ by: 'lock' as 'lock' | 'unlock', word: '', again: '', seen: false });
 /** 가린 쪽을 그림으로 바꿀 때의 선명도 */
 const COVER_DPI = 200;
@@ -648,7 +649,7 @@ export class Organizer {
 
   /** 파일마다 새 파일을 하나씩 만드는 도구인가 */
   private get each(): boolean {
-    return this.tool === 'document' || this.tool === 'word' || this.tool === 'steps' || this.tool === 'secret' || this.wide || DECORS.some((decor) => decor === this.tool);
+    return this.tool === 'document' || this.tool === 'word' || this.tool === 'steps' || this.tool === 'secret' || this.tool === 'scan' || this.wide || DECORS.some((decor) => decor === this.tool);
   }
 
   private decorTrouble(): string {
@@ -695,6 +696,7 @@ export class Organizer {
     if (this.tool === 'secret') return this.secret.by === 'lock' ? { secret: this.secret.word } : {};
     if (this.tool === 'form') return { answers: chosen[0].entry.answers };
     if (this.tool === 'write') return { marks: await Promise.all(chosen.map((page) => Promise.all(this.marksOn(page).map((mark) => placed(mark, page.turns))))) };
+    if (this.tool === 'scan') return { read: await this.reading(chosen, signal) };
     const does = new Set(this.decors);
     const { number, compress } = this.decor;
     const finish: Finish = {};
@@ -712,6 +714,25 @@ export class Organizer {
       finish.numbers = { texts: chosen.map((page) => texts[own.indexOf(page)]), place: number.place, size: number.size };
     }
     return finish;
+  }
+
+  /** 스캔한 쪽의 글자를 읽는다. */
+  private async reading(chosen: Page[], signal: AbortSignal): Promise<Finish['read']> {
+    const [{ Reader }, { readScan }] = await Promise.all([import('../ocr/reader.ts'), import('../ocr/scan.ts')]);
+    const reader = new Reader(signal);
+    try {
+      const layers: NonNullable<Finish['read']> = [];
+      for (const [i, { entry, index, turns }] of chosen.entries()) {
+        signal.throwIfAborted();
+        entry.note.textContent = `글자를 읽는 중… ${i + 1} / ${chosen.length}쪽`;
+        layers.push(await readScan(entry.doc!, index, turns, reader, signal));
+      }
+      if (!layers.some((layer) => layer)) throw new DocumentError('이미 글이 있는 PDF라 읽을 스캔이 없음', '');
+      if (!layers.some((layer) => layer?.readings.length)) throw new DocumentError('읽을 수 있는 글자를 찾지 못함', '');
+      return layers;
+    } finally {
+      reader.close();
+    }
   }
 
   /** 그림으로 저장할 쪽. 사진은 이미 그림이므로 뺀다. */
@@ -921,7 +942,7 @@ export class Organizer {
 
   /** 한글은 문서에 적힌 대로, 나머지는 PDF 의 쪽을 읽어 Word 로 옮긴다. */
   private converting(signal: AbortSignal): Maker {
-    const { kind, dpi } = this.office;
+    const { kind, dpi, scans } = this.office;
     const make = async (chosen: Page[]) => {
       const { entry } = chosen[0];
       const { hwpToWord, pdfToWord, toSlides } = await import('../word/convert.ts');
@@ -939,7 +960,7 @@ export class Organizer {
       const task = loadPdf(data, true);
       task.onPassword = (answer: (password: string) => void) => (password ? answer(password) : void task.destroy());
       try {
-        return { ...(await pdfToWord(await task.promise, chosen, signal, step)), kind, tool: 'word' };
+        return { ...(await pdfToWord(await task.promise, chosen, scans, signal, step)), kind, tool: 'word' };
       } finally {
         void task.destroy();
       }
@@ -1056,11 +1077,20 @@ export class Organizer {
         if (word) {
           parts.push(
             note('한글 문서는 글, 표, 그림, 각주를 그대로 옮깁니다. PDF는 글자의 자리만 들어 있어 문단과 표를 짐작해 다시 짭니다. 중요한 문서는 원본과 견주어 보세요.'),
-            note('스캔한 PDF는 글자가 없어 그림으로만 옮겨집니다.'),
+            heading('스캔한 쪽'),
+            pills('스캔한 쪽', [['글자를 읽어서', true], ['그림 그대로', false]], office.scans, (value) => (office.scans = value)),
+            note(office.scans ? '한 쪽에 몇 초씩 걸리고, 틀리게 읽은 글자가 있을 수 있습니다. 도장과 사진은 빠집니다.' : '쪽 전체를 그림으로 넣습니다. 글은 고칠 수 없습니다.'),
           );
         } else parts.push(heading('선명도'), pills('선명도', [['화면용', 96], ['보통', 150], ['인쇄용', 300]], office.dpi, (value) => (office.dpi = value)));
         break;
       }
+      case 'scan':
+        parts.push(
+          note('보이는 모양은 그대로 두고, 스캔한 쪽 위에 읽어 낸 글자를 보이지 않게 얹습니다. 새 파일에서는 글을 찾고 복사할 수 있습니다.'),
+          note('한 쪽에 몇 초씩 걸립니다. 이미 글이 있는 쪽은 그대로 둡니다. 모두 이 컴퓨터 안에서 읽고, 밖으로 보내지 않습니다.'),
+          note('흐리거나 손으로 쓴 글은 틀리게 읽을 수 있습니다. 숫자와 이름은 원본과 견주어 보세요.'),
+        );
+        break;
       case 'arrange': {
         const some = picked.length > 0;
         parts.push(

@@ -5,6 +5,8 @@ import {
 } from '@cantoo/pdf-lib';
 import { markSpots, type Rect, type Size } from '../images/edit.ts';
 import { fillForm, type Answers } from './answers.ts';
+import type { Layer } from '../ocr/scan.ts';
+import { drawHidden } from './hidden.ts';
 import { lettersFor } from './letters.ts';
 import { drawMarks, type Placed } from './marks.ts';
 import { shrink, type Encode, type Level } from './shrink.ts';
@@ -41,6 +43,8 @@ export interface Finish {
   marks?: Placed[][];
   /** 양식에 적은 값 */
   answers?: Answers;
+  /** 스캔한 쪽마다 읽어 낸 글 */
+  read?: (Layer | undefined)[];
   /** 새 파일을 여는 데 쓸 암호 */
   secret?: string;
 }
@@ -92,16 +96,17 @@ export function stampSpots({ width, height, place }: Pick<Stamp, 'width' | 'heig
   return markSpots(place, page, { width: w, height: h }).map(({ x, y }) => ({ x, y, w, h }));
 }
 
-export async function finish(doc: PDFDocument, { trims, stamp, numbers, compress, marks, answers, secret }: Finish, { encode, font }: Aids = {}): Promise<void> {
+export async function finish(doc: PDFDocument, { trims, stamp, numbers, compress, marks, answers, read, secret }: Finish, { encode, font }: Aids = {}): Promise<void> {
   // 새로 얹는 것까지 줄이지 않도록 먼저 한다.
   if (compress && encode) await shrink(doc.context, compress, encode);
   const pages = doc.getPages();
   for (const [i, page] of pages.entries()) if (trims?.[i]) trim(page, trims[i]);
-  if (stamp || numbers || marks) for (const page of pages) balance(page);
+  if (stamp || numbers || marks || read) for (const page of pages) balance(page);
   if (stamp) await drawStamp(doc, pages, stamp);
   if (numbers) await drawNumbers(doc, pages, numbers);
   const letters = lettersFor(doc, font ?? (() => Promise.reject(new Error('글꼴이 없음'))));
   if (marks) for (const [i, page] of pages.entries()) await drawMarks(doc, page, marks[i], letters);
+  for (const [i, page] of pages.entries()) if (read?.[i]?.readings.length) drawHidden(page, read[i], await letters());
   if (answers) await fillForm(doc, answers, letters);
   if (secret) lock(doc, secret);
 }

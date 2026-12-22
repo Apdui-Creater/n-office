@@ -426,6 +426,7 @@ fn suffix(tool: &str) -> Option<&'static str> {
         "document" | "word" => "",
         "lock" => "암호",
         "unlock" => "암호해제",
+        "scan" => "글자인식",
         "write" => "표시",
         "form" => "작성",
         _ => return None,
