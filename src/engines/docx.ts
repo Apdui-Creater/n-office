@@ -165,7 +165,7 @@ export async function openDocx(data: ArrayBuffer): Promise<Engine> {
     return {
       pages,
       complete: true,
-      limits: ['쪽 나눔이 Word와 다를 수 있습니다'],
+      limits: [{ text: '쪽 나눔이 Word와 다를 수 있습니다' }],
       async render(index, host, scale) {
         const section = build(pages[index]);
         section.style.transform = `scale(${scale})`;

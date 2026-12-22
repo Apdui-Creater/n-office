@@ -74,9 +74,13 @@ function describeFailure(): void {
 }
 
 mkdirSync('smoke-out', { recursive: true });
-const app = run(files.slice(0, 1));
+let app = run(files.slice(0, 1));
 app.on('exit', (code) => console.log('프로그램 종료', code));
 let failed = false;
+const check = (ok: boolean, ...what: unknown[]) => {
+  console.log(ok ? '통과' : '실패', ...what);
+  failed ||= !ok;
+};
 try {
   await windowOf('elements.hwp ');
   run(files.slice(1)); // 두 번째 실행은 파일을 먼저 켜진 프로그램에 넘겨야 한다
@@ -94,16 +98,35 @@ try {
     await sleep(1000);
     const { data } = await command<{ data: string }>(target, 'Page.captureScreenshot', { format: 'png' });
     writeFileSync(join('smoke-out', `${name}.png`), Buffer.from(data, 'base64'));
-    const ok = state.state === 'complete' && state.pages === String(pages);
-    console.log(ok ? '통과' : '실패', name, state);
-    failed ||= !ok;
+    check(state.state === 'complete' && state.pages === String(pages), name, state);
   }
 
   run(files.slice(0, 1));
   await sleep(3000);
   const count = (await targets()).length;
-  console.log(count === files.length ? '통과' : '실패', `이미 열린 문서를 다시 열어도 창은 ${count}개`);
-  failed ||= count !== files.length;
+  check(count === files.length, `이미 열린 문서를 다시 열어도 창은 ${count}개`);
+
+  // 보던 쪽은 프로그램을 껐다 켠 뒤에도 남아 있어야 한다.
+  await evaluate(
+    await windowOf('elements.pdf '),
+    `document.getElementById('page').value = '4'; document.getElementById('page').dispatchEvent(new Event('change'))`,
+  );
+  await sleep(2000);
+  app.kill();
+  await until('프로그램 종료', async () => ((await targets()).length ? undefined : true));
+  await sleep(2000);
+  app = run([]);
+  const start = await windowOf('N-office');
+  const recent = await until('최근 문서', async () => (await evaluate<number>(start, `document.querySelectorAll('#recent li').length`)) || undefined);
+  check(recent === files.length, `껐다 켠 뒤 최근 문서 ${recent}개`);
+  const { data } = await command<{ data: string }>(start, 'Page.captureScreenshot', { format: 'png' });
+  writeFileSync(join('smoke-out', 'start.png'), Buffer.from(data, 'base64'));
+  await evaluate(start, `[...document.querySelectorAll('.recent-open')].find((b) => b.title.endsWith('elements.pdf')).click()`);
+  const page = await until('보던 쪽', async () => {
+    const at = await evaluate<string>(await windowOf('elements.pdf '), `document.getElementById('page').value`);
+    return at === '4' ? at : undefined;
+  });
+  check(true, `최근 문서에서 열면 보던 ${page}쪽부터 보임`);
 } catch (error) {
   describeFailure();
   throw error;

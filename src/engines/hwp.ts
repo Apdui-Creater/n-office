@@ -1,16 +1,16 @@
 import { damaged, locked } from '../errors.ts';
 import type { HwpReply, HwpRequest } from './hwp.worker.ts';
-import type { Engine, PageSize } from './types.ts';
+import type { Engine, Limit, PageSize } from './types.ts';
 
 type Pending = { resolve: (bitmap?: ImageBitmap) => void; reject: (error: Error) => void };
 type WithoutId<T> = T extends { id: number } ? Omit<T, 'id'> : never;
 
 /** 한글 문서. 문서마다 작업자를 하나씩 띄워, 한 문서가 멈춰도 다른 창에 영향이 없다. */
-export async function openHwp(data: ArrayBuffer): Promise<Engine> {
+export async function openHwp(data: ArrayBuffer, signal: AbortSignal): Promise<Engine> {
   const worker = new Worker(new URL('./hwp.worker.ts', import.meta.url), { type: 'module' });
   const pending = new Map<number, Pending>();
   const pages: PageSize[] = [];
-  const limits: string[] = [];
+  const limits: Limit[] = [];
   let complete = false;
   let nextId = 0;
 
@@ -50,7 +50,21 @@ export async function openHwp(data: ArrayBuffer): Promise<Engine> {
     if (reply.kind === 'pages') {
       pages.push(...reply.sizes);
       complete = reply.complete;
-      if (reply.fonts.length) limits.push(`이 PC에 없는 글꼴 ${reply.fonts.length}개를 다른 글꼴로 표시했습니다`);
+      engine.onProgress?.();
+    } else if (reply.kind === 'checked') {
+      if (reply.problems.length) {
+        limits.push({
+          text: `글이 겹치거나 빠졌을 수 있는 쪽 ${reply.problems.length}곳`,
+          detail: '누르면 해당 쪽으로 차례로 갑니다. 중요한 내용은 원래 프로그램에서 확인해 주세요.',
+          pages: reply.problems,
+        });
+      }
+      if (reply.missingFonts.length) {
+        limits.push({
+          text: `없는 글꼴 ${reply.missingFonts.length}개를 다른 글꼴로 표시`,
+          detail: reply.missingFonts.join(', '),
+        });
+      }
       engine.onProgress?.();
     } else if (reply.kind === 'done') {
       pending.get(reply.id)?.resolve(reply.bitmap);
@@ -62,6 +76,11 @@ export async function openHwp(data: ArrayBuffer): Promise<Engine> {
       pending.delete(reply.id);
     }
   };
+
+  signal.addEventListener('abort', () => {
+    worker.terminate();
+    failAll(new Error('취소됨'));
+  });
 
   try {
     await call({ op: 'open', data }, [data]);

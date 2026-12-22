@@ -13,7 +13,8 @@ export class PageView {
   private drawn = new Map<number, () => void>();
   private observer: IntersectionObserver;
   private resize: ResizeObserver;
-  private fit: Fit = 'width';
+  /** 창 크기에 맞추는 중이면 그 방식, 직접 고른 확대율이면 undefined */
+  fit: Fit = 'width';
   scale = 1;
   onChange?: () => void;
   /** 처음으로 한 쪽을 다 그렸을 때 한 번 불린다. */

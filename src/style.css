@@ -8,9 +8,13 @@ button:hover { background: #f1f5fa; }
 #toolbar { flex: none; display: flex; align-items: center; gap: 16px; padding: 6px 12px; background: #fff; border-bottom: 1px solid #d5dae1; }
 #page { width: 48px; font: inherit; text-align: right; }
 #zoom { display: inline-block; width: 48px; text-align: center; }
-#status { margin-left: auto; color: #566273; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#status { margin-left: auto; min-width: 0; display: flex; align-items: center; gap: 14px; color: #566273; white-space: nowrap; }
+#status > * { overflow: hidden; text-overflow: ellipsis; }
+#toolbar > :not(#status) { flex: none; white-space: nowrap; }
+.limit { padding: 2px 8px; border-color: #e0b25c; background: #fff7e6; color: #7a4b00; }
+.limit:hover { background: #ffeecb; }
 #view { flex: 1; min-height: 0; overflow: auto; position: relative; outline: none; }
-#start, #message { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px; }
+#start, #message { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px; }
 #start h1 { margin: 0 0 20px; font-size: 30px; }
 #open-big { font-size: 18px; padding: 12px 32px; background: #1763c6; border-color: #1763c6; color: #fff; }
 #open-big:hover { background: #12519f; }
@@ -21,3 +25,20 @@ button:hover { background: #f1f5fa; }
 .page { position: relative; margin: 0 auto 16px; background: #fff; box-shadow: 0 1px 4px rgb(0 0 0 / 25%); overflow: hidden; }
 .page canvas { display: block; width: 100%; height: 100%; }
 .page .page-error { padding: 24px; color: #a02020; }
+#message button, #message form { margin-top: 16px; }
+#message form { display: flex; gap: 8px; }
+#message form button { margin: 0; }
+#message input { font: inherit; padding: 4px 8px; width: 220px; }
+.late { animation: appear 0s 1s backwards; }
+@keyframes appear { from { visibility: hidden; } }
+#recent { width: min(680px, 100%); margin-top: 32px; text-align: left; }
+#recent h2 { margin: 0 0 8px; font-size: 15px; }
+#recent ul { margin: 0; padding: 0; list-style: none; background: #fff; border: 1px solid #d5dae1; border-radius: 8px; }
+#recent li { display: flex; align-items: center; gap: 8px; padding: 4px 8px 4px 4px; }
+#recent li + li { border-top: 1px solid #e9ecf0; }
+#recent li button:not(.recent-open) { flex: none; }
+.recent-open { flex: 1; min-width: 0; border: 0; padding: 6px 8px; text-align: left; }
+.recent-open:disabled { background: none; cursor: default; color: inherit; }
+.recent-open span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-place { color: #566273; font-size: 12px; }
+#start .recent-clear { margin: 10px 0 0; text-align: right; }

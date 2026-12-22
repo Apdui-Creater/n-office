@@ -1,7 +1,21 @@
+import { button, element } from './dom.ts';
 import { openDocument } from './engines/index.ts';
+import type { Limit } from './engines/types.ts';
 import { DocumentError } from './errors.ts';
-import { documentName, onDocument, pickFiles, readDocument } from './platform.ts';
+import {
+  documentName,
+  onDocument,
+  pickFiles,
+  readDocument,
+  releaseDocument,
+  rememberDocument,
+  saveView,
+  type ViewState,
+} from './platform.ts';
+import { showRecent } from './recent.ts';
 import { PageView } from './viewer.ts';
+
+const SAVE_DELAY = 500;
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const scroller = $('view');
@@ -13,41 +27,133 @@ let view: PageView | undefined;
 function show(part: 'start' | 'message' | 'pages'): void {
   for (const id of ['start', 'message', 'pages']) $(id).hidden = id !== part;
   $('page-box').hidden = $('zoom-box').hidden = part !== 'pages';
+  if (part === 'start') void showRecent($('recent'));
 }
 
-function showMessage(title: string, text: string): void {
-  const heading = document.createElement('h2');
-  heading.textContent = title;
-  const body = document.createElement('p');
-  body.textContent = text;
-  $('message').replaceChildren(heading, body);
+function showMessage(title: string, text: string, ...more: Node[]): void {
+  $('message').replaceChildren(element('h2', {}, title), element('p', {}, text), ...more);
   show('message');
+}
+
+function showOpening(name: string, cancel: () => void): void {
+  // 금방 열리는 문서에서 단추가 번쩍이지 않도록 조금 뒤에 나타난다.
+  showMessage(name, '문서를 여는 중입니다…', button('취소', cancel, { className: 'late' }));
+}
+
+function askPassword(name: string, retry: boolean, cancel: () => void): Promise<string> {
+  return new Promise((resolve) => {
+    const input = element('input', { type: 'password', autocomplete: 'off', ariaLabel: '암호' });
+    const form = element('form', {}, input, element('button', { type: 'submit' }, '열기'), button('취소', cancel));
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      showOpening(name, cancel);
+      resolve(input.value);
+    };
+    showMessage(name, retry ? '암호가 맞지 않습니다. 다시 입력해 주세요.' : '암호가 걸린 문서입니다. 암호를 입력해 주세요.', form);
+    input.focus();
+  });
+}
+
+/** 표시 제한. 해당 쪽이 있으면 누를 때마다 다음 쪽으로 간다. */
+function limitItem(limit: Limit): HTMLElement {
+  const { text, detail = '', pages } = limit;
+  if (!pages) return element('span', { title: detail }, text);
+  return button(
+    text,
+    () => {
+      if (!view) return;
+      const now = view.current;
+      view.goTo(pages.find((page) => page > now) ?? pages[0]);
+    },
+    { title: detail, className: 'limit' },
+  );
+}
+
+/** 보던 쪽과 확대율을 되살리고, 바뀌면 잠시 뒤 저장한다. */
+class ViewMemory {
+  private timer: number | undefined;
+  /** 아직 불러오지 않아 기다리는 쪽 */
+  private waiting: number | undefined;
+  private view: PageView;
+
+  constructor(view: PageView, saved: ViewState | null) {
+    this.view = view;
+    if (!saved) return;
+    if (saved.fit) view.setFit(saved.fit);
+    else view.setScale(saved.scale);
+    if (saved.page > 0) this.waiting = saved.page;
+  }
+
+  /** 기다리는 쪽이 준비됐으면 간다. 그사이 사용자가 직접 움직였으면 그대로 둔다. */
+  arrive(complete: boolean): void {
+    if (this.waiting === undefined) return;
+    if (this.view.current === 0) {
+      if (!complete && this.waiting >= this.view.pageCount) return;
+      this.view.goTo(this.waiting);
+    }
+    this.waiting = undefined;
+  }
+
+  get notice(): string {
+    return this.waiting === undefined ? '' : `지난번에 본 ${this.waiting + 1}쪽을 불러오는 중`;
+  }
+
+  changed(): void {
+    if (this.waiting !== undefined) return;
+    clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => {
+      const { current: page, scale, fit } = this.view;
+      saveView({ page, scale, fit }).catch(console.error);
+    }, SAVE_DELAY);
+  }
+
+  stop(): void {
+    clearTimeout(this.timer);
+  }
 }
 
 async function load(): Promise<void> {
   const name = await documentName();
-  if (!name) return;
-  view?.close();
-  view = undefined;
+  if (!name) return show('start');
   document.title = `${name} - N-office`;
-  status.textContent = '';
-  showMessage(name, '문서를 여는 중입니다…');
+  document.body.dataset.state = 'opening';
+  status.replaceChildren();
+  const abort = new AbortController();
+  const { signal } = abort;
+  const cancel = async () => {
+    abort.abort();
+    await releaseDocument();
+    document.title = 'N-office';
+    delete document.body.dataset.state;
+    show('start');
+  };
+  showOpening(name, () => void cancel());
   const started = performance.now();
   try {
-    const engine = await openDocument(await readDocument());
+    const engine = await openDocument(await readDocument(), {
+      signal,
+      askPassword: (retry) => askPassword(name, retry, () => void cancel()),
+    });
+    if (signal.aborted) return engine.close();
+    // 기록을 읽지 못해도 문서는 보여 준다.
+    const saved = await rememberDocument().catch((error) => (console.error(error), null));
+    if (signal.aborted) return engine.close();
     show('pages');
     const current = (view = new PageView(scroller, $('pages'), engine));
+    const memory = new ViewMemory(current, saved);
     let firstPage = '';
 
     const refresh = () => {
       if (document.activeElement !== pageInput) pageInput.value = String(current.current + 1);
       $('page-count').textContent = engine.complete ? String(current.pageCount) : `${current.pageCount}…`;
       $('zoom').textContent = `${Math.round(current.scale * 100)}%`;
+      memory.changed();
     };
     const report = (error?: unknown) => {
       current.addPages();
-      if (error) status.textContent = '뒤쪽 일부를 불러오지 못했습니다';
-      else status.textContent = [...engine.limits, firstPage].filter(Boolean).join(' · ');
+      memory.arrive(engine.complete || error !== undefined);
+      const notes = [error ? '뒤쪽 일부를 불러오지 못했습니다' : '', memory.notice, firstPage].filter(Boolean);
+      status.replaceChildren(...engine.limits.map(limitItem), ...notes.map((note) => element('span', {}, note)));
       document.body.dataset.state = error ? 'partial' : engine.complete ? 'complete' : 'loading';
     };
     current.onChange = refresh;
@@ -60,11 +166,15 @@ async function load(): Promise<void> {
     refresh();
     scroller.focus();
   } catch (error) {
-    if (!(error instanceof DocumentError)) console.error(error);
+    if (signal.aborted) return;
     const known = error instanceof DocumentError;
+    if (!known) console.error(error);
+    // 창을 비워 두어, 다시 열거나 다른 문서를 열면 이 창을 쓰게 한다.
+    await releaseDocument().catch(console.error);
     showMessage(
       known ? error.title : '문서를 읽을 수 없습니다',
       known ? error.message : '파일이 옮겨졌거나 읽을 권한이 없습니다. 위치를 확인한 뒤 다시 열어 주세요.',
+      button('다른 문서 열기', () => void pickFiles()),
     );
     document.body.dataset.state = 'failed';
   }
@@ -112,3 +222,8 @@ window.addEventListener('keydown', (event) => {
 
 onDocument(() => void load());
 void load();
+
+// 다른 창에서 문서를 열면 목록이 바뀐다.
+window.addEventListener('focus', () => {
+  if (!$('start').hidden && !$('recent').contains(document.activeElement)) void showRecent($('recent'));
+});

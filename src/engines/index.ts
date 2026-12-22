@@ -1,19 +1,19 @@
 import { detectFormat } from '../detect.ts';
 import { DocumentError, damaged } from '../errors.ts';
-import type { Engine } from './types.ts';
+import type { Engine, OpenOptions } from './types.ts';
 
 /** 형식에 맞는 엔진만 그때 불러온다. */
-export async function openDocument(data: ArrayBuffer): Promise<Engine> {
+export async function openDocument(data: ArrayBuffer, options: OpenOptions): Promise<Engine> {
   const format = detectFormat(new Uint8Array(data));
   try {
     switch (format) {
       case 'hwp':
       case 'hwpx':
-        return await (await import('./hwp.ts')).openHwp(data);
+        return await (await import('./hwp.ts')).openHwp(data, options.signal);
       case 'pptx':
         return await (await import('./pptx.ts')).openPptx(data);
       case 'pdf':
-        return await (await import('./pdf.ts')).openPdf(data);
+        return await (await import('./pdf.ts')).openPdf(data, options);
       case 'docx':
         return await (await import('./docx.ts')).openDocx(data);
     }

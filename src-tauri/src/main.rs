@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod recent;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -12,7 +14,10 @@ use tauri::{
 };
 use tauri_plugin_dialog::DialogExt;
 
+use recent::{Listing, Recent, View};
+
 const EXTENSIONS: &[&str] = &["hwp", "hwpx", "show", "pptx", "pdf", "docx"];
+const NO_DOCUMENT: &str = "이 창에 문서가 없음";
 
 /// 창 이름마다 그 창이 보여 주는 문서. 화면 쪽은 자기 창의 문서만 읽을 수 있다.
 #[derive(Default)]
@@ -101,8 +106,82 @@ fn document_name(window: WebviewWindow, documents: State<Documents>) -> Option<S
 
 #[tauri::command(async)]
 fn read_document(window: WebviewWindow, documents: State<Documents>) -> Result<Response, String> {
-    let path = documents.of(window.label()).ok_or("이 창에 문서가 없음")?;
+    let path = documents.of(window.label()).ok_or(NO_DOCUMENT)?;
     std::fs::read(path).map(Response::new).map_err(|e| e.to_string())
+}
+
+/// 창은 그대로 두고 문서만 뗀다. 다음 문서가 이 창에 열린다.
+#[tauri::command]
+fn release_document(window: WebviewWindow, documents: State<Documents>) {
+    documents.forget(window.label());
+    let _ = window.set_title("N-office");
+}
+
+#[tauri::command(async)]
+fn remember_document(
+    window: WebviewWindow,
+    documents: State<Documents>,
+    recent: State<Recent>,
+) -> Result<Option<View>, String> {
+    let path = documents.of(window.label()).ok_or(NO_DOCUMENT)?;
+    recent.open(&path).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn save_view(
+    window: WebviewWindow,
+    documents: State<Documents>,
+    recent: State<Recent>,
+    view: View,
+) -> Result<(), String> {
+    let path = documents.of(window.label()).ok_or(NO_DOCUMENT)?;
+    recent.save(&path, view).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn recent_documents(recent: State<Recent>) -> Vec<Listing> {
+    recent.list()
+}
+
+/// 목록에 있는 문서만 연다. 파일이 없으면 false.
+#[tauri::command(async)]
+fn open_recent(app: AppHandle, window: WebviewWindow, recent: State<Recent>, path: PathBuf) -> bool {
+    let found = recent.contains(&path) && path.is_file();
+    if found {
+        open_paths(&app, vec![path], Some(window.label()));
+    }
+    found
+}
+
+#[tauri::command]
+fn relocate_recent(app: AppHandle, window: WebviewWindow, path: PathBuf) {
+    let label = window.label().to_owned();
+    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    app.dialog()
+        .file()
+        .set_parent(&window)
+        .set_title(format!("{name} 위치 다시 지정"))
+        .add_filter("문서", EXTENSIONS)
+        .add_filter("모든 파일", &["*"])
+        .pick_file(move |picked| {
+            let Some(found) = picked.and_then(|file| file.into_path().ok()) else { return };
+            std::thread::spawn(move || {
+                if let Err(error) = app.state::<Recent>().relocate(&path, &found) {
+                    eprintln!("최근 문서를 고치지 못함: {error}");
+                }
+                open_paths(&app, vec![found], Some(&label));
+            });
+        });
+}
+
+#[tauri::command(async)]
+fn remove_recent(recent: State<Recent>, path: PathBuf) -> Result<(), String> {
+    recent.remove(&path).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn clear_recent(recent: State<Recent>) -> Result<(), String> {
+    recent.clear().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -140,7 +219,19 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .manage(Documents::default())
-        .invoke_handler(tauri::generate_handler![document_name, read_document, pick_files])
+        .invoke_handler(tauri::generate_handler![
+            document_name,
+            read_document,
+            release_document,
+            remember_document,
+            save_view,
+            recent_documents,
+            open_recent,
+            relocate_recent,
+            remove_recent,
+            clear_recent,
+            pick_files
+        ])
         .on_window_event(|window, event| match event {
             WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
                 let app = window.app_handle().clone();
@@ -152,6 +243,7 @@ fn main() {
             _ => {}
         })
         .setup(|app| {
+            app.manage(Recent::load(app.path().app_local_data_dir()?.join("recent.json")));
             let cwd = std::env::current_dir().unwrap_or_default();
             let paths = files_in(std::env::args(), &cwd);
             if paths.is_empty() {

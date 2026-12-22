@@ -1,0 +1,187 @@
+//! 최근 문서와 문서별 보기 상태. 문서 내용은 저장하지 않는다.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+
+const LIMIT: usize = 30;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Fit {
+    Width,
+    Page,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct View {
+    /// 0부터
+    pub page: u32,
+    pub scale: f64,
+    pub fit: Option<Fit>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Entry {
+    path: PathBuf,
+    /// 한 번도 저장하지 않았으면 없다.
+    view: Option<View>,
+}
+
+/// 화면에 보여 줄 한 줄
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Listing {
+    path: PathBuf,
+    name: String,
+    folder: String,
+    page: u32,
+}
+
+/// 가장 최근에 연 문서가 앞에 온다.
+pub struct Recent {
+    file: PathBuf,
+    entries: Mutex<Vec<Entry>>,
+}
+
+impl Recent {
+    /// 기록이 없거나 깨졌으면 빈 목록으로 시작한다. 기록 때문에 프로그램이 안 켜지면 안 된다.
+    pub fn load(file: PathBuf) -> Self {
+        let entries = fs::read(&file)
+            .ok()
+            .and_then(|data| serde_json::from_slice(&data).ok())
+            .unwrap_or_default();
+        Self { file, entries: Mutex::new(entries) }
+    }
+
+    pub fn list(&self) -> Vec<Listing> {
+        let text = |part: Option<&std::ffi::OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
+        let entries = self.entries.lock().unwrap();
+        entries
+            .iter()
+            .map(|entry| Listing {
+                path: entry.path.clone(),
+                name: text(entry.path.file_name()),
+                folder: text(entry.path.parent().map(Path::as_os_str)),
+                page: entry.view.map_or(0, |view| view.page),
+            })
+            .collect()
+    }
+
+    pub fn contains(&self, path: &Path) -> bool {
+        self.entries.lock().unwrap().iter().any(|entry| entry.path == path)
+    }
+
+    /// 맨 앞에 올리고 지난번 보기 상태를 돌려준다.
+    pub fn open(&self, path: &Path) -> io::Result<Option<View>> {
+        self.change(|entries| {
+            let view = entries.iter().position(|e| e.path == path).and_then(|i| entries.remove(i).view);
+            entries.insert(0, Entry { path: path.to_owned(), view });
+            entries.truncate(LIMIT);
+            view
+        })
+    }
+
+    /// 목록에서 지운 문서는 열려 있더라도 다시 넣지 않는다.
+    pub fn save(&self, path: &Path, view: View) -> io::Result<()> {
+        self.change(|entries| {
+            if let Some(entry) = entries.iter_mut().find(|e| e.path == path) {
+                entry.view = Some(view);
+            }
+        })
+    }
+
+    pub fn relocate(&self, from: &Path, to: &Path) -> io::Result<()> {
+        self.change(|entries| {
+            entries.retain(|e| e.path != to);
+            if let Some(entry) = entries.iter_mut().find(|e| e.path == from) {
+                entry.path = to.to_owned();
+            }
+        })
+    }
+
+    pub fn remove(&self, path: &Path) -> io::Result<()> {
+        self.change(|entries| entries.retain(|e| e.path != path))
+    }
+
+    pub fn clear(&self) -> io::Result<()> {
+        self.change(Vec::clear)
+    }
+
+    /// 쓰다가 꺼져도 이전 기록이 남도록, 옆에 다 쓴 뒤 이름을 바꾼다.
+    fn change<T>(&self, edit: impl FnOnce(&mut Vec<Entry>) -> T) -> io::Result<T> {
+        let mut entries = self.entries.lock().unwrap();
+        let result = edit(&mut entries);
+        if let Some(folder) = self.file.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        let draft = self.file.with_extension("tmp");
+        fs::write(&draft, serde_json::to_vec(&*entries)?)?;
+        fs::rename(draft, &self.file)?;
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VIEW: View = View { page: 41, scale: 1.25, fit: None };
+
+    fn store(name: &str) -> Recent {
+        let file = std::env::temp_dir().join(format!("n-office-{name}-{}", std::process::id())).join("recent.json");
+        let _ = fs::remove_file(&file);
+        Recent::load(file)
+    }
+
+    fn paths(recent: &Recent) -> Vec<PathBuf> {
+        recent.list().into_iter().map(|entry| entry.path).collect()
+    }
+
+    #[test]
+    fn view_survives_restart_and_reopening_moves_to_front() {
+        let recent = store("restart");
+        let (a, b) = (Path::new("a.hwp"), Path::new("b.pdf"));
+        assert_eq!(recent.open(a).unwrap(), None);
+        recent.save(a, VIEW).unwrap();
+        recent.open(b).unwrap();
+        let recent = Recent::load(recent.file);
+        assert_eq!(paths(&recent), [b, a]);
+        assert_eq!(recent.open(a).unwrap(), Some(VIEW));
+        assert_eq!(paths(&recent), [a, b]);
+    }
+
+    #[test]
+    fn relocated_document_keeps_its_view() {
+        let recent = store("relocate");
+        recent.open(Path::new("old.hwp")).unwrap();
+        recent.save(Path::new("old.hwp"), VIEW).unwrap();
+        recent.relocate(Path::new("old.hwp"), Path::new("new.hwp")).unwrap();
+        assert!(!recent.contains(Path::new("old.hwp")));
+        assert_eq!(recent.open(Path::new("new.hwp")).unwrap(), Some(VIEW));
+    }
+
+    #[test]
+    fn removed_document_does_not_come_back_while_still_open() {
+        let recent = store("remove");
+        recent.open(Path::new("a.hwp")).unwrap();
+        recent.remove(Path::new("a.hwp")).unwrap();
+        recent.save(Path::new("a.hwp"), VIEW).unwrap();
+        assert!(paths(&recent).is_empty());
+    }
+
+    #[test]
+    fn broken_file_starts_empty_and_list_is_limited() {
+        let recent = store("broken");
+        fs::create_dir_all(recent.file.parent().unwrap()).unwrap();
+        fs::write(&recent.file, b"{").unwrap();
+        let recent = Recent::load(recent.file);
+        for i in 0..LIMIT + 5 {
+            recent.open(Path::new(&format!("{i}.hwp"))).unwrap();
+        }
+        assert_eq!(paths(&recent).len(), LIMIT);
+        assert_eq!(paths(&recent)[0], Path::new("34.hwp"));
+    }
+}
