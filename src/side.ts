@@ -18,6 +18,10 @@ export class Side {
   /** 닫혀 있으면 undefined */
   pane: Pane | undefined;
   onChange?: () => void;
+  /** 미리보기에서 표시할, 노트가 있는 쪽 */
+  set noted(has: (page: number) => boolean) {
+    this.thumbnails.markNotes(has);
+  }
 
   private last: Pane = 'outline';
   private host: HTMLElement;
@@ -166,6 +170,7 @@ class ThumbnailPane {
   readonly body = element('div', { className: 'side-body thumbnails' });
   private items: HTMLButtonElement[] = [];
   private current = -1;
+  private noted: (page: number) => boolean = () => false;
   private pages: LazyPages;
   private view: PageView;
   private engine: Engine;
@@ -176,12 +181,18 @@ class ThumbnailPane {
     this.pages = new LazyPages(engine, this.body, (page) => THUMBNAIL_WIDTH / engine.pages[page].width);
   }
 
+  markNotes(has: (page: number) => boolean): void {
+    this.noted = has;
+    this.items.forEach((item, page) => item.classList.toggle('noted', has(page)));
+  }
+
   update(): void {
     for (let page = this.items.length; page < this.engine.pages.length; page++) {
       const { width, height } = this.engine.pages[page];
       const picture = element('div', { className: 'thumbnail' });
       picture.style.height = `${(THUMBNAIL_WIDTH * height) / width}px`;
       const item = button('', () => this.view.goTo(page), { ariaLabel: `${page + 1}쪽` });
+      item.classList.toggle('noted', this.noted(page));
       item.append(picture, String(page + 1));
       this.items.push(item);
       this.body.append(item);

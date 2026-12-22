@@ -1,12 +1,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod notes;
 mod recent;
+mod show;
+mod store;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+use serde_json::Value;
 use tauri::ipc::Response;
 use tauri::{
     AppHandle, DragDropEvent, Emitter, Manager, State, WebviewUrl, WebviewWindow,
@@ -14,7 +18,9 @@ use tauri::{
 };
 use tauri_plugin_dialog::DialogExt;
 
+use notes::Notes;
 use recent::{Listing, Recent, View};
+use show::Shows;
 
 const EXTENSIONS: &[&str] = &["hwp", "hwpx", "show", "pptx", "pdf", "docx"];
 const NO_DOCUMENT: &str = "이 창에 문서가 없음";
@@ -184,6 +190,65 @@ fn clear_recent(recent: State<Recent>) -> Result<(), String> {
     recent.clear().map_err(|e| e.to_string())
 }
 
+/// `hash` 는 화면이 읽은 문서 내용의 고유값이다. 그사이 파일이 바뀌어도 화면에 뜬 문서와 맞는다.
+#[tauri::command(async)]
+fn load_notes(
+    window: WebviewWindow,
+    documents: State<Documents>,
+    notes: State<Notes>,
+    hash: String,
+) -> Result<Option<Value>, String> {
+    let path = documents.of(window.label()).ok_or(NO_DOCUMENT)?;
+    notes.load(&path, &hash).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn save_notes(
+    window: WebviewWindow,
+    documents: State<Documents>,
+    store: State<Notes>,
+    hash: String,
+    notes: Value,
+) -> Result<(), String> {
+    let path = documents.of(window.label()).ok_or(NO_DOCUMENT)?;
+    store.save(&path, &hash, notes).map_err(|e| e.to_string())
+}
+
+#[tauri::command(async)]
+fn remove_notes(window: WebviewWindow, documents: State<Documents>, notes: State<Notes>) -> Result<(), String> {
+    let path = documents.of(window.label()).ok_or(NO_DOCUMENT)?;
+    notes.remove(&path).map_err(|e| e.to_string())
+}
+
+/// 사용자가 고른 자리에 노트를 쓴다. 취소하면 false.
+#[tauri::command(async)]
+fn export_notes(app: AppHandle, window: WebviewWindow, name: String, text: String) -> Result<bool, String> {
+    let kind = if name.ends_with(".txt") { ("텍스트", "txt") } else { ("N-office 노트", "json") };
+    let picked = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .set_file_name(name)
+        .add_filter(kind.0, &[kind.1])
+        .blocking_save_file();
+    let Some(path) = picked.and_then(|file| file.into_path().ok()) else { return Ok(false) };
+    std::fs::write(path, text).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// 사용자가 고른 노트 파일의 내용. 취소하면 없다.
+#[tauri::command(async)]
+fn import_notes(app: AppHandle, window: WebviewWindow) -> Result<Option<String>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter("N-office 노트", &["json"])
+        .blocking_pick_file();
+    let Some(path) = picked.and_then(|file| file.into_path().ok()) else { return Ok(None) };
+    std::fs::read_to_string(path).map(Some).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn pick_files(app: AppHandle, window: WebviewWindow) {
     let label = window.label().to_owned();
@@ -219,6 +284,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .manage(Documents::default())
+        .manage(Shows::default())
         .invoke_handler(tauri::generate_handler![
             document_name,
             read_document,
@@ -230,20 +296,37 @@ fn main() {
             relocate_recent,
             remove_recent,
             clear_recent,
-            pick_files
+            pick_files,
+            load_notes,
+            save_notes,
+            remove_notes,
+            export_notes,
+            import_notes,
+            show::screens,
+            show::place_show,
+            show::end_show,
+            show::close_window
         ])
         .on_window_event(|window, event| match event {
-            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+            WindowEvent::CloseRequested { api, .. } if show::hold_close(window.app_handle(), window.label()) => {
+                api.prevent_close();
+            }
+            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) if !show::is_audience(window.label()) => {
                 let app = window.app_handle().clone();
                 let label = window.label().to_owned();
                 let files = paths.iter().filter(|p| p.is_file()).cloned().collect();
                 std::thread::spawn(move || open_paths(&app, files, Some(&label)));
             }
-            WindowEvent::Destroyed => window.state::<Documents>().forget(window.label()),
+            WindowEvent::Destroyed => {
+                window.state::<Documents>().forget(window.label());
+                show::forget(window.app_handle(), window.label());
+            }
             _ => {}
         })
         .setup(|app| {
-            app.manage(Recent::load(app.path().app_local_data_dir()?.join("recent.json")));
+            let folder = app.path().app_local_data_dir()?;
+            app.manage(Recent::load(folder.join("recent.json")));
+            app.manage(Notes::new(folder.join("notes")));
             let cwd = std::env::current_dir().unwrap_or_default();
             let paths = files_in(std::env::args(), &cwd);
             if paths.is_empty() {

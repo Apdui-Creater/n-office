@@ -1,4 +1,5 @@
-import { PptxViewer, RECOMMENDED_ZIP_LIMITS, buildPresentation, parseZipLazyMedia } from '@aiden0z/pptx-renderer';
+import { PptxViewer, RECOMMENDED_ZIP_LIMITS, buildPresentation, parseZipLazyMedia, type SlideData } from '@aiden0z/pptx-renderer';
+import JSZip from 'jszip';
 import type { Heading } from '../outline.ts';
 import { DomText, createStage, stagedText } from './dom-text.ts';
 import type { Engine } from './types.ts';
@@ -13,7 +14,36 @@ function titleOf(xml: string): string {
   return words.join('').replace(/\s+/g, ' ').trim();
 }
 
+/** 노트 쪽에서 사용자가 쓴 글. 쪽 번호나 머리말 칸은 뺀다. */
+function noteIn(xml: string): string {
+  const notes = new DOMParser().parseFromString(xml, 'application/xml');
+  const shape = [...notes.getElementsByTagName('p:sp')].find(
+    (sp) => sp.getElementsByTagName('p:ph')[0]?.getAttribute('type') === 'body',
+  );
+  return [...(shape?.getElementsByTagName('a:p') ?? [])]
+    .map((paragraph) =>
+      [...paragraph.getElementsByTagName('*')]
+        .map((part) => (part.tagName === 'a:t' ? part.textContent : part.tagName === 'a:br' ? '\n' : ''))
+        .join(''),
+    )
+    .join('\n')
+    .trim();
+}
+
+/** 이 엔진은 노트를 읽지 않으므로 파일에서 직접 찾는다. */
+async function notesOf(file: Blob, slides: readonly SlideData[]): Promise<string[]> {
+  const zip = await JSZip.loadAsync(file);
+  return Promise.all(
+    slides.map(async ({ rels }) => {
+      const target = [...rels.values()].find(({ type }) => type.endsWith('/notesSlide'))?.target;
+      const xml = await zip.file(`ppt/notesSlides/${target?.split('/').pop()}`)?.async('string');
+      return xml ? noteIn(xml) : '';
+    }),
+  );
+}
+
 export async function openPptx(data: ArrayBuffer): Promise<Engine> {
+  const file = new Blob([data]);
   const files = await parseZipLazyMedia(data, RECOMMENDED_ZIP_LIMITS);
   // 이 엔진은 붙일 자리가 있어야 만들어진다. 실제 쪽은 render 가 받은 자리에 그린다.
   const viewer = new PptxViewer(document.createElement('div'), { pdfjs: false });
@@ -30,6 +60,7 @@ export async function openPptx(data: ArrayBuffer): Promise<Engine> {
   return {
     pages: Array.from({ length: viewer.slideCount }, () => size),
     complete: true,
+    hidden: new Set(presentation.slides.filter((slide) => slide.hidden).map(({ index }) => index)),
     limits: [{ text: '애니메이션과 화면 전환 효과는 표시하지 않습니다' }],
     async render(index, host, scale) {
       host.replaceChildren();
@@ -49,6 +80,7 @@ export async function openPptx(data: ArrayBuffer): Promise<Engine> {
       });
     },
     outline: async () => titles,
+    notes: () => notesOf(file, presentation.slides),
     close() {
       staged?.dispose();
       stage.remove();

@@ -14,7 +14,7 @@ export class Content {
 
   private engine: Engine;
   private texts: PageText[] = [];
-  private running = false;
+  private reading: Promise<void> | undefined;
 
   constructor(engine: Engine) {
     this.engine = engine;
@@ -35,9 +35,11 @@ export class Content {
   }
 
   /** 아직 정해지지 않은 쪽이 있으면 거기까지만 읽는다. 쪽이 늘면 다시 부른다. */
-  async read(): Promise<void> {
-    if (this.running) return;
-    this.running = true;
+  read(): Promise<void> {
+    return (this.reading ??= this.readPages().finally(() => (this.reading = undefined)));
+  }
+
+  private async readPages(): Promise<void> {
     let reported = performance.now();
     while (this.pages.length < this.engine.pages.length) {
       const text = await this.engine.text(this.pages.length).catch((error): PageText => {
@@ -54,7 +56,6 @@ export class Content {
         reported = performance.now();
       }
     }
-    this.running = false;
     this.onProgress?.();
   }
 

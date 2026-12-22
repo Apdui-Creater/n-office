@@ -7,6 +7,8 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use crate::store;
+
 const LIMIT: usize = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -119,16 +121,10 @@ impl Recent {
         self.change(Vec::clear)
     }
 
-    /// 쓰다가 꺼져도 이전 기록이 남도록, 옆에 다 쓴 뒤 이름을 바꾼다.
     fn change<T>(&self, edit: impl FnOnce(&mut Vec<Entry>) -> T) -> io::Result<T> {
         let mut entries = self.entries.lock().unwrap();
         let result = edit(&mut entries);
-        if let Some(folder) = self.file.parent() {
-            fs::create_dir_all(folder)?;
-        }
-        let draft = self.file.with_extension("tmp");
-        fs::write(&draft, serde_json::to_vec(&*entries)?)?;
-        fs::rename(draft, &self.file)?;
+        store::write(&self.file, &serde_json::to_vec(&*entries)?)?;
         Ok(result)
     }
 }

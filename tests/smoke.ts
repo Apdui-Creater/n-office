@@ -78,6 +78,85 @@ function describeFailure(): void {
   console.log(execFileSync('pwsh', ['-NoProfile', '-Command', script]).toString());
 }
 
+const NOTE = '껐다 켜도 남을 노트';
+
+const shoot = async (target: Target, name: string) => {
+  const { data } = await command<{ data: string }>(target, 'Page.captureScreenshot', { format: 'png' });
+  writeFileSync(join('smoke-out', `${name}.png`), Buffer.from(data, 'base64'));
+};
+
+/** 화면에 그 글자가 적힌 단추를 누른다. */
+const press = (target: Target, label: string) =>
+  evaluate(target, `[...document.querySelectorAll('button')].findLast((b) => b.textContent.startsWith(${JSON.stringify(label)})).click()`);
+
+/** 창을 닫으라는 신호를 보낸다. 제목 줄의 X 를 누른 것과 같다. */
+const askToClose = (title: string) =>
+  execFileSync('pwsh', [
+    '-NoProfile',
+    '-Command',
+    `Add-Type -Namespace N -Name W -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'
+     [N.W]::PostMessage([N.W]::FindWindow([NullString]::Value, '${title}'), 0x10, 0, 0)`,
+  ]);
+
+/** 시험 기계에는 모니터가 하나뿐이라, 화면 쪽에는 두 대로 알리고 창은 모두 그 한 대에 띄운다. */
+const pretendTwoScreens = (target: Target) =>
+  evaluate(
+    target,
+    `(() => {
+       const real = window.fetch;
+       window.fetch = async (url, options) => {
+         const at = String(url);
+         if (at.endsWith('/place_show')) {
+           const body = typeof options.body === 'string' ? options.body : new TextDecoder().decode(options.body);
+           options = { ...options, body: body.replaceAll('#2', '') };
+         }
+         const reply = await real(url, options);
+         if (!at.endsWith('/screens')) return reply;
+         const [one] = await reply.clone().json();
+         const two = { ...one, name: one.name + '#2', x: one.x + one.width, primary: false, current: false };
+         return new Response(JSON.stringify([one, two]), { status: reply.status, headers: reply.headers });
+       };
+     })()`,
+  );
+
+/** 노트를 쓰고, 발표자 화면과 청중 화면을 띄워 한 쪽 넘긴 뒤 끝낸다. */
+async function present(): Promise<void> {
+  const main = await windowOf('elements.pptx ');
+  await evaluate(
+    main,
+    `document.getElementById('notes-toggle').click();
+     document.getElementById('page').value = '1';
+     document.getElementById('page').dispatchEvent(new Event('change'));
+     const area = document.querySelector('#notes textarea');
+     area.value = '${NOTE}';
+     area.dispatchEvent(new Event('input'))`,
+  );
+  await until('노트 저장', async () => (await evaluate<string>(main, `document.querySelector('.note-state').textContent`)) === '저장됨' || undefined);
+
+  const width = await evaluate<number>(main, 'innerWidth');
+  await pretendTwoScreens(main);
+  await press(main, '발표');
+  await until('발표 시작 창', async () => (await evaluate<boolean>(main, `!!document.querySelector('.screen-map .chosen')`)) || undefined);
+  await press(main, '처음부터');
+  const audience = await windowOf('N-office 청중 화면');
+  const shown = () =>
+    evaluate<string>(audience, `[...document.querySelectorAll('.sheet')].filter((s) => s.style.visibility === 'visible').map((s) => s.textContent).join()`);
+  await until('청중 화면 첫 쪽', async () => (await shown()).includes('발표 자료 시험') || undefined);
+  await shoot(audience, 'show-audience');
+  await shoot(main, 'show-presenter');
+  const full = await evaluate<boolean>(main, 'innerWidth === screen.width && innerHeight === screen.height');
+  check(full, '발표자 화면이 모니터에 꽉 참');
+  check((await evaluate<string>(main, `document.querySelector('.presenter textarea').value`)) === NOTE, '발표자 화면의 노트');
+  // 청중 화면에서 누른 키도 발표를 넘겨야 한다.
+  await evaluate(audience, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', code: 'PageDown' }))`);
+  await until('청중 화면 둘째 쪽', async () => (await shown()).includes('표와 차트') || undefined);
+  await press(main, '발표 끝내기');
+  await until('청중 화면 닫힘', async () => ((await targets()).some((t) => t.title.includes('청중')) ? undefined : true));
+  await sleep(1000);
+  check((await evaluate<number>(main, 'innerWidth')) === width, '끝낸 뒤 원래 창 크기');
+  check((await evaluate<string>(main, `document.getElementById('page').value`)) === '2', '끝낸 뒤 발표하던 쪽');
+}
+
 mkdirSync('smoke-out', { recursive: true });
 let app = run(files.slice(0, 1));
 app.on('exit', (code) => console.log('프로그램 종료', code));
@@ -127,12 +206,13 @@ try {
       check(copied === '복사함', name, copied);
       copies++;
     }
-    const { data } = await command<{ data: string }>(target, 'Page.captureScreenshot', { format: 'png' });
-    writeFileSync(join('smoke-out', `${name}.png`), Buffer.from(data, 'base64'));
+    await shoot(target, name);
     check(state.state === 'complete' && state.pages === String(pages), name, state);
   }
 
   check(copies > 0, `글 복사를 창 ${copies}개에서 확인`);
+
+  await present();
 
   run(files.slice(0, 1));
   await sleep(3000);
@@ -152,14 +232,33 @@ try {
   const start = await windowOf('N-office');
   const recent = await until('최근 문서', async () => (await evaluate<number>(start, `document.querySelectorAll('#recent li').length`)) || undefined);
   check(recent === files.length, `껐다 켠 뒤 최근 문서 ${recent}개`);
-  const { data } = await command<{ data: string }>(start, 'Page.captureScreenshot', { format: 'png' });
-  writeFileSync(join('smoke-out', 'start.png'), Buffer.from(data, 'base64'));
+  await shoot(start, 'start');
   await evaluate(start, `[...document.querySelectorAll('.recent-open')].find((b) => b.title.endsWith('elements.pdf')).click()`);
   const page = await until('보던 쪽', async () => {
     const at = await evaluate<string>(await windowOf('elements.pdf '), `document.getElementById('page').value`);
     return at === '4' ? at : undefined;
   });
   check(true, `최근 문서에서 열면 보던 ${page}쪽부터 보임`);
+
+  run([files[2]]);
+  const slides = await windowOf('elements.pptx ');
+  const note = await until('남은 노트', async () => {
+    await evaluate(slides, `document.getElementById('page').value = '1'; document.getElementById('page').dispatchEvent(new Event('change'))`);
+    return (await evaluate<string>(slides, `document.querySelector('#notes textarea').value`)) || undefined;
+  });
+  check(note === NOTE, '껐다 켠 뒤 노트', note);
+
+  // 모니터가 하나일 때의 발표와, 발표 중 창 닫기
+  await press(slides, '발표');
+  await until('발표 시작 창', async () => (await evaluate<boolean>(slides, `!!document.querySelector('.show-start')`)) || undefined);
+  await press(slides, '처음부터');
+  await until('전체 화면', async () => (await evaluate<boolean>(slides, `innerHeight === screen.height && !!document.querySelector('.sheet')`)) || undefined);
+  askToClose('elements.pptx - N-office');
+  await until('닫기 전 물음', async () => (await evaluate<boolean>(slides, `!!document.querySelector('.ask')`)) || undefined);
+  await shoot(slides, 'show-close');
+  await press(slides, '끝내고 닫기');
+  await until('창 닫힘', async () => ((await targets()).some((t) => t.title.startsWith('elements.pptx')) ? undefined : true));
+  check(true, '발표 중에 닫으려 하면 먼저 묻고, 답하면 닫힘');
 } catch (error) {
   describeFailure();
   throw error;

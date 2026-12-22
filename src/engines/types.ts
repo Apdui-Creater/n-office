@@ -36,6 +36,8 @@ export interface Engine {
   readonly pages: readonly PageSize[];
   /** 모든 쪽이 정해졌는가 */
   readonly complete: boolean;
+  /** 발표할 때 건너뛰도록 숨긴 쪽 */
+  readonly hidden?: ReadonlySet<number>;
   /** 문서를 살피는 동안 늘어날 수 있다. */
   readonly limits: readonly Limit[];
   /** 쪽이나 표시 제한이 늘거나 끝나면 불린다. 뒤에서 계산하다 실패하면 error 를 넘긴다. */
@@ -45,5 +47,7 @@ export interface Engine {
   text(page: number): Promise<PageText>;
   /** 문서에 든 목차. 없으면 빈 목록이다. 모든 쪽이 정해진 뒤에 부른다. */
   outline(): Promise<Heading[]>;
+  /** 파일에 든 쪽별 발표노트. 노트를 담는 형식에만 있다. */
+  notes?(): Promise<string[]>;
   close(): void;
 }

@@ -11,13 +11,17 @@
 - `src/engines/hwp-check.ts` 한글 엔진이 글을 겹치거나 빠뜨린 쪽을 찾습니다.
 - `src-tauri/src/recent.rs` 최근 문서와 보던 쪽, 확대율을 저장합니다. 문서 내용은 저장하지 않습니다.
 - `src/side.ts` 왼쪽 칸(목차, 쪽 미리보기, 검색). `content.ts` 가 읽은 글을 `search.ts` 와 `outline.ts` 가 씁니다.
+- `src/show.ts` 발표를 이끄는 창. `deck.ts` 가 쪽을 넘기는 규칙, `slide.ts` 가 한 쪽을 보여 주는 화면, `presenter.ts` 가 발표자 화면입니다.
+- `src/audience.ts` 청중 화면 창. 발표를 시작할 때의 문서를 받아 따로 열고, `link.ts` 의 말로 이야기합니다.
+- `src/notebook.ts` 발표노트를 저장하고 복원합니다. 문서가 바뀌면 `note-links.ts` 가 쪽을 다시 찾습니다.
+- `src-tauri/src/show.rs`, `notes.rs` 발표 창과 모니터, 노트 파일을 다룹니다.
 - `src/viewer.ts` 쪽을 이어 보여 주는 화면. 보이는 쪽만 그립니다.
 
 ## 개발
 
 ```
 npm ci
-npm test                # 형식 구분, 한글 쪽 검사, 검색, 목차 시험
+npm test                # 형식 구분, 한글 쪽 검사, 검색, 목차, 발표, 노트 시험
 npx tauri dev           # 실행
 npx tauri build         # 설치 파일
 ```

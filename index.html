@@ -21,6 +21,8 @@
       <span id="tool-box" hidden>
         <button id="side-toggle" type="button">탐색</button>
         <button id="search-open" type="button" title="문서 안 검색 (Ctrl+F)">검색</button>
+        <button id="notes-toggle" type="button" title="쪽마다 발표노트를 씁니다">노트</button>
+        <button id="show-start" type="button" title="발표 시작 (F5 처음부터, Shift+F5 지금 쪽부터, Alt+F5 발표자 화면)">발표</button>
         <button id="copy" type="button" title="지금 보는 쪽의 글을 복사합니다">글 복사</button>
       </span>
       <span id="status" role="status"></span>
@@ -38,6 +40,7 @@
       <section id="message" hidden></section>
       <div id="pages" hidden></div>
     </main>
+    <aside id="notes" aria-label="발표노트" hidden></aside>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

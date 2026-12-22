@@ -1,10 +1,14 @@
 import { Content } from './content.ts';
+import { dialogOpen } from './dialog.ts';
 import { button, element } from './dom.ts';
 import { openDocument } from './engines/index.ts';
 import type { Limit } from './engines/types.ts';
 import { DocumentError } from './errors.ts';
+import { NotesPane } from './notes-pane.ts';
+import { Notebook } from './notebook.ts';
 import {
   documentName,
+  onCloseAsked,
   onDocument,
   pickFiles,
   readDocument,
@@ -13,7 +17,9 @@ import {
   saveView,
   type ViewState,
 } from './platform.ts';
+import { savePrefs } from './prefs.ts';
 import { showRecent } from './recent.ts';
+import { Show, type Source } from './show.ts';
 import { Side } from './side.ts';
 import { PageView } from './viewer.ts';
 
@@ -27,8 +33,11 @@ const status = $('status');
 let view: PageView | undefined;
 let side: Side | undefined;
 let content: Content | undefined;
+let notes: NotesPane | undefined;
+let source: Source | undefined;
+let show: Show | undefined;
 
-function show(part: 'start' | 'message' | 'pages'): void {
+function showPart(part: 'start' | 'message' | 'pages'): void {
   for (const id of ['start', 'message', 'pages']) $(id).hidden = id !== part;
   $('page-box').hidden = $('zoom-box').hidden = $('tool-box').hidden = part !== 'pages';
   if (part === 'start') void showRecent($('recent'));
@@ -36,7 +45,7 @@ function show(part: 'start' | 'message' | 'pages'): void {
 
 function showMessage(title: string, text: string, ...more: Node[]): void {
   $('message').replaceChildren(element('h2', {}, title), element('p', {}, text), ...more);
-  show('message');
+  showPart('message');
 }
 
 function showOpening(name: string, cancel: () => void): void {
@@ -117,7 +126,7 @@ class ViewMemory {
 
 async function load(): Promise<void> {
   const name = await documentName();
-  if (!name) return show('start');
+  if (!name) return showPart('start');
   document.title = `${name} - N-office`;
   document.body.dataset.state = 'opening';
   status.replaceChildren();
@@ -128,24 +137,32 @@ async function load(): Promise<void> {
     await releaseDocument();
     document.title = 'N-office';
     delete document.body.dataset.state;
-    show('start');
+    showPart('start');
   };
   showOpening(name, () => void cancel());
   const started = performance.now();
   try {
-    const engine = await openDocument(await readDocument(), {
+    const data = await readDocument();
+    // 엔진이 data 를 가져가므로, 노트를 찾을 고유값과 청중 화면에 보낼 사본을 먼저 만든다.
+    const file = new Blob([data]);
+    const hash = await fingerprint(data);
+    let password = '';
+    const engine = await openDocument(data, {
       signal,
-      askPassword: (retry) => askPassword(name, retry, () => void cancel()),
+      askPassword: async (retry) => (password = await askPassword(name, retry, () => void cancel())),
     });
     if (signal.aborted) return engine.close();
     // 기록을 읽지 못해도 문서는 보여 준다.
     const saved = await rememberDocument().catch((error) => (console.error(error), null));
     if (signal.aborted) return engine.close();
-    show('pages');
+    showPart('pages');
     const current = (view = new PageView(scroller, $('pages'), engine));
     const words = (content = new Content(engine));
     const panel = (side = new Side($('side'), current, engine, words));
     const memory = new ViewMemory(current, panel, saved);
+    const notebook = new Notebook(engine, words, name, hash);
+    const pane = (notes = new NotesPane($('notes'), current, notebook));
+    source = { engine, notebook, file, password };
     let firstPage = '';
 
     const refresh = () => {
@@ -153,12 +170,15 @@ async function load(): Promise<void> {
       $('page-count').textContent = engine.complete ? String(current.pageCount) : `${current.pageCount}…`;
       $('zoom').textContent = `${Math.round(current.scale * 100)}%`;
       panel.update();
+      pane.update();
       memory.changed();
     };
     const report = (error?: unknown) => {
       words.cut = error !== undefined;
       current.addPages();
       panel.pagesAdded();
+      notebook.pagesAdded();
+      show?.pagesAdded();
       memory.arrive(engine.complete || error !== undefined);
       const notes = [error ? '뒤쪽 일부를 불러오지 못했습니다' : '', memory.notice, firstPage].filter(Boolean);
       status.replaceChildren(...engine.limits.map(limitItem), ...notes.map((note) => element('span', {}, note)));
@@ -169,11 +189,25 @@ async function load(): Promise<void> {
       $('side-toggle').ariaPressed = String(!!panel.pane);
       memory.changed();
     };
+    pane.onToggle = (open) => {
+      $('notes-toggle').ariaPressed = String(open);
+      savePrefs({ notesOpen: open });
+    };
+    $('notes-toggle').ariaPressed = String(pane.open);
+    notebook.onChange = () => {
+      pane.refresh();
+      show?.notesChanged();
+      panel.noted = (page) => notebook.textAt(page) !== '';
+    };
     current.onFirstDraw = () => {
       firstPage = `첫 쪽 ${((performance.now() - started) / 1000).toFixed(1)}초`;
       report();
     };
     engine.onProgress = report;
+    notebook.open().catch((error) => {
+      console.error(error);
+      pane.fail();
+    });
     report();
     refresh();
     scroller.focus();
@@ -190,6 +224,38 @@ async function load(): Promise<void> {
     );
     document.body.dataset.state = 'failed';
   }
+}
+
+async function fingerprint(data: ArrayBuffer): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+  return [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+let starting = false;
+
+/** 발표하는 동안 문서 화면은 크기와 자리를 그대로 둔 채 가려 둔다. */
+async function startShow(how: 'dialog' | 'first' | 'current' | 'presenter'): Promise<void> {
+  if (!view || !source || show || starting) return;
+  starting = true;
+  const from = source;
+  const started = await Show.start(from, view.current, how).catch((error) => (console.error(error), undefined));
+  starting = false;
+  if (!started) {
+    if (from.notebook.needsReview) notes?.review(true);
+    return;
+  }
+  show = started;
+  const body = $('body');
+  body.style.cssText = `position:absolute;visibility:hidden;width:${body.offsetWidth}px;height:${body.offsetHeight}px`;
+  show.onEnd = (page) => {
+    show = undefined;
+    body.style.cssText = '';
+    view?.goTo(page);
+    // 창 크기가 돌아오면서 자리가 어긋날 수 있어 한 번 더 맞춘다.
+    setTimeout(() => view?.goTo(page), 300);
+    notes?.refresh();
+    scroller.focus();
+  };
 }
 
 /** 결과를 단추에 잠깐 보여 준다. 상태 줄은 문서 안내에 쓰고 있다. */
@@ -214,6 +280,8 @@ $('fit-width').onclick = () => view?.setFit('width');
 $('fit-page').onclick = () => view?.setFit('page');
 $('side-toggle').onclick = () => side?.toggle();
 $('search-open').onclick = () => side?.open('search');
+$('notes-toggle').onclick = () => notes?.toggle();
+$('show-start').onclick = () => void startShow('dialog');
 $('copy').onclick = () => void copyPage();
 pageInput.onchange = () => {
   const page = Number.parseInt(pageInput.value, 10);
@@ -231,7 +299,17 @@ scroller.addEventListener(
   { passive: false },
 );
 
+// 새로 고침은 발표와 쓰던 노트를 끊는다. 이 창에서는 쓸 일이 없으므로 먼저 막는다.
+window.addEventListener(
+  'keydown',
+  (event) => {
+    if (event.key === 'F5' || (event.ctrlKey && event.code === 'KeyR')) event.preventDefault();
+  },
+  { capture: true },
+);
+
 window.addEventListener('keydown', (event) => {
+  if (dialogOpen()) return;
   if (event.ctrlKey && event.key.toLowerCase() === 'o') {
     event.preventDefault();
     void pickFiles();
@@ -241,6 +319,10 @@ window.addEventListener('keydown', (event) => {
   if (event.ctrlKey && event.key.toLowerCase() === 'f') {
     event.preventDefault();
     side.open('search');
+    return;
+  }
+  if (event.key === 'F5') {
+    void startShow(event.altKey ? 'presenter' : event.shiftKey ? 'current' : 'first');
     return;
   }
   if (event.key === 'F3') {
@@ -253,7 +335,7 @@ window.addEventListener('keydown', (event) => {
     scroller.focus();
     return;
   }
-  if (event.target instanceof HTMLInputElement) return;
+  if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
   const moves: Record<string, () => void> = {
     PageDown: () => view!.goTo(view!.current + 1),
     PageUp: () => view!.goTo(view!.current - 1),
@@ -267,6 +349,7 @@ window.addEventListener('keydown', (event) => {
 });
 
 onDocument(() => void load());
+onCloseAsked(() => void show?.askClose());
 void load();
 
 // 다른 창에서 문서를 열면 목록이 바뀐다.
