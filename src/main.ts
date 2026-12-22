@@ -9,7 +9,7 @@ import { showHelp } from './help.ts';
 import { Indexer } from './indexer.ts';
 import { Library } from './library.ts';
 import { NotesPane } from './notes-pane.ts';
-import { Notebook, removeDrafts } from './notebook.ts';
+import { Notebook } from './notebook.ts';
 import {
   documentName,
   onCleared,
@@ -410,8 +410,10 @@ window.addEventListener('keydown', (event) => {
 onDocument(() => void load());
 onJump(() => void takeJump().then((to) => to && view && jump(to)));
 onCleared(() => {
-  removeDrafts();
-  source?.notebook.forget();
+  source?.notebook.reset().catch((error) => {
+    console.error(error);
+    notes?.fail();
+  });
 });
 onCloseAsked(() => void show?.askClose());
 applyListSize();

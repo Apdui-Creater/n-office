@@ -302,6 +302,52 @@ try {
   run([files[3]]);
   const again = await evaluate<string>(await windowOf('elements.docx '), '[innerWidth, innerHeight].join()');
   check(again === size, `다시 연 창의 크기 ${again}`, size);
+
+  // 노트를 쓰자마자, 아직 저장하는 중에 모든 기록을 지운다.
+  run([files[2]]);
+  const doomed = await windowOf('elements.pptx ');
+  await until('문서 열기', async () => (await evaluate<boolean>(doomed, `document.body.dataset.state === 'complete' && !document.querySelector('#notes textarea').disabled`)) || undefined);
+  await evaluate(doomed, `document.getElementById('settings').click()`);
+  await until('환경 설정', async () => (await evaluate<boolean>(doomed, `!!document.querySelector('.settings .buttons')`)) || undefined);
+  await shoot(doomed, 'settings');
+  await evaluate(
+    doomed,
+    `(async () => {
+       const area = document.querySelector('#notes textarea');
+       area.value = '지울 노트';
+       area.dispatchEvent(new Event('input'));
+       await new Promise((done) => setTimeout(done, 495)); // 500ms 뒤의 자동 저장과 겹치게 한다
+       const press = (label) => [...document.querySelectorAll('button')].findLast((b) => b.textContent === label).click();
+       press('노트까지 모든 기록 지우기');
+       press('모두 지우기');
+     })()`,
+  );
+  await until('지웠다는 안내', async () => (await evaluate<string>(doomed, `document.querySelector('.settings [role=status]').textContent`)) === '기록을 모두 지웠습니다.' || undefined);
+  await sleep(2000);
+  app.kill();
+  await until('프로그램 종료', async () => ((await targets()).length ? undefined : true));
+  await sleep(2000);
+  app = run([]);
+  const empty = await windowOf('N-office');
+  await until('시작 화면', async () => (await evaluate<boolean>(empty, `!!document.querySelector('.library-bar')`)) || undefined);
+  check((await evaluate<number>(empty, `document.querySelectorAll('#recent li').length`)) === 0, '모두 지운 뒤 최근 문서 없음');
+  await press(empty, '색인 관리');
+  const left = await until('색인 관리', async () => /문서 (\d+)개 ·/.exec(await evaluate<string>(empty, `document.querySelector('#library').textContent`))?.[1]);
+  check(left === '0', `모두 지운 뒤 색인한 문서 ${left}개`);
+  run([files[2]]);
+  const reopened = await windowOf('elements.pptx ');
+  await until('노트 칸', async () => (await evaluate<boolean>(reopened, `document.body.dataset.state === 'complete' && !document.querySelector('#notes textarea').disabled`)) || undefined);
+  const revived = await evaluate<string>(reopened, `document.querySelector('#notes textarea').value`);
+  check(revived !== '지울 노트' && revived !== NOTE, '모두 지운 뒤 노트가 되살아나지 않음', revived);
+  // 덮어 설치와 제거 시험에 쓸 노트를 남긴다.
+  await evaluate(
+    reopened,
+    `document.getElementById('notes').hidden && document.getElementById('notes-toggle').click();
+     const area = document.querySelector('#notes textarea');
+     area.value = '${NOTE}';
+     area.dispatchEvent(new Event('input'))`,
+  );
+  await until('노트 저장', async () => (await evaluate<string>(reopened, `document.querySelector('.note-state').textContent`)) === '저장됨' || undefined);
 } catch (error) {
   describeFailure();
   throw error;

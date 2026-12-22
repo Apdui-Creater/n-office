@@ -1,4 +1,4 @@
-import type { Content } from './content.ts';
+import { pageList, type Content } from './content.ts';
 import { button, element } from './dom.ts';
 import type { Engine } from './engines/types.ts';
 import { LazyPages } from './lazy.ts';
@@ -361,8 +361,11 @@ class SearchPane {
     if (!this.query.trim()) return '';
     if (!content.complete) return `아직 읽는 중입니다. ${content.pages.length}쪽까지 찾았습니다.`;
     if (content.empty) return NO_TEXT;
+    if (content.unread.length) {
+      const missing = `${pageList(content.unread)}의 글을 읽지 못해 결과가 빠졌을 수 있습니다.`;
+      return matches.length ? missing : `일치하는 글이 없습니다. ${missing}`;
+    }
     if (!matches.length) return '일치하는 글이 없습니다. 더 짧은 낱말로 찾아 보세요.';
-    if (content.failed) return '일부 쪽의 글을 읽지 못해 결과가 빠졌을 수 있습니다.';
     return matches.length > MAX_LISTED ? `앞의 ${MAX_LISTED}개만 목록에 보여 줍니다. 나머지는 F3으로 이동하세요.` : '';
   }
 }

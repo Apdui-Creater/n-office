@@ -126,10 +126,13 @@ impl Recent {
         self.change(Vec::clear)
     }
 
+    /// 파일에 쓰지 못하면 목록도 바꾸지 않아, 화면과 파일이 어긋나지 않는다.
     fn change<T>(&self, edit: impl FnOnce(&mut Vec<Entry>) -> T) -> io::Result<T> {
         let mut entries = self.entries.lock().unwrap();
-        let result = edit(&mut entries);
-        store::write(&self.file, &serde_json::to_vec(&*entries)?)?;
+        let mut changed = entries.clone();
+        let result = edit(&mut changed);
+        store::write(&self.file, &serde_json::to_vec(&changed)?)?;
+        *entries = changed;
         Ok(result)
     }
 }
@@ -180,6 +183,18 @@ mod tests {
         recent.remove(Path::new("a.hwp")).unwrap();
         recent.save(Path::new("a.hwp"), VIEW).unwrap();
         assert!(paths(&recent).is_empty());
+    }
+
+    #[test]
+    fn list_stays_when_the_file_cannot_be_written() {
+        let recent = store("unwritable");
+        recent.open(Path::new("a.hwp")).unwrap();
+        fs::create_dir_all(recent.file.with_extension("tmp")).unwrap();
+        assert!(recent.clear().is_err());
+        assert_eq!(paths(&recent), [Path::new("a.hwp")]);
+        fs::remove_dir(recent.file.with_extension("tmp")).unwrap();
+        recent.clear().unwrap();
+        assert!(paths(&Recent::load(recent.file)).is_empty());
     }
 
     #[test]

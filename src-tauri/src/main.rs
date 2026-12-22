@@ -23,7 +23,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use bounds::LastBounds;
 use index::{Index, Stamp};
-use notes::Notes;
+use notes::{Loaded, Notes};
 use recent::{Listing, Recent, View};
 use show::Shows;
 
@@ -235,7 +235,7 @@ fn load_notes(
     documents: State<Documents>,
     notes: State<Notes>,
     hash: String,
-) -> Result<Option<Value>, String> {
+) -> Result<Loaded, String> {
     let path = documents.of(window.label()).ok_or(NO_DOCUMENT)?;
     notes.load(&path, &hash).map_err(|e| e.to_string())
 }
@@ -247,9 +247,10 @@ fn save_notes(
     store: State<Notes>,
     hash: String,
     notes: Value,
-) -> Result<(), String> {
+    cleared: u64,
+) -> Result<bool, String> {
     let path = documents.of(window.label()).ok_or(NO_DOCUMENT)?;
-    store.save(&path, &hash, notes).map_err(|e| e.to_string())
+    store.save(&path, &hash, notes, cleared).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
@@ -287,16 +288,24 @@ fn import_notes(app: AppHandle, window: WebviewWindow) -> Result<Option<String>,
     std::fs::read_to_string(path).map(Some).map_err(|e| e.to_string())
 }
 
-/// 최근 문서, 색인, 노트를 모두 지운다. 환경 설정과 원본 문서는 남긴다.
+/// 최근 문서, 노트, 색인을 모두 지운다. 환경 설정과 원본 문서는 남긴다.
+/// 하나를 지우지 못해도 나머지는 지우고, 지우지 못한 것을 돌려준다.
 #[tauri::command(async)]
-fn clear_records(app: AppHandle, recent: State<Recent>, notes: State<Notes>, index: State<Index>) -> Result<(), String> {
-    recent.clear().map_err(|e| e.to_string())?;
-    notes.clear().map_err(|e| e.to_string())?;
-    index.clear().map_err(|e| e.to_string())?;
-    // 열린 창은 들고 있던 노트를 비우고, 시작 창은 목록을 고친다.
+fn clear_records(app: AppHandle, recent: State<Recent>, notes: State<Notes>) -> Vec<&'static str> {
+    let results = [
+        ("recent", recent.clear().map_err(|e| e.to_string())),
+        ("notes", notes.clear().map_err(|e| e.to_string())),
+        ("index", library::clear(&app)),
+    ];
+    // 열린 창은 들고 있던 노트를 버리고 다시 읽는다.
     let _ = app.emit("cleared", ());
-    let _ = app.emit("index", index.paused());
-    Ok(())
+    results
+        .into_iter()
+        .filter_map(|(name, result)| {
+            result.inspect_err(|error| eprintln!("{name} 기록을 지우지 못함: {error}")).err()?;
+            Some(name)
+        })
+        .collect()
 }
 
 /// 도움말에 보여 줄 저장 위치

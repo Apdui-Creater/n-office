@@ -56,10 +56,12 @@ export const removeRecent = (path: string): Promise<void> => invoke('remove_rece
 export const clearRecent = (): Promise<void> => invoke('clear_recent');
 
 /** 화면이 읽은 내용의 고유값으로 이 문서의 노트를 찾는다. 저장한 모양은 notebook.ts 가 정한다. */
-export const loadNotes = async (hash: string): Promise<unknown> => (isTauri() ? invoke('load_notes', { hash }) : null);
+export const loadNotes = async (hash: string): Promise<{ notes: unknown; cleared: number }> =>
+  isTauri() ? invoke('load_notes', { hash }) : { notes: null, cleared: 0 };
 
-export const saveNotes = async (hash: string, notes: unknown): Promise<void> =>
-  isTauri() ? invoke('save_notes', { hash, notes }) : undefined;
+/** cleared 는 불러올 때 받은 값. 그 뒤에 모든 기록을 지웠으면 저장하지 않고 false 를 준다. */
+export const saveNotes = async (hash: string, notes: unknown, cleared: number): Promise<boolean> =>
+  isTauri() ? invoke('save_notes', { hash, notes, cleared }) : true;
 
 export const removeNotes = async (): Promise<void> => (isTauri() ? invoke('remove_notes') : undefined);
 
@@ -114,6 +116,8 @@ export interface IndexedDocument {
   source: IndexSource;
   /** 글자가 없는 문서 */
   empty: boolean;
+  /** 글을 읽지 못해 빠진 쪽(0부터) */
+  unread: number[];
 }
 
 export interface IndexStatus {
@@ -152,9 +156,9 @@ export const removeIndexed = (id: number): Promise<void> => invoke('remove_index
 export const retryIndexed = (id: number): Promise<void> => invoke('retry_indexed', { id });
 export const clearIndex = (): Promise<void> => invoke('clear_index');
 
-/** 이 창의 문서를 색인해야 하면 번호를 준다. */
-export const beginIndex = async (hash: string): Promise<number | null> =>
-  isTauri() ? invoke('begin_index', { hash }) : null;
+/** 이 창의 문서를 색인해야 하면 번호를 준다. later 는 꺼 두었거나 멈췄거나 다른 창이 하고 있는 때다. */
+export const beginIndex = async (hash: string): Promise<{ job: number } | 'done' | 'later'> =>
+  isTauri() ? invoke('begin_index', { hash }) : 'later';
 
 /** 창 없이 색인할 다음 문서. 다른 창이 하고 있으면 없다. */
 export const nextIndexJob = async (): Promise<{ id: number; name: string } | null> =>
@@ -162,8 +166,12 @@ export const nextIndexJob = async (): Promise<{ id: number; name: string } | nul
 
 export const readIndexJob = (id: number): Promise<ArrayBuffer> => invoke('read_index_job', { id });
 
-export const saveIndex = (id: number, hash: string, pages: { source: string; folded: string }[]): Promise<void> =>
-  invoke('save_index', { id, hash, pages });
+export const saveIndex = (
+  id: number,
+  hash: string,
+  pages: { source: string; folded: string }[],
+  unread: number[],
+): Promise<void> => invoke('save_index', { id, hash, pages, unread });
 
 export const failIndex = (id: number, reason: string): Promise<void> => invoke('fail_index', { id, reason });
 
@@ -180,9 +188,14 @@ export const takeJump = async (): Promise<Jump | null> => (isTauri() ? invoke('t
 /** 문서가 없는 시작 창으로 간다. */
 export const openLibrary = async (): Promise<void> => (isTauri() ? invoke('open_library') : undefined);
 
-/** 색인이 바뀌거나 멈추고 다시 시작할 때마다 알려 준다. */
-export function onIndex(callback: (paused: boolean) => void): void {
+/** 색인이 바뀌거나, 켜고 끄거나, 멈추고 다시 시작할 때마다 알려 준다. active 는 지금 색인을 해도 되는가다. */
+export function onIndex(callback: (active: boolean) => void): void {
   if (isTauri()) void getCurrentWindow().listen<boolean>('index', ({ payload }) => callback(payload));
+}
+
+/** 모아 둔 글을 모두 지웠을 때 알려 준다. */
+export function onIndexCleared(callback: () => void): void {
+  if (isTauri()) void getCurrentWindow().listen('index-cleared', callback);
 }
 
 /** 이미 열려 있는 문서를 검색 결과에서 눌렀다. */
@@ -190,8 +203,10 @@ export function onJump(callback: () => void): void {
   if (isTauri()) void getCurrentWindow().listen('jump', callback);
 }
 
-/** 최근 문서, 색인, 노트를 모두 지운다. */
-export const clearRecords = async (): Promise<void> => (isTauri() ? invoke('clear_records') : undefined);
+export type RecordKind = 'recent' | 'notes' | 'index';
+
+/** 최근 문서, 노트, 색인을 모두 지우고, 지우지 못한 것을 돌려준다. */
+export const clearRecords = async (): Promise<RecordKind[]> => (isTauri() ? invoke('clear_records') : []);
 
 export const dataFolder = async (): Promise<string> => (isTauri() ? invoke('data_folder') : '');
 

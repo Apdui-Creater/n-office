@@ -12,7 +12,7 @@ use rusqlite::{params, Connection, OptionalExtension, Result, Row};
 use serde::{Deserialize, Serialize};
 
 /// 저장하는 모양이나 글을 뽑는 방식이 바뀌면 올린다. 이전 색인은 비우고 다시 만든다.
-const VERSION: i32 = 1;
+const VERSION: i32 = 2;
 const MAX_DOCUMENTS: usize = 50;
 const MAX_PAGES: usize = 30;
 
@@ -59,6 +59,8 @@ pub struct Entry {
     source: Source,
     /// 글자가 하나도 없는 문서. 그림으로만 된 문서다.
     empty: bool,
+    /// 글을 읽지 못해 색인에서 빠진 쪽(0부터)
+    unread: Vec<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -105,6 +107,18 @@ pub struct Found {
     pages: Vec<FoundPage>,
 }
 
+/// 창에 연 문서를 색인할지
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Begin {
+    /// 이 창이 맡아 색인한다.
+    Job(i64),
+    /// 이미 색인했다.
+    Done,
+    /// 꺼 두었거나 멈췄거나 다른 창이 하고 있다.
+    Later,
+}
+
 struct Running {
     /// 색인하고 있는 창
     window: String,
@@ -119,6 +133,7 @@ struct Document {
     state: String,
     error: Option<String>,
     empty: bool,
+    unread: Vec<u32>,
 }
 
 impl Document {
@@ -130,6 +145,7 @@ impl Document {
             state: row.get("state")?,
             error: row.get("error")?,
             empty: row.get("empty")?,
+            unread: serde_json::from_str(&row.get::<_, String>("unread")?).unwrap_or_default(),
         })
     }
 
@@ -199,6 +215,7 @@ impl Index {
                 source: document.source(),
                 error: document.error,
                 empty: document.empty,
+                unread: document.unread,
             })
             .collect();
         Ok(Status {
@@ -219,8 +236,18 @@ impl Index {
         Ok(self.setting("enabled")?.map(|value| value == "1"))
     }
 
+    /// 끄면 하던 문서도 놓는다. 저장하기 직전이던 결과는 `save` 가 버린다.
     pub fn enable(&self, on: bool) -> Result<()> {
-        self.set("enabled", if on { "1" } else { "0" })
+        self.set("enabled", if on { "1" } else { "0" })?;
+        if !on {
+            self.running.lock().unwrap().clear();
+        }
+        Ok(())
+    }
+
+    /// 지금 색인을 해도 되는가
+    pub fn active(&self) -> Result<bool> {
+        Ok(!self.paused() && self.enabled()? == Some(true))
     }
 
     /// 멈추면 하던 문서도 놓는다. 다시 시작하면 그 문서부터 새로 읽는다.
@@ -262,16 +289,13 @@ impl Index {
     }
 
     /// 창에 연 문서를 색인에 맞춘다. 새로 색인해야 하면 그 번호를 돌려주고 이 창이 맡은 것으로 적는다.
-    pub fn begin(&self, path: &Path, hash: &str, stamp: Option<Stamp>, window: &str) -> Result<Option<i64>> {
+    pub fn begin(&self, path: &Path, hash: &str, stamp: Option<Stamp>, window: &str) -> Result<Begin> {
         if !self.allows(path)? {
-            return Ok(None);
+            return Ok(Begin::Later);
         }
         self.follow_move(path, hash)?;
         self.add(path)?;
-        if self.paused() {
-            return Ok(None);
-        }
-        let Some(document) = self.find(path)? else { return Ok(None) };
+        let Some(document) = self.find(path)? else { return Ok(Begin::Later) };
         let known: String = self.database.lock().unwrap().query_row(
             "SELECT hash FROM documents WHERE id = ?1",
             [document.id],
@@ -284,14 +308,15 @@ impl Index {
                     params![document.id, stamp.size, stamp.modified],
                 )?;
             }
-            return Ok(None);
+            return Ok(Begin::Done);
         }
         let mut running = self.running.lock().unwrap();
-        if running.contains_key(&document.id) {
-            return Ok(None);
+        // 자물쇠를 쥐고 보아야, 끄거나 멈추면서 비운 뒤에 다시 올리지 않는다.
+        if !self.active()? || running.contains_key(&document.id) {
+            return Ok(Begin::Later);
         }
         running.insert(document.id, Running { window: window.to_owned(), stamp });
-        Ok(Some(document.id))
+        Ok(Begin::Job(document.id))
     }
 
     pub fn paused(&self) -> bool {
@@ -300,12 +325,9 @@ impl Index {
 
     /// 창 없이 색인할 다음 문서. 한 번에 하나만 맡긴다.
     pub fn next(&self, window: &str) -> Result<Option<Job>> {
-        if self.paused() || self.enabled()? != Some(true) {
-            return Ok(None);
-        }
         let waiting = self.documents("WHERE state = 'waiting' ORDER BY id")?;
         let mut running = self.running.lock().unwrap();
-        if !running.is_empty() {
+        if !self.active()? || !running.is_empty() {
             return Ok(None);
         }
         let Some(document) = waiting.into_iter().find(|document| document.path.is_file()) else { return Ok(None) };
@@ -323,10 +345,26 @@ impl Index {
         fs::read(path).map_err(|e| e.to_string())
     }
 
-    pub fn save(&self, id: i64, window: &str, hash: &str, pages: &[PageText]) -> Result<()> {
-        let Some(job) = self.release(id, window) else { return Ok(()) };
-        let stamp = job.stamp.unwrap_or(Stamp { size: 0, modified: 0 });
+    /// 저장하지 못하면 맡은 채로 두어, 창이 `fail` 로 까닭을 남기게 한다.
+    pub fn save(&self, id: i64, window: &str, hash: &str, pages: &[PageText], unread: &[u32]) -> Result<()> {
+        let Some(stamp) = self.stamp_of(id, window) else { return Ok(()) };
+        self.write(id, hash, stamp, pages, unread)?;
+        self.release(id, window);
+        Ok(())
+    }
+
+    fn write(&self, id: i64, hash: &str, stamp: Stamp, pages: &[PageText], unread: &[u32]) -> Result<()> {
         let mut database = self.database.lock().unwrap();
+        // 색인하는 동안 색인을 껐거나 이 문서를 지웠으면 버린다. 끄고 지우는 일도 같은 자물쇠를 쓴다.
+        let wanted: bool = database.query_row(
+            "SELECT EXISTS (SELECT 1 FROM documents WHERE id = ?1)
+                AND EXISTS (SELECT 1 FROM settings WHERE key = 'enabled' AND value = '1')",
+            [id],
+            |row| row.get(0),
+        )?;
+        if !wanted {
+            return Ok(());
+        }
         let change = database.transaction()?;
         change.execute("DELETE FROM pages WHERE document = ?1", [id])?;
         {
@@ -337,15 +375,24 @@ impl Index {
             }
         }
         change.execute(
-            "UPDATE documents SET hash = ?2, size = ?3, modified = ?4, state = 'done', error = NULL, empty = ?5 WHERE id = ?1",
-            params![id, hash, stamp.size, stamp.modified, pages.iter().all(|page| page.folded.is_empty())],
+            "UPDATE documents SET hash = ?2, size = ?3, modified = ?4, state = 'done', error = NULL, empty = ?5, unread = ?6
+             WHERE id = ?1",
+            params![
+                id,
+                hash,
+                stamp.size,
+                stamp.modified,
+                unread.is_empty() && pages.iter().all(|page| page.folded.is_empty()),
+                serde_json::to_string(unread).unwrap_or_default(),
+            ],
         )?;
         change.commit()
     }
 
     pub fn fail(&self, id: i64, window: &str, reason: &str) -> Result<()> {
-        let Some(job) = self.release(id, window) else { return Ok(()) };
-        let stamp = job.stamp.unwrap_or(Stamp { size: 0, modified: 0 });
+        let Some(stamp) = self.stamp_of(id, window) else { return Ok(()) };
+        // 까닭을 적지 못하더라도 놓아야 다른 문서가 기다리지 않는다.
+        self.release(id, window);
         self.database.lock().unwrap().execute(
             "UPDATE documents SET state = 'failed', error = ?2, size = ?3, modified = ?4 WHERE id = ?1",
             params![id, reason, stamp.size, stamp.modified],
@@ -353,17 +400,22 @@ impl Index {
         Ok(())
     }
 
-    /// 실패한 문서를 다시 줄에 세운다.
+    /// 실패했거나 일부 쪽을 읽지 못한 문서를 다시 줄에 세운다.
     pub fn retry(&self, id: i64) -> Result<()> {
         self.database.lock().unwrap().execute("UPDATE documents SET state = 'waiting', error = NULL WHERE id = ?1", [id])?;
         Ok(())
     }
 
     /// 하던 색인을 그만둔다. 문서는 기다리는 상태로 남아 다음에 이어진다.
-    fn release(&self, id: i64, window: &str) -> Option<Running> {
-        let mut running = self.running.lock().unwrap();
-        running.get(&id).filter(|job| job.window == window)?;
-        running.remove(&id)
+    fn release(&self, id: i64, window: &str) {
+        self.running.lock().unwrap().retain(|other, job| *other != id || job.window != window);
+    }
+
+    /// 이 창이 맡은 문서를 읽었을 때의 상태. 맡지 않았으면 없다.
+    fn stamp_of(&self, id: i64, window: &str) -> Option<Stamp> {
+        let running = self.running.lock().unwrap();
+        let job = running.get(&id).filter(|job| job.window == window)?;
+        Some(job.stamp.unwrap_or(Stamp { size: 0, modified: 0 }))
     }
 
     /// 창이 닫히면 그 창이 맡은 색인을 놓는다.
@@ -380,7 +432,13 @@ impl Index {
     /// 저장한 글을 모두 지우고 파일 크기도 줄인다. 켜고 끈 설정과 제외 폴더는 남긴다.
     pub fn clear(&self) -> Result<()> {
         self.running.lock().unwrap().clear();
-        self.database.lock().unwrap().execute_batch("DELETE FROM documents; VACUUM;")
+        let database = self.database.lock().unwrap();
+        database.execute_batch("DELETE FROM documents;")?;
+        // 지운 글은 이미 덮어썼다(secure_delete). 파일을 줄이지 못한 것은 실패가 아니다.
+        if let Err(error) = database.execute_batch("VACUUM;") {
+            eprintln!("색인 파일을 줄이지 못함: {error}");
+        }
+        Ok(())
     }
 
     pub fn path(&self, id: i64) -> Result<Option<PathBuf>> {
@@ -481,7 +539,9 @@ impl Index {
 fn connect(file: &Path) -> Result<Connection> {
     let database = Connection::open(file)?;
     let version: i32 = database.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if version != VERSION {
+    if version == 1 {
+        database.execute_batch("ALTER TABLE documents ADD COLUMN unread TEXT NOT NULL DEFAULT '[]';")?;
+    } else if version != VERSION {
         database.execute_batch("DROP TABLE IF EXISTS pages; DROP TABLE IF EXISTS documents;")?;
     }
     database.execute_batch(&format!(
@@ -498,7 +558,8 @@ fn connect(file: &Path) -> Result<Connection> {
              modified INTEGER NOT NULL,
              state TEXT NOT NULL,
              error TEXT,
-             empty INTEGER NOT NULL DEFAULT 0
+             empty INTEGER NOT NULL DEFAULT 0,
+             unread TEXT NOT NULL DEFAULT '[]'
          );
          CREATE TABLE IF NOT EXISTS pages (
              document INTEGER NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
@@ -531,15 +592,22 @@ mod tests {
     }
 
     fn put(index: &Index, path: &Path, hash: &str, pages: &[PageText]) {
-        let id = index.begin(path, hash, Stamp::of(path), WINDOW).unwrap().unwrap();
-        index.save(id, WINDOW, hash, pages).unwrap();
+        let id = begin(index, path, hash);
+        index.save(id, WINDOW, hash, pages, &[]).unwrap();
+    }
+
+    fn begin(index: &Index, path: &Path, hash: &str) -> i64 {
+        match index.begin(path, hash, Stamp::of(path), WINDOW).unwrap() {
+            Begin::Job(id) => id,
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]
     fn nothing_is_kept_until_the_user_agrees() {
         let (index, folder) = index("consent");
         index.set("enabled", "0").unwrap();
-        assert_eq!(index.begin(&folder.join("a.hwp"), "1", None, WINDOW).unwrap(), None);
+        assert_eq!(index.begin(&folder.join("a.hwp"), "1", None, WINDOW).unwrap(), Begin::Later);
         assert!(index.status().unwrap().documents.is_empty());
         let managed = Index::open(folder.join("managed.db"), true).unwrap();
         managed.enable(true).unwrap();
@@ -556,7 +624,7 @@ mod tests {
         assert_eq!((found[0].total, found[0].pages[0].page), (2, 2));
         assert_eq!(found[0].source, Source::Same);
         assert!(index.search("없는말", "").unwrap().is_empty());
-        assert_eq!(index.begin(&path, "1", Stamp::of(&path), WINDOW).unwrap(), None);
+        assert_eq!(index.begin(&path, "1", Stamp::of(&path), WINDOW).unwrap(), Begin::Done);
         fs::write(&path, b"22").unwrap();
         assert_eq!(index.search("표지", "").unwrap()[0].source, Source::Changed);
         fs::remove_file(&path).unwrap();
@@ -570,7 +638,7 @@ mod tests {
         fs::write(&old, b"1").unwrap();
         put(&index, &old, "1", &[page("처음 글")]);
         fs::rename(&old, &new).unwrap();
-        assert_eq!(index.begin(&new, "1", Stamp::of(&new), WINDOW).unwrap(), None);
+        assert_eq!(index.begin(&new, "1", Stamp::of(&new), WINDOW).unwrap(), Begin::Done);
         assert_eq!(index.status().unwrap().documents.len(), 1);
         put(&index, &new, "2", &[page("고친 글")]);
         assert!(index.search("처음글", "").unwrap().is_empty());
@@ -582,7 +650,7 @@ mod tests {
         let (index, folder) = index("resume");
         let path = folder.join("a.hwp");
         fs::write(&path, b"1").unwrap();
-        index.begin(&path, "1", None, WINDOW).unwrap().unwrap();
+        begin(&index, &path, "1");
         assert!(index.next("doc-1").unwrap().is_none());
         assert_eq!(index.status().unwrap().documents[0].state, State::Running);
         let file = index.file.clone();
@@ -597,7 +665,7 @@ mod tests {
         assert_eq!(index.read(job.id, WINDOW).unwrap(), b"1");
         index.forget_window(WINDOW);
         // 창이 닫힌 뒤 늦게 온 결과는 버린다.
-        index.save(job.id, WINDOW, "1", &[page("글")]).unwrap();
+        index.save(job.id, WINDOW, "1", &[page("글")], &[]).unwrap();
         assert_eq!(index.status().unwrap().documents[0].state, State::Waiting);
         let job = index.next(WINDOW).unwrap().unwrap();
         index.fail(job.id, WINDOW, "암호").unwrap();
@@ -614,7 +682,7 @@ mod tests {
         put(&index, &path, "1", &[page("비밀 글")]);
         index.exclude(folder.join("딜")).unwrap();
         assert!(index.search("비밀글", "").unwrap().is_empty());
-        assert_eq!(index.begin(&path, "1", None, WINDOW).unwrap(), None);
+        assert_eq!(index.begin(&path, "1", None, WINDOW).unwrap(), Begin::Later);
         index.include(&folder.join("딜")).unwrap();
         put(&index, &path, "1", &[page("비밀 글")]);
         index.clear().unwrap();
@@ -630,5 +698,78 @@ mod tests {
         fs::write(folder.join("index.db"), "깨진 파일".repeat(200)).unwrap();
         let index = Index::open(folder.join("index.db"), false).unwrap();
         assert_eq!(index.enabled().unwrap(), None);
+    }
+
+    #[test]
+    fn turning_off_drops_work_in_progress() {
+        let (index, folder) = index("off");
+        let path = folder.join("a.hwp");
+        fs::write(&path, b"1").unwrap();
+        let id = begin(&index, &path, "1");
+        index.enable(false).unwrap();
+        index.save(id, WINDOW, "1", &[page("늦은 글")], &[]).unwrap();
+        assert!(index.search("늦은글", "").unwrap().is_empty());
+        assert_eq!(index.status().unwrap().documents[0].state, State::Waiting);
+        // 맡은 것을 확인한 직후에 꺼도 쓰지 않는다.
+        index.write(id, "1", Stamp { size: 0, modified: 0 }, &[page("늦은 글")], &[]).unwrap();
+        assert!(index.search("늦은글", "").unwrap().is_empty());
+        index.enable(true).unwrap();
+        assert!(index.next(WINDOW).unwrap().is_some());
+        // 저장하는 사이에 모두 지워도 되살아나지 않는다.
+        index.clear().unwrap();
+        index.write(id, "1", Stamp { size: 0, modified: 0 }, &[page("늦은 글")], &[]).unwrap();
+        assert!(index.status().unwrap().documents.is_empty());
+    }
+
+    #[test]
+    fn failed_save_can_be_reported_and_does_not_block_others() {
+        let (index, folder) = index("unsaved");
+        for name in ["a.hwp", "b.hwp"] {
+            fs::write(folder.join(name), b"1").unwrap();
+            index.add(&folder.join(name)).unwrap();
+        }
+        let break_pages = "CREATE TRIGGER broken BEFORE INSERT ON pages BEGIN SELECT RAISE(ABORT, 'x'); END;";
+        index.database.lock().unwrap().execute_batch(break_pages).unwrap();
+        let first = index.next(WINDOW).unwrap().unwrap().id;
+        assert!(index.save(first, WINDOW, "1", &[page("글")], &[]).is_err());
+        index.fail(first, WINDOW, "저장하지 못했습니다").unwrap();
+        let second = index.next(WINDOW).unwrap().unwrap().id;
+        assert_ne!(first, second);
+        // 까닭조차 적지 못해도 맡은 것은 놓는다.
+        index.database.lock().unwrap().execute_batch("ALTER TABLE documents RENAME TO away;").unwrap();
+        assert!(index.fail(second, WINDOW, "저장하지 못했습니다").is_err());
+        assert!(index.running.lock().unwrap().is_empty());
+        index.database.lock().unwrap().execute_batch("ALTER TABLE away RENAME TO documents; DROP TRIGGER broken;").unwrap();
+        index.retry(first).unwrap();
+        let again = index.next(WINDOW).unwrap().unwrap().id;
+        index.save(again, WINDOW, "1", &[page("글")], &[]).unwrap();
+        assert_eq!(index.search("글", "").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn unread_pages_are_not_taken_for_empty_ones() {
+        let (index, folder) = index("unread");
+        let path = folder.join("a.hwp");
+        fs::write(&path, b"1").unwrap();
+        let id = begin(&index, &path, "1");
+        index.save(id, WINDOW, "1", &[page(""), page("")], &[1]).unwrap();
+        let document = index.status().unwrap().documents.remove(0);
+        assert_eq!((document.empty, document.unread), (false, vec![1]));
+        index.retry(id).unwrap();
+        assert_eq!(index.next(WINDOW).unwrap().unwrap().id, id);
+    }
+
+    #[test]
+    fn index_of_the_previous_version_is_kept() {
+        let (index, folder) = index("upgrade");
+        let path = folder.join("a.hwp");
+        fs::write(&path, b"1").unwrap();
+        put(&index, &path, "1", &[page("예전 글")]);
+        index.database.lock().unwrap().execute_batch("ALTER TABLE documents DROP COLUMN unread; PRAGMA user_version = 1;").unwrap();
+        let file = index.file.clone();
+        drop(index);
+        let index = Index::open(file, false).unwrap();
+        assert_eq!(index.search("예전글", "").unwrap().len(), 1);
+        assert!(index.status().unwrap().documents[0].unread.is_empty());
     }
 }

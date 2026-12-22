@@ -3,21 +3,28 @@ import { openDocument } from './engines/index.ts';
 import type { Engine } from './engines/types.ts';
 import { DocumentError } from './errors.ts';
 import { fingerprint } from './fingerprint.ts';
-import { beginIndex, failIndex, nextIndexJob, onIndex, readIndexJob, saveIndex } from './platform.ts';
+import { beginIndex, failIndex, nextIndexJob, onIndex, onIndexCleared, readIndexJob, saveIndex } from './platform.ts';
 
+const UNREADABLE = '글을 읽지 못했습니다';
+const UNSAVED = '모아 둔 글을 저장하지 못했습니다';
 const LOCKED = '암호가 걸린 문서라 색인하지 않습니다';
 
 /** 이 창의 문서를 색인하고, 다 하면 색인을 기다리는 다른 문서도 뒤에서 맡는다. */
 export class Indexer {
+  /** 이 창의 문서. 색인을 마쳤거나 실패로 남겼으면 비운다. */
   private own: { content: Content; hash: string; locked: boolean } | undefined;
   private busy = false;
+  /** 하는 동안 새로 할 일이 생겼을 수 있다. */
+  private again = false;
   private stop = new AbortController();
 
   constructor() {
-    onIndex((paused) => {
-      if (paused) this.stop.abort();
-      else void this.work();
+    onIndex((active) => {
+      if (active) void this.work();
+      else this.stop.abort();
     });
+    // 지운 문서를 열려 있다는 이유로 다시 색인하지 않는다.
+    onIndexCleared(() => (this.own = undefined));
   }
 
   /** 이 창에 연 문서. 쪽이 모두 정해진 뒤에 부른다. */
@@ -27,25 +34,46 @@ export class Indexer {
   }
 
   async work(): Promise<void> {
+    this.again = true;
     if (this.busy) return;
     this.busy = true;
-    this.stop = new AbortController();
-    try {
-      if (this.own) await this.indexOwn(this.own);
-      while (!this.stop.signal.aborted && (await this.indexNext()));
-    } catch (error) {
-      console.error(error);
+    while (this.again) {
+      this.again = false;
+      this.stop = new AbortController();
+      try {
+        if (this.own) await this.indexOwn(this.own);
+        while (!this.stop.signal.aborted && (await this.indexNext()));
+      } catch (error) {
+        // 까닭조차 남기지 못하면 같은 문서를 되풀이하지 않도록 다음 기회로 미룬다.
+        console.error(error);
+        this.again = false;
+      }
     }
     this.busy = false;
   }
 
-  private async indexOwn({ content, hash, locked }: NonNullable<Indexer['own']>): Promise<void> {
-    const id = await beginIndex(hash);
-    if (id === null) return;
-    // 암호로 지킨 글을 암호 없이 저장하지 않는다.
-    if (locked) return failIndex(id, LOCKED);
-    await content.read();
-    await store(id, hash, content);
+  private async indexOwn(own: NonNullable<Indexer['own']>): Promise<void> {
+    const { content, hash, locked } = own;
+    const { signal } = this.stop;
+    const begun = await beginIndex(hash);
+    if (begun === 'later') return;
+    if (begun !== 'done') {
+      const { job } = begun;
+      try {
+        // 암호로 지킨 글을 암호 없이 저장하지 않는다.
+        if (locked) await failIndex(job, LOCKED);
+        else {
+          await content.read();
+          if (signal.aborted) return;
+          await store(job, hash, content);
+        }
+      } catch (error) {
+        if (signal.aborted) return;
+        console.error(error);
+        await failIndex(job, UNSAVED);
+      }
+    }
+    if (this.own === own) this.own = undefined;
   }
 
   /** 맡을 문서가 없으면 false */
@@ -73,9 +101,14 @@ export class Indexer {
         check();
       });
       await content.read();
-      if (!signal.aborted) await store(job.id, hash, content);
+      if (signal.aborted) return false;
+      await store(job.id, hash, content).catch((error) => {
+        console.error(error);
+        return failIndex(job.id, UNSAVED);
+      });
     } catch (error) {
       if (signal.aborted) return false;
+      console.error(error);
       await failIndex(job.id, locked ? LOCKED : error instanceof DocumentError ? error.title : '문서를 읽지 못했습니다');
     } finally {
       engine?.close();
@@ -84,10 +117,13 @@ export class Indexer {
   }
 }
 
+/** 일부 쪽을 읽지 못했으면 그 쪽을 함께 남기고, 한 쪽도 읽지 못했으면 실패로 남긴다. */
 function store(id: number, hash: string, content: Content): Promise<void> {
+  if (content.unread.length && content.unread.length === content.pages.length) return failIndex(id, UNREADABLE);
   return saveIndex(
     id,
     hash,
     content.pages.map(({ source, text }) => ({ source, folded: text })),
+    content.unread,
   );
 }

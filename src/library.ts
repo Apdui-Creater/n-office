@@ -1,3 +1,4 @@
+import { pageList } from './content.ts';
 import { ask } from './dialog.ts';
 import { button, element } from './dom.ts';
 import {
@@ -121,8 +122,9 @@ export class Library {
   private nothing(): string {
     const documents = this.status?.documents ?? [];
     if (!documents.length) return '아직 색인한 문서가 없습니다. 문서를 열면 여기에서 찾을 수 있습니다.';
+    const partly = documents.filter(({ unread }) => unread.length).length;
     const pictures = documents.filter(({ empty }) => empty).length;
-    return `일치하는 글이 없습니다. 더 짧은 낱말로 찾아 보세요.${pictures ? ` 그림으로 된 문서 ${pictures}개는 찾을 수 없습니다.` : ''}`;
+    return `일치하는 글이 없습니다. 더 짧은 낱말로 찾아 보세요.${pictures ? ` 그림으로 된 문서 ${pictures}개는 찾을 수 없습니다.` : ''}${partly ? ` 문서 ${partly}개는 일부 쪽의 글을 읽지 못했습니다. 색인 관리에서 다시 시도할 수 있습니다.` : ''}`;
   }
 
   private progress(): string {
@@ -195,11 +197,11 @@ export class Library {
     );
   }
 
-  private managed({ id, name, folder, state, error, source, empty }: IndexedDocument): HTMLElement {
+  private managed({ id, name, folder, state, error, source, empty, unread }: IndexedDocument): HTMLElement {
     const states = {
       waiting: '대기',
       running: '색인하는 중',
-      done: empty ? '글자가 없는 문서' : '완료',
+      done: unread.length ? `일부만 완료: ${pageList(unread)}의 글을 읽지 못했습니다` : empty ? '글자가 없는 문서' : '완료',
       failed: `실패: ${error ?? ''}`,
     };
     return element(
@@ -211,7 +213,7 @@ export class Library {
         element('span', { className: 'recent-name' }, name),
         element('span', { className: 'recent-place' }, [states[state], state !== 'waiting' && SOURCE_TEXT[source], folder].filter(Boolean).join(' · ')),
       ),
-      ...(state === 'failed' ? [button('다시 시도', () => void retryIndexed(id))] : []),
+      ...(state === 'failed' || (state === 'done' && unread.length) ? [button('다시 시도', () => void retryIndexed(id))] : []),
       this.removal(id),
     );
   }

@@ -1,7 +1,10 @@
 import { ask } from './dialog.ts';
 import { button, element } from './dom.ts';
-import { clearRecords, enableIndex, indexStatus } from './platform.ts';
+import { removeDrafts } from './notebook.ts';
+import { clearRecords, enableIndex, indexStatus, type RecordKind } from './platform.ts';
 import { applyListSize, prefs, resetPrefs, savePrefs, type Prefs } from './prefs.ts';
+
+const RECORDS: Record<RecordKind, string> = { recent: '최근 문서 목록', notes: '발표노트', index: '모아 둔 글' };
 
 type Choices<T> = [value: T, label: string][];
 
@@ -97,10 +100,13 @@ async function draw(dialog: HTMLElement, close: () => void): Promise<void> {
           '모두 지우기',
         );
         if (answer !== 1) return;
-        saved.textContent = await clearRecords().then(
-          () => '기록을 모두 지웠습니다.',
-          (error) => (console.error(error), '일부를 지우지 못했습니다. 다른 N-office 창을 닫고 다시 해 보세요.'),
-        );
+        const left = await clearRecords().catch((error) => (console.error(error), undefined));
+        if (left) removeDrafts();
+        saved.textContent = !left
+          ? '기록을 지우지 못했습니다. 프로그램을 다시 켜고 해 보세요.'
+          : left.length
+            ? `다음은 다 지우지 못했습니다: ${left.map((kind) => RECORDS[kind]).join(', ')}. 프로그램을 다시 켜고 해 보세요. 나머지는 지웠습니다.`
+            : '기록을 모두 지웠습니다.';
       }),
       button('처음 값으로', () => {
         resetPrefs();

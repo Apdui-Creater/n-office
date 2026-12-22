@@ -21,18 +21,29 @@ struct Record {
 
 pub struct Notes {
     folder: PathBuf,
-    /// 여러 창이 같은 때에 읽고 쓰지 않게 한다.
-    lock: Mutex<()>,
+    /// 모두 지운 횟수. 여러 창이 같은 때에 읽고 쓰지 않게 하는 자물쇠이기도 하다.
+    cleared: Mutex<u64>,
+}
+
+/// 불러온 노트와, 저장할 때 함께 돌려줄 값
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Loaded {
+    notes: Option<Value>,
+    cleared: u64,
 }
 
 impl Notes {
     pub fn new(folder: PathBuf) -> Self {
-        Self { folder, lock: Mutex::new(()) }
+        Self { folder, cleared: Mutex::new(0) }
     }
 
     /// 이 문서의 노트. 파일을 옮겼으면 내용이 같은 문서의 노트를 이어 쓴다.
-    pub fn load(&self, path: &Path, hash: &str) -> io::Result<Option<Value>> {
-        let _guard = self.lock.lock().unwrap();
+    pub fn load(&self, path: &Path, hash: &str) -> io::Result<Loaded> {
+        let cleared = self.cleared.lock().unwrap();
+        Ok(Loaded { notes: self.find(path, hash)?, cleared: *cleared })
+    }
+
+    fn find(&self, path: &Path, hash: &str) -> io::Result<Option<Value>> {
         let records = self.records()?;
         let same_path = records.iter().find(|(_, record)| record.path == path);
         let found = same_path.or_else(|| records.iter().find(|(_, record)| record.hash == hash));
@@ -44,18 +55,23 @@ impl Notes {
         Ok(Some(record.notes.clone()))
     }
 
-    pub fn save(&self, path: &Path, hash: &str, notes: Value) -> io::Result<()> {
-        let _guard = self.lock.lock().unwrap();
+    /// 불러온 뒤에 모두 지웠으면 저장하지 않고 false 를 준다. 늦게 온 저장이 지운 노트를 되살리지 않게 한다.
+    pub fn save(&self, path: &Path, hash: &str, notes: Value, cleared: u64) -> io::Result<bool> {
+        let now = self.cleared.lock().unwrap();
+        if *now != cleared {
+            return Ok(false);
+        }
         let file = match self.records()?.into_iter().find(|(_, record)| record.path == path) {
             Some((file, _)) => file,
             None => self.free_name(hash),
         };
         let record = Record { path: path.to_owned(), hash: hash.to_owned(), notes };
-        store::write(&file, &serde_json::to_vec(&record)?)
+        store::write(&file, &serde_json::to_vec(&record)?)?;
+        Ok(true)
     }
 
     pub fn remove(&self, path: &Path) -> io::Result<()> {
-        let _guard = self.lock.lock().unwrap();
+        let _guard = self.cleared.lock().unwrap();
         for (file, record) in self.records()? {
             if record.path == path {
                 fs::remove_file(file)?;
@@ -64,12 +80,15 @@ impl Notes {
         Ok(())
     }
 
+    /// 지우지 못한 파일이 있어도 나머지는 지운다.
     pub fn clear(&self) -> io::Result<()> {
-        let _guard = self.lock.lock().unwrap();
-        match fs::remove_dir_all(&self.folder) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        }
+        let mut cleared = self.cleared.lock().unwrap();
+        *cleared += 1;
+        let files = match fs::read_dir(&self.folder) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            files => files?,
+        };
+        files.map(|file| fs::remove_file(file?.path())).fold(Ok(()), |all, one| all.and(one))
     }
 
     /// 읽지 못하는 파일은 건너뛰되 지우지 않는다.
@@ -113,23 +132,23 @@ mod tests {
     fn changed_document_at_the_same_path_keeps_its_notes() {
         let notes = Notes::new(folder("changed").join("notes"));
         let path = Path::new("a.hwp");
-        assert_eq!(notes.load(path, "1").unwrap(), None);
-        notes.save(path, "1", json!("하나")).unwrap();
-        assert_eq!(notes.load(path, "2").unwrap(), Some(json!("하나")));
-        notes.save(path, "2", json!("둘")).unwrap();
-        assert_eq!(notes.load(path, "2").unwrap(), Some(json!("둘")));
+        assert_eq!(notes.load(path, "1").unwrap().notes, None);
+        notes.save(path, "1", json!("하나"), 0).unwrap();
+        assert_eq!(notes.load(path, "2").unwrap().notes, Some(json!("하나")));
+        notes.save(path, "2", json!("둘"), 0).unwrap();
+        assert_eq!(notes.load(path, "2").unwrap().notes, Some(json!("둘")));
         notes.remove(path).unwrap();
-        assert_eq!(notes.load(path, "2").unwrap(), None);
+        assert_eq!(notes.load(path, "2").unwrap().notes, None);
     }
 
     #[test]
     fn moved_document_takes_its_notes_along() {
         let notes = Notes::new(folder("moved").join("notes"));
         let (old, new) = (Path::new("없는 폴더/a.hwp"), Path::new("b.hwp"));
-        notes.save(old, "1", json!("노트")).unwrap();
-        assert_eq!(notes.load(new, "1").unwrap(), Some(json!("노트")));
-        assert_eq!(notes.load(new, "2").unwrap(), Some(json!("노트")));
-        assert_eq!(notes.load(old, "2").unwrap(), None);
+        notes.save(old, "1", json!("노트"), 0).unwrap();
+        assert_eq!(notes.load(new, "1").unwrap().notes, Some(json!("노트")));
+        assert_eq!(notes.load(new, "2").unwrap().notes, Some(json!("노트")));
+        assert_eq!(notes.load(old, "2").unwrap().notes, None);
     }
 
     #[test]
@@ -138,10 +157,38 @@ mod tests {
         let notes = Notes::new(folder.join("notes"));
         let (original, copy) = (folder.join("a.hwp"), folder.join("b.hwp"));
         fs::write(&original, b"x").unwrap();
-        notes.save(&original, "1", json!("원본")).unwrap();
-        assert_eq!(notes.load(&copy, "1").unwrap(), Some(json!("원본")));
-        notes.save(&copy, "1", json!("사본")).unwrap();
-        assert_eq!(notes.load(&original, "1").unwrap(), Some(json!("원본")));
-        assert_eq!(notes.load(&copy, "1").unwrap(), Some(json!("사본")));
+        notes.save(&original, "1", json!("원본"), 0).unwrap();
+        assert_eq!(notes.load(&copy, "1").unwrap().notes, Some(json!("원본")));
+        notes.save(&copy, "1", json!("사본"), 0).unwrap();
+        assert_eq!(notes.load(&original, "1").unwrap().notes, Some(json!("원본")));
+        assert_eq!(notes.load(&copy, "1").unwrap().notes, Some(json!("사본")));
+    }
+
+    #[test]
+    fn save_that_started_before_clearing_does_not_bring_notes_back() {
+        let folder = folder("clear").join("notes");
+        let notes = Notes::new(folder.clone());
+        let path = Path::new("a.hwp");
+        assert!(notes.save(path, "1", json!("하나"), 0).unwrap());
+        notes.clear().unwrap();
+        assert!(!notes.save(path, "1", json!("늦은 저장"), 0).unwrap());
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+        // 지운 뒤에 새로 쓴 노트는 저장한다.
+        let Loaded { notes: none, cleared } = notes.load(path, "1").unwrap();
+        assert_eq!(none, None);
+        assert!(notes.save(path, "1", json!("새 노트"), cleared).unwrap());
+        assert_eq!(Notes::new(folder).load(path, "1").unwrap().notes, Some(json!("새 노트")));
+    }
+
+    #[test]
+    fn clearing_continues_past_what_cannot_be_removed() {
+        let folder = folder("partial").join("notes");
+        let notes = Notes::new(folder.clone());
+        for name in ["a", "b", "c"] {
+            notes.save(Path::new(name), name, json!(name), 0).unwrap();
+        }
+        fs::create_dir(folder.join("b-1.json")).unwrap(); // 파일이 아니어서 지우지 못한다
+        assert!(notes.clear().is_err());
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
     }
 }

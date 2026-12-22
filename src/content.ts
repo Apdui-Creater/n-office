@@ -2,11 +2,17 @@ import type { Engine, PageText } from './engines/types.ts';
 import { detectOutline, type Heading } from './outline.ts';
 import { fold, type Folded } from './search.ts';
 
+/** 쪽 번호를 몇 개만 늘어놓는다: 3, 7쪽 / 1, 2, 3, 4, 5쪽 외 8쪽 */
+export function pageList(pages: readonly number[]): string {
+  const shown = pages.slice(0, 5).map((page) => page + 1).join(', ');
+  return `${shown}쪽${pages.length > 5 ? ` 외 ${pages.length - 5}쪽` : ''}`;
+}
+
 /** 문서 전체의 글. 찾기나 목차를 처음 쓸 때 뒤에서 차례로 읽는다. */
 export class Content {
   readonly pages: (Folded & { source: string })[] = [];
-  /** 읽지 못한 쪽이 있는가 */
-  failed = false;
+  /** 글을 읽지 못한 쪽(0부터). 글자가 없는 쪽과는 다르다. */
+  readonly unread: number[] = [];
   /** 뒤쪽 쪽을 끝내 불러오지 못했다. 있는 쪽까지만 다룬다. */
   cut = false;
   /** 새로 읽은 쪽이 있거나 다 읽었을 때 불린다. */
@@ -26,7 +32,7 @@ export class Content {
 
   /** 그림으로만 된 문서처럼 글자가 하나도 없는가 */
   get empty(): boolean {
-    return this.pages.every((page) => !page.text);
+    return !this.unread.length && this.pages.every((page) => !page.text);
   }
 
   textOf(page: number): Promise<PageText> {
@@ -43,9 +49,10 @@ export class Content {
     let reported = performance.now();
     let rested = reported;
     while (this.pages.length < this.engine.pages.length) {
-      const text = await this.engine.text(this.pages.length).catch((error): PageText => {
+      const page = this.pages.length;
+      const text = await this.engine.text(page).catch((error): PageText => {
         console.error(error);
-        this.failed = true;
+        this.unread.push(page);
         return { text: '', boxes: () => [] };
       });
       this.texts.push(text);

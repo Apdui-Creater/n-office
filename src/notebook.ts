@@ -40,6 +40,10 @@ export class Notebook {
   private saving: Promise<void> | undefined;
   private changed = false;
   private wake: (() => void) | undefined;
+  /** 노트를 불러올 때 받은 값. 저장할 때 돌려준다. */
+  private cleared = 0;
+  /** 불러오는 사이에 처음부터 다시 불러오면 앞의 것을 버린다. */
+  private opening = 0;
 
   constructor(engine: Engine, content: Content, name: string, hash: string) {
     this.engine = engine;
@@ -50,18 +54,24 @@ export class Notebook {
 
   async open(): Promise<void> {
     const { hash } = this.book;
+    const turn = ++this.opening;
     const draft = this.draft();
-    const stored = draft ?? ((await loadNotes(hash)) as Book | null);
+    const loaded = await loadNotes(hash);
+    const stored = draft ?? (loaded.notes as Book | null);
+    let book: Book;
+    let same = true;
     if (stored) {
       const { notes } = stored;
-      const same = stored.hash === hash && (await this.stillMatches(notes));
-      if (same) this.book = stored;
-      else this.book = { hash, notes: relink(notes, await this.allPages()), previous: notes, reviewed: false };
-      if (!this.unsure.length) this.book.reviewed = true;
-      if (draft || !same) this.touch();
+      same = stored.hash === hash && (await this.stillMatches(notes));
+      book = same ? stored : { hash, notes: relink(notes, await this.allPages()), previous: notes, reviewed: false };
     } else {
-      this.book.notes = await this.notesInFile();
+      book = { hash, notes: await this.notesInFile(), reviewed: true };
     }
+    if (turn !== this.opening) return;
+    this.cleared = loaded.cleared;
+    this.book = book;
+    if (!this.unsure.length) book.reviewed = true;
+    if (draft || !same) this.touch();
     this.ready = true;
     this.onChange?.();
   }
@@ -180,17 +190,24 @@ export class Notebook {
     await this.saving;
     await removeNotes();
     this.forget();
+    this.onChange?.();
   }
 
-  /** 저장한 노트가 지워졌으므로 화면에 있던 것도 비운다. */
-  forget(): void {
+  /** 모든 기록을 지웠을 때 부른다. 화면에 있던 노트를 버리고, 저장소에 남은 대로 다시 불러온다. */
+  async reset(): Promise<void> {
+    this.forget();
+    this.ready = false;
+    this.onChange?.();
+    await this.open();
+  }
+
+  private forget(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
     this.changed = false;
     localStorage.removeItem(this.draftKey);
     this.book = { hash: this.book.hash, notes: [], reviewed: true };
     this.state = 'idle';
-    this.onChange?.();
   }
 
   /** 미뤄 둔 저장을 지금 한다. */
@@ -225,14 +242,20 @@ export class Notebook {
 
   private async save(): Promise<void> {
     this.changed = false;
+    const { book } = this;
     try {
       await this.fillMarks();
-      await saveNotes(this.book.hash, this.book);
+      if (book !== this.book) return;
+      const saved = await saveNotes(book.hash, book, this.cleared);
+      // 저장하는 사이에 노트를 모두 지웠으면, 지운 것을 되살리거나 다시 저장하지 않는다.
+      if (book !== this.book) return;
+      if (!saved) return void (await this.reset());
       if (this.changed) return;
       localStorage.removeItem(this.draftKey);
       this.state = 'saved';
     } catch (error) {
       console.error(error);
+      if (book !== this.book) return;
       this.changed = true;
       this.state = 'failed';
       this.timer ??= window.setTimeout(() => void this.flush(), RETRY_DELAY);

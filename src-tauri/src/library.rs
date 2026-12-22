@@ -9,7 +9,7 @@ use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
-use crate::index::{Found, Index, Job, PageText, Status};
+use crate::index::{Begin, Found, Index, Job, PageText, Status};
 use crate::recent::Recent;
 use crate::{new_window, open_paths, Documents, NO_DOCUMENT};
 
@@ -33,9 +33,19 @@ pub fn turned_off_by_policy() -> bool {
 type Answer<T> = Result<T, String>;
 
 /// 색인이나 설정이 바뀌면 모든 창에 알린다. 시작 창은 목록을 고치고, 쉬던 창은 남은 문서를 맡는다.
-fn changed<T>(app: &AppHandle, result: rusqlite::Result<T>) -> Answer<T> {
-    let _ = app.emit("index", app.state::<Index>().paused());
+/// 꺼졌거나 멈췄으면 하던 창도 그만둔다. 저장하지 못했을 때 알리면 같은 일을 끝없이 되풀이할 수 있다.
+pub fn changed<T>(app: &AppHandle, result: rusqlite::Result<T>) -> Answer<T> {
+    if result.is_ok() {
+        let _ = app.emit("index", app.state::<Index>().active().unwrap_or(false));
+    }
     plain(result)
+}
+
+/// 모두 지운 뒤에는 열려 있는 문서도 다시 열 때까지 색인하지 않는다.
+pub fn clear(app: &AppHandle) -> Answer<()> {
+    let result = app.state::<Index>().clear();
+    let _ = app.emit("index-cleared", ());
+    changed(app, result)
 }
 
 fn plain<T>(result: rusqlite::Result<T>) -> Answer<T> {
@@ -91,8 +101,8 @@ pub fn retry_indexed(app: AppHandle, index: State<Index>, id: i64) -> Answer<()>
 }
 
 #[tauri::command(async)]
-pub fn clear_index(app: AppHandle, index: State<Index>) -> Answer<()> {
-    changed(&app, index.clear())
+pub fn clear_index(app: AppHandle) -> Answer<()> {
+    clear(&app)
 }
 
 /// 이 창의 문서를 색인해야 하면 번호를 준다.
@@ -102,7 +112,7 @@ pub fn begin_index(
     documents: State<Documents>,
     index: State<Index>,
     hash: String,
-) -> Answer<Option<i64>> {
+) -> Answer<Begin> {
     let path = documents.of(window.label()).ok_or(NO_DOCUMENT)?;
     plain(index.begin(&path, &hash, documents.stamp(window.label()), window.label()))
 }
@@ -125,8 +135,9 @@ pub fn save_index(
     id: i64,
     hash: String,
     pages: Vec<PageText>,
+    unread: Vec<u32>,
 ) -> Answer<()> {
-    changed(&app, index.save(id, window.label(), &hash, &pages))
+    changed(&app, index.save(id, window.label(), &hash, &pages, &unread))
 }
 
 #[tauri::command(async)]
