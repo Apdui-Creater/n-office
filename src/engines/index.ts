@@ -18,7 +18,7 @@ export async function openDocument(data: ArrayBuffer, options: OpenOptions): Pro
         return await (await import('./docx.ts')).openDocx(data);
     }
   } catch (error) {
-    if (error instanceof DocumentError) throw error;
+    if (error instanceof DocumentError || options.signal.aborted) throw error;
     console.error(error);
     throw damaged();
   }

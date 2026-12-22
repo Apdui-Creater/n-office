@@ -342,7 +342,7 @@ class SearchPane {
       const item = button('', () => this.select(i), { className: 'side-item found' });
       item.classList.toggle('current', i === this.index);
       item.append(
-        element('span', { className: 'side-page' }, `${match.page + 1}쪽${match.heading ? ' · 조문' : ''}`),
+        element('span', { className: 'side-page' }, `${this.content.placeOf(match.page)}${match.heading ? ' · 조문' : ''}`),
         element('span', {}, before, element('b', {}, found), after),
       );
       return item;

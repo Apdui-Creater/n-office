@@ -61,7 +61,7 @@ export async function openPptx(data: ArrayBuffer): Promise<Engine> {
     pages: Array.from({ length: viewer.slideCount }, () => size),
     complete: true,
     hidden: new Set(presentation.slides.filter((slide) => slide.hidden).map(({ index }) => index)),
-    limits: [{ text: '애니메이션과 화면 전환 효과는 표시하지 않습니다' }],
+    limits: [{ text: '애니메이션과 화면 전환 효과는 표시하지 않습니다', screenOnly: true }],
     async render(index, host, scale) {
       host.replaceChildren();
       const handle = viewer.renderSlideToContainer(index, host, scale);

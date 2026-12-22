@@ -21,6 +21,7 @@ interface CellStep {
 
 /** 검사에 쓰는 엔진 기능. HwpDocument 가 이 모양을 갖추고 있다. */
 export interface CheckedDocument {
+  getPageInfo(page: number): string;
   getPageTextLayout(page: number): string;
   getParagraphCount(section: number): number;
   getParagraphLength(section: number, paragraph: number): number;
@@ -72,7 +73,10 @@ export class HwpCheck {
 
   addPage(page: number): void {
     const { runs } = JSON.parse(this.doc.getPageTextLayout(page)) as { runs: Run[] };
-    if (hasOverlap(runs)) this.problems.add(page);
+    const { width, height } = JSON.parse(this.doc.getPageInfo(page)) as { width: number; height: number };
+    // 쪽을 넘어간 표는 나머지가 다음 쪽에 나오지 않고 잘려 나간다.
+    const outside = runs.some(({ text, x, y, w, h }) => /[\p{L}\p{N}]/u.test(text) && (y + h / 2 > height || y + h / 2 < 0 || x > width || x + w < 0));
+    if (outside || hasOverlap(runs)) this.problems.add(page);
     for (const run of runs) {
       this.fonts.add(run.fontFamily);
       // 쪽 번호처럼 엔진이 만들어 넣은 글에는 원문 위치가 없다.

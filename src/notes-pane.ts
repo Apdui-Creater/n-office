@@ -1,6 +1,6 @@
 import { ask } from './dialog.ts';
 import { button, element } from './dom.ts';
-import type { Notebook, SaveState } from './notebook.ts';
+import type { Notebook, Notes, SaveState } from './notebook.ts';
 import type { Note } from './note-links.ts';
 import { prefs, stepSize } from './prefs.ts';
 import type { PageView } from './viewer.ts';
@@ -13,14 +13,19 @@ const SAVE_TEXT: Record<SaveState, string> = {
 };
 
 /** 글 칸을 한 쪽의 노트에 잇는다. 문서 화면과 발표자 화면이 함께 쓴다. */
-export function bindNote(area: HTMLTextAreaElement, state: HTMLElement, notebook: Notebook): { show(page: number): void } {
+export function bindNote(area: HTMLTextAreaElement, state: HTMLElement, notebook: Notes): { show(page: number): void } {
   let page = -1;
   area.oninput = () => notebook.write(page, area.value);
   return {
     show(next) {
       page = next;
-      area.disabled = !notebook.ready;
-      area.placeholder = notebook.ready ? '이 쪽에서 말할 내용을 적어 두세요.' : '노트를 쪽에 맞추는 중입니다…';
+      const locked = notebook.isLocked(page);
+      area.disabled = !notebook.ready || locked;
+      area.placeholder = !notebook.ready
+        ? '노트를 쪽에 맞추는 중입니다…'
+        : locked
+          ? '이 문서가 다른 창에도 열려 있어, 여기서는 노트를 볼 수만 있습니다. 고치려면 그 창에서 고치거나, 그 창을 닫고 다시 열어 주세요.'
+          : '이 쪽에서 말할 내용을 적어 두세요.';
       const text = notebook.textAt(page);
       // 쓰는 중에 같은 글을 다시 넣으면 커서가 끝으로 간다.
       if (area.value !== text) area.value = text;
@@ -30,11 +35,14 @@ export function bindNote(area: HTMLTextAreaElement, state: HTMLElement, notebook
   };
 }
 
+/** 지금 보는 쪽. 묶음에서는 그 문서 안에서 센 쪽이다. */
+export type Place = Pick<PageView, 'current' | 'goTo'>;
+
 /** 오른쪽 칸. 지금 보는 쪽의 노트를 쓰고, 문서가 바뀌었으면 연결을 확인한다. */
 export class NotesPane {
   onToggle?: (open: boolean) => void;
   private host: HTMLElement;
-  private view: PageView;
+  private view: Place;
   private notebook: Notebook;
   private title = element('h3');
   private alert = button('', () => this.review(true), { className: 'limit' });
@@ -45,7 +53,7 @@ export class NotesPane {
   private area = element('textarea', { ariaLabel: '발표노트' });
   private note: { show(page: number): void };
 
-  constructor(host: HTMLElement, view: PageView, notebook: Notebook) {
+  constructor(host: HTMLElement, view: Place, notebook: Notebook) {
     this.host = host;
     this.view = view;
     this.notebook = notebook;
@@ -61,8 +69,8 @@ export class NotesPane {
         'div',
         { className: 'note-tools' },
         button('불러오기', () => void this.run(() => this.import())),
-        button('내보내기', () => void this.run(() => this.export('json')), { title: '다른 PC에서 불러올 수 있는 파일로 저장합니다' }),
-        button('텍스트로 저장', () => void this.run(() => this.export('txt'))),
+        button('내보내기', () => void this.run(() => this.export('json'), false), { title: '다른 PC에서 불러올 수 있는 파일로 저장합니다' }),
+        button('텍스트로 저장', () => void this.run(() => this.export('txt'), false)),
         ...(notebook.hasFileNotes
           ? [button('파일의 노트 가져오기', () => void this.run(() => this.fill()), { title: '노트가 없는 쪽만 채웁니다' })]
           : []),
@@ -112,7 +120,7 @@ export class NotesPane {
   refresh(): void {
     const { unsure, needsReview } = this.notebook;
     this.alert.textContent = `노트 ${unsure.length}개의 연결 확인`;
-    this.alert.hidden = !unsure.length || !this.reviewing.hidden;
+    this.alert.hidden = this.notebook.locked || !unsure.length || !this.reviewing.hidden;
     this.alert.classList.toggle('calm', !needsReview);
     this.update();
   }
@@ -195,7 +203,8 @@ export class NotesPane {
     this.update();
   }
 
-  private async run(work: () => Promise<string>): Promise<void> {
+  private async run(work: () => Promise<string>, changes = true): Promise<void> {
+    if (changes && this.notebook.locked) return void (this.message.textContent = '이 문서가 다른 창에도 열려 있어 노트를 고칠 수 없습니다.');
     this.message.textContent = await work().catch((error) => {
       console.error(error);
       return '처리하지 못했습니다. 파일 위치와 권한을 확인해 주세요.';

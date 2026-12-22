@@ -1,9 +1,9 @@
-import { Deck, Keys, move, type Move, type ShowFit } from './deck.ts';
+import { Deck, firstPage, Keys, move, type Move, type ShowFit } from './deck.ts';
 import { ask, dialogOpen } from './dialog.ts';
 import { button, element } from './dom.ts';
 import type { Engine } from './engines/types.ts';
-import { audienceLabelOf, openLink, type FromAudience, type ToAudience } from './link.ts';
-import type { Notebook } from './notebook.ts';
+import { audienceLabelOf, openLink, type FromAudience, type Shown, type ToAudience } from './link.ts';
+import type { Notes } from './notebook.ts';
 import { closeWindow, endShow, placeShow, screens, windowLabel, type Screen } from './platform.ts';
 import { prefs, savePrefs } from './prefs.ts';
 import { PresenterView } from './presenter.ts';
@@ -14,9 +14,9 @@ const WATCH_SCREENS = 1000;
 /** 발표에 쓰는 문서. 청중 화면은 같은 내용을 따로 연다. */
 export interface Source {
   engine: Engine;
-  notebook: Notebook;
-  file: Blob;
-  password: string;
+  notebook: Notes;
+  /** 청중 화면이 따로 열 내용 */
+  content: Shown;
 }
 
 interface Plan {
@@ -37,7 +37,7 @@ const sameSpot = (a: Screen, b: Screen) =>
 const outside = (all: Screen[]) => all.find((s) => !s.primary) ?? all[0];
 
 /** 시작하기 전에 어느 모니터에 무엇이 뜨는지 보여 주고 고르게 한다. 그만두면 undefined. */
-function choose(all: Screen[], current: number, fromStart: boolean): Promise<Plan | undefined> {
+function choose(all: Screen[], first: number, current: number, fromStart: boolean): Promise<Plan | undefined> {
   return new Promise((resolve) => {
     let audience = outside(all);
     const many = all.length > 1;
@@ -86,7 +86,7 @@ function choose(all: Screen[], current: number, fromStart: boolean): Promise<Pla
     };
     useNotes.input.onchange = draw;
     const starts = [
-      button('처음부터', () => start(0), { title: 'F5' }),
+      button('처음부터', () => start(first), { title: 'F5' }),
       button(`지금 쪽부터 (${current + 1}쪽)`, () => start(current), { title: 'Shift+F5' }),
     ];
     dialog.append(
@@ -141,19 +141,20 @@ export class Show {
     if (notebook.needsReview) {
       const answer = await ask(
         '확인하지 않은 노트가 있습니다',
-        `문서가 바뀌어 노트 ${notebook.unsure.length}개의 연결을 확인해야 합니다. 그대로 발표하면 노트가 빠지거나 다른 쪽에 나올 수 있습니다.`,
+        `문서가 바뀌어 노트 ${notebook.unsureCount}개의 연결을 확인해야 합니다. 그대로 발표하면 노트가 빠지거나 다른 쪽에 나올 수 있습니다.`,
         '먼저 확인하기',
         '그대로 발표',
       );
       if (answer !== 1) return undefined;
     }
     const all = await screens();
-    const page = how === 'first' || how === 'presenter' ? 0 : current;
+    const first = firstPage(source.engine);
+    const page = how === 'first' || how === 'presenter' ? first : current;
     // 모니터가 하나면 고를 것이 없으므로 단축키로는 바로 시작한다.
     const plan: Plan | undefined =
       how !== 'dialog' && all.length === 1
         ? { page, fit: prefs().showFit, main: all[0], presenter: how === 'presenter', audience: undefined }
-        : await choose(all, current, how !== 'current');
+        : await choose(all, first, current, how !== 'current');
     return plan && new Show(source, plan, all);
   }
 
@@ -279,8 +280,7 @@ export class Show {
 
   private hear(message: FromAudience): void {
     if (message.kind === 'hello') {
-      const { file, password } = this.source;
-      this.send({ kind: 'document', file, password });
+      this.send({ kind: 'document', content: this.source.content });
       this.send({ kind: 'position', position: this.deck.position });
     } else if (message.kind === 'size') {
       if (this.plan.audience) this.deck.setScreen(message.size);

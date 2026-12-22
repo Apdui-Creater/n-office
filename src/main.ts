@@ -1,9 +1,12 @@
+import { BundleEditor, type Draft } from './bundle/editor.ts';
+import { JoinedEngine, openMember, type Member } from './bundle/joined.ts';
+import { JoinedNotes } from './bundle/notes.ts';
 import { Content } from './content.ts';
-import { dialogOpen } from './dialog.ts';
+import { ask, askSecret, dialogOpen } from './dialog.ts';
 import { button, element, toolCards } from './dom.ts';
-import { detectImage, type ImageKind } from './detect.ts';
+import { detectFormat, detectImage, type ImageKind } from './detect.ts';
 import { openDocument } from './engines/index.ts';
-import type { Limit } from './engines/types.ts';
+import type { Engine, Limit } from './engines/types.ts';
 import { DocumentError } from './errors.ts';
 import { fingerprint } from './fingerprint.ts';
 import { showHelp } from './help.ts';
@@ -13,22 +16,27 @@ import { bytes, type Tool } from './images/edit.ts';
 import { Photo } from './images/photo.ts';
 import { Tools, TOOLS } from './images/tools.ts';
 import { Library } from './library.ts';
+import type { Shown } from './link.ts';
 import { NotesPane } from './notes-pane.ts';
 import { Notebook } from './notebook.ts';
 import {
+  bundles,
   documentName,
   fillScreen,
   goToImage,
   imagePlace,
   onCleared,
   onCloseAsked,
+  onImagesAdded,
   onJump,
   openLibrary,
   takeJump,
   onDocument,
   pickFiles,
   readDocument,
+  readImage,
   releaseDocument,
+  removeImage,
   rememberDocument,
   saveView,
   type Jump,
@@ -58,6 +66,8 @@ let content: Content | undefined;
 let notes: NotesPane | undefined;
 let source: Source | undefined;
 let show: Show | undefined;
+/** 이 창에서 연 문서의 암호. PDF 도구가 다시 묻지 않게 한다. */
+let password = '';
 
 const indexer = new Indexer();
 const library = new Library($('library'));
@@ -71,10 +81,11 @@ function jump({ page, query }: Jump): void {
   side.search.find(query, page);
 }
 
-type Part = 'start' | 'message' | 'pages' | 'photo' | 'tools' | 'pdf-tools' | 'renamer';
+const PARTS = ['start', 'message', 'pages', 'photo', 'tools', 'pdf-tools', 'renamer', 'bundle'] as const;
+type Part = (typeof PARTS)[number];
 
 function showPart(part: Part): void {
-  for (const id of ['start', 'message', 'pages', 'photo', 'tools', 'pdf-tools', 'renamer']) $(id).hidden = id !== part;
+  for (const id of PARTS) $(id).hidden = id !== part;
   $('tool-box').hidden = $('side-toggle').hidden = $('show-start').hidden = $('fit-width').hidden = part !== 'pages';
   $('page-box').hidden = $('zoom-box').hidden = part !== 'pages' && part !== 'photo';
   $('photo-box').hidden = part !== 'photo';
@@ -83,6 +94,7 @@ function showPart(part: Part): void {
     void showRecent($('recent'));
     void library.refresh();
     showTasks();
+    void showBundles().catch(console.error);
   }
 }
 
@@ -132,8 +144,11 @@ class ViewMemory {
   private waiting: number | undefined;
   private view: PageView;
   private side: Side;
+  /** 묶음은 보던 자리를 적어 두지 않는다. */
+  private keep: boolean;
 
-  constructor(view: PageView, side: Side, saved: ViewState | null) {
+  constructor(view: PageView, side: Side, saved: ViewState | null, keep: boolean) {
+    this.keep = keep;
     this.view = view;
     this.side = side;
     if (!saved) {
@@ -164,7 +179,7 @@ class ViewMemory {
   }
 
   changed(): void {
-    if (this.waiting !== undefined) return;
+    if (this.waiting !== undefined || !this.keep) return;
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => {
       const { current: page, scale, fit } = this.view;
@@ -294,7 +309,7 @@ function openPdfTools(tool: PdfTool, task?: Task): void {
     if (part === 'pages') view?.comeBack();
     else photo.fit();
   };
-  void organizer.show(tool, own, own ? source?.password : '', task).catch(console.error);
+  void organizer.show(tool, { own, password: own ? password : '', task }).catch(console.error);
 }
 
 /** 저장해 둔 작업을 시작 화면에 단추로 보여 준다. */
@@ -319,6 +334,118 @@ function openRenamer(): void {
   void renamer.show().catch(console.error);
 }
 
+const editor = new BundleEditor($('bundle'));
+/** 이어서 보고 있는 묶음 */
+let joined: JoinedEngine | undefined;
+/** 화면을 새로 불러올 때 고치던 묶음을 넘기는 자리 */
+const DRAFT = 'bundle';
+
+editor.onClose = () => {
+  document.title = 'N-Vkit';
+  showPart('start');
+};
+editor.onUse = (use) => {
+  if (use !== 'pdf') return void openJoined(use === 'show').catch(console.error);
+  const lent = editor.current.files.filter(({ missing }) => !missing).map(({ file }) => file);
+  showPart('pdf-tools');
+  organizer.onClose = () => showPart('bundle');
+  void organizer.show('merge', { lent }).catch(console.error);
+};
+
+function openEditor(open: () => void | Promise<void>): void {
+  status.replaceChildren();
+  showPart('bundle');
+  void Promise.resolve(open()).catch(console.error);
+}
+
+/** 저장한 묶음과 새로 만드는 단추를 시작 화면에 보여 준다. */
+async function showBundles(): Promise<void> {
+  const card = (id: number | null, title: string, name: string, ...more: Node[]) => {
+    const made = button('', () => openEditor(() => editor.show(id)), { className: 'tool-card', title });
+    made.dataset.icon = id === null ? 'in' : 'bundle';
+    made.append(element('span', {}, name, ...more));
+    return made;
+  };
+  const saved = (await bundles()).map(({ id, name, files }) => card(id, files.join('\n'), name, element('small', {}, `파일 ${files.length}개`)));
+  $('bundle-cards').replaceChildren(...saved, card(null, '함께 볼 문서와 사진을 고릅니다', '새 묶음'));
+  drawIcons($('bundle-cards'));
+}
+
+/** 묶음의 문서를 모두 열어 하나로 잇는다. 열지 못한 것은 빼고 볼지 묻는다. */
+async function openJoined(present: boolean): Promise<void> {
+  const { title } = editor;
+  const { files } = editor.current;
+  const abort = new AbortController();
+  const { signal } = abort;
+  const opened: { name: string; start: number; engine: Engine; member: Member; notebook: Notebook }[] = [];
+  const failed: string[] = [];
+  const back = () => {
+    abort.abort();
+    for (const { engine } of opened) engine.close();
+    showPart('bundle');
+  };
+  const progress = element('p', {}, '문서를 여는 중입니다…');
+  $('message').replaceChildren(element('h2', {}, title), progress, button('취소', back));
+  showPart('message');
+  for (const [i, { file, start }] of files.entries()) {
+    const { id, name } = file;
+    progress.textContent = `문서를 여는 중입니다… ${i + 1} / ${files.length}`;
+    try {
+      const data = await readImage(id);
+      let secret = '';
+      const member: Member = { name, start, file: new Blob([data]), password: '' };
+      const hash = await fingerprint(data);
+      const engine = await openMember(member.file, {
+        signal,
+        askPassword: async (retry) => {
+          const answer = await askSecret(name, retry ? '암호가 맞지 않습니다. 다시 입력해 주세요.' : '암호가 걸린 문서입니다. 암호를 입력해 주세요.');
+          if (answer === undefined) throw new DocumentError('암호를 넣지 않아 열지 않음', '');
+          return (secret = answer);
+        },
+      });
+      if (signal.aborted) return engine.close();
+      member.password = secret;
+      opened.push({ name, start, engine, member, notebook: new Notebook(engine, new Content(engine), name, hash, id) });
+    } catch (error) {
+      if (signal.aborted) return;
+      const known = error instanceof DocumentError;
+      if (!known) console.error(error);
+      failed.push(`${name}: ${known ? error.title : '파일이 없거나 읽을 수 없음'}`);
+    }
+  }
+  if (failed.length) {
+    const choices = opened.length ? ['돌아가기', '빼고 계속'] : ['돌아가기'];
+    if ((await ask(`파일 ${failed.length}개를 열 수 없습니다`, failed.join('\n'), ...choices)) !== 1) return back();
+  }
+  const engine = (joined = new JoinedEngine(opened));
+  document.title = `${title} - N-Vkit`;
+  $('bundle-edit').hidden = false;
+  showDocument(engine, {
+    name: title,
+    words: new Content(engine),
+    saved: null,
+    notes: new JoinedNotes(engine, opened.map(({ notebook }) => notebook)),
+    books: opened.map(({ notebook }) => notebook),
+    content: { members: opened.map(({ member }) => member) },
+  });
+  if (present) void startShow('dialog');
+}
+
+/** 보던 화면을 모두 치우고 묶음을 고치는 화면으로 간다. */
+async function backToEditor(): Promise<void> {
+  await source?.notebook.flush();
+  sessionStorage.setItem(DRAFT, JSON.stringify(editor.current));
+  location.reload();
+}
+
+onImagesAdded((files) => {
+  if (!editor.open && !joined) return;
+  // 발표 중에 떨어뜨린 파일은 담지 않는다. 나중에 다시 추가할 수 있게 목록에서도 뺀다.
+  if (show) return files.forEach(({ id }) => void removeImage(id).catch(console.error));
+  editor.add(files);
+  if (joined && files.length) void backToEditor();
+});
+
 /** 시작 화면에서 발표할 파일을 골랐으면, 그 문서가 열린 뒤 발표를 시작한다. */
 let presentNext = false;
 
@@ -327,10 +454,110 @@ async function pickToPresent(): Promise<void> {
   if (!(await pickFiles())) presentNext = false;
 }
 
+interface Opened {
+  name: string;
+  words: Content;
+  saved: ViewState | null;
+  notes: Notebook | JoinedNotes;
+  /** 노트를 따로 저장하는 문서들. 묶음이 아니면 하나이다. */
+  books: readonly Notebook[];
+  content: Shown;
+  /** 열기 시작한 때. 첫 쪽이 나올 때까지 걸린 시간을 알려 준다. */
+  started?: number;
+  /** 모든 쪽이 정해졌을 때 */
+  onLoaded?(): void;
+}
+
+/** 연 문서나 이어 놓은 묶음을 화면에 띄운다. 한 창에서 한 번만 한다. */
+function showDocument(engine: Engine, { name, words, saved, notes: notebook, books, content: file, started, onLoaded }: Opened): void {
+  const group = notebook instanceof JoinedNotes ? notebook : undefined;
+  /** 묶음에서 지금 보는 파일 */
+  const here = element('b');
+  showPart('pages');
+  const current = (view = new PageView(scroller, $('pages'), engine));
+  content = words;
+  const panel = (side = new Side($('side'), current, engine, words, name));
+  const memory = new ViewMemory(current, panel, saved, !group);
+  let pane!: NotesPane;
+  /** 노트 칸이 보여 주는 문서 */
+  let shown: Notebook | undefined;
+  const drawPane = () => {
+    const book = group ? group.bookAt(current.current) : books[0];
+    if (book === shown) return pane.update();
+    shown = book;
+    pane = notes = new NotesPane($('notes'), group ? group.placeAt(current.current, current) : current, book);
+    pane.onToggle = (open) => {
+      $('notes-toggle').ariaPressed = String(open);
+      savePrefs({ notesOpen: open });
+    };
+  };
+  drawPane();
+  source = { engine, notebook, content: file };
+  let firstPage = '';
+
+  const refresh = () => {
+    if (document.activeElement !== pageInput) pageInput.value = String(current.current + 1);
+    $('page-count').textContent = engine.complete ? String(current.pageCount) : `${current.pageCount}…`;
+    $('zoom').textContent = `${Math.round(current.scale * 100)}%`;
+    panel.update();
+    drawPane();
+    if (engine.placeOf) here.textContent = engine.placeOf(current.current);
+    memory.changed();
+  };
+  let handedOver = false;
+  const report = (error?: unknown) => {
+    words.cut = error !== undefined;
+    current.addPages();
+    panel.pagesAdded();
+    for (const book of books) book.pagesAdded();
+    show?.pagesAdded();
+    memory.arrive(engine.complete || error !== undefined);
+    const notices = [error ? '뒤쪽 일부를 불러오지 못했습니다' : '', memory.notice, firstPage].filter(Boolean);
+    status.replaceChildren(...(group ? [here] : []), ...engine.limits.map(limitItem), ...notices.map((note) => element('span', {}, note)));
+    if (engine.complete && !handedOver) {
+      handedOver = true;
+      onLoaded?.();
+    }
+    document.body.dataset.state = error ? 'partial' : engine.complete ? 'complete' : 'loading';
+  };
+  current.onChange = refresh;
+  panel.onChange = () => {
+    $('side-toggle').ariaPressed = String(!!panel.pane);
+    memory.changed();
+  };
+  $('side-toggle').ariaPressed = String(!!panel.pane);
+  $('notes-toggle').ariaPressed = String(pane.open);
+  for (const book of books) {
+    book.onChange = () => {
+      pane.refresh();
+      show?.notesChanged();
+      panel.noted = (page) => notebook.textAt(page) !== '';
+    };
+  }
+  current.onFirstDraw = () => {
+    if (started !== undefined) firstPage = `첫 쪽 ${((performance.now() - started) / 1000).toFixed(1)}초`;
+    report();
+  };
+  engine.onProgress = report;
+  for (const book of books) {
+    book.open().catch((error) => {
+      console.error(error);
+      if (book === shown) pane.fail();
+    });
+  }
+  report();
+  refresh();
+  scroller.focus();
+}
+
 async function load(): Promise<void> {
   if (tools.open) await tools.close();
   if (organizer.open) await organizer.close();
   if (renamer.open) await renamer.close();
+  const draft = sessionStorage.getItem(DRAFT);
+  sessionStorage.removeItem(DRAFT);
+  if (draft) return openEditor(() => editor.restore(JSON.parse(draft) as Draft));
+  if (editor.open) await editor.close();
   const present = presentNext;
   presentNext = false;
   const name = await documentName();
@@ -367,7 +594,8 @@ async function load(): Promise<void> {
     // 엔진이 data 를 가져가므로, 노트를 찾을 고유값과 청중 화면에 보낼 사본을 먼저 만든다.
     const file = new Blob([data]);
     const hash = await fingerprint(data);
-    let password = '';
+    const format = detectFormat(new Uint8Array(data));
+    password = '';
     const engine = await openDocument(data, {
       signal,
       askPassword: async (retry) => (password = await askPassword(name, retry, () => void cancel())),
@@ -378,69 +606,11 @@ async function load(): Promise<void> {
     const to = await takeJump().catch((error) => (console.error(error), null));
     if (signal.aborted) return engine.close();
     if (to && saved) saved.page = 0;
-    showPart('pages');
-    $('pdf-edit').hidden = !name.toLowerCase().endsWith('.pdf');
-    const current = (view = new PageView(scroller, $('pages'), engine));
-    const words = (content = new Content(engine));
-    const panel = (side = new Side($('side'), current, engine, words, name));
-    const memory = new ViewMemory(current, panel, saved);
+    $('pdf-edit').hidden = format !== 'pdf';
+    $('to-pdf').hidden = format === 'pdf';
+    const words = new Content(engine);
     const notebook = new Notebook(engine, words, name, hash);
-    const pane = (notes = new NotesPane($('notes'), current, notebook));
-    source = { engine, notebook, file, password };
-    let firstPage = '';
-
-    const refresh = () => {
-      if (document.activeElement !== pageInput) pageInput.value = String(current.current + 1);
-      $('page-count').textContent = engine.complete ? String(current.pageCount) : `${current.pageCount}…`;
-      $('zoom').textContent = `${Math.round(current.scale * 100)}%`;
-      panel.update();
-      pane.update();
-      memory.changed();
-    };
-    let handedOver = false;
-    const report = (error?: unknown) => {
-      words.cut = error !== undefined;
-      current.addPages();
-      panel.pagesAdded();
-      notebook.pagesAdded();
-      show?.pagesAdded();
-      memory.arrive(engine.complete || error !== undefined);
-      const notes = [error ? '뒤쪽 일부를 불러오지 못했습니다' : '', memory.notice, firstPage].filter(Boolean);
-      status.replaceChildren(...engine.limits.map(limitItem), ...notes.map((note) => element('span', {}, note)));
-      if (engine.complete && !handedOver) {
-        handedOver = true;
-        indexer.opened(words, hash, password !== '');
-      }
-      document.body.dataset.state = error ? 'partial' : engine.complete ? 'complete' : 'loading';
-    };
-    current.onChange = refresh;
-    panel.onChange = () => {
-      $('side-toggle').ariaPressed = String(!!panel.pane);
-      memory.changed();
-    };
-    pane.onToggle = (open) => {
-      $('notes-toggle').ariaPressed = String(open);
-      savePrefs({ notesOpen: open });
-    };
-    $('side-toggle').ariaPressed = String(!!panel.pane);
-    $('notes-toggle').ariaPressed = String(pane.open);
-    notebook.onChange = () => {
-      pane.refresh();
-      show?.notesChanged();
-      panel.noted = (page) => notebook.textAt(page) !== '';
-    };
-    current.onFirstDraw = () => {
-      firstPage = `첫 쪽 ${((performance.now() - started) / 1000).toFixed(1)}초`;
-      report();
-    };
-    engine.onProgress = report;
-    notebook.open().catch((error) => {
-      console.error(error);
-      pane.fail();
-    });
-    report();
-    refresh();
-    scroller.focus();
+    showDocument(engine, { name, words, saved, notes: notebook, books: [notebook], content: { file, password }, started, onLoaded: () => indexer.opened(words, hash, password !== '') });
     if (to) jump(to);
     if (present) void startShow('dialog');
   } catch (error) {
@@ -468,7 +638,9 @@ async function startShow(how: 'dialog' | 'first' | 'current' | 'presenter'): Pro
   const started = await Show.start(from, view.current, how).catch((error) => (console.error(error), undefined));
   starting = false;
   if (!started) {
-    if (from.notebook.needsReview) notes?.review(true);
+    if (!from.notebook.needsReview) return;
+    if (from.notebook instanceof JoinedNotes) view.goTo(from.notebook.reviewPage!);
+    notes?.review(true);
     return;
   }
   show = started;
@@ -515,6 +687,8 @@ $('fit-width').onclick = () => view?.setFit('width');
 $('fit-page').onclick = () => place ? photo.fit() : view?.setFit('page');
 $('photo-edit').onclick = () => openTools('resize');
 $('photo-pdf').onclick = () => openPdfTools('album');
+$('bundle-edit').onclick = () => void backToEditor();
+$('to-pdf').onclick = () => openPdfTools('document');
 $('pdf-edit').onclick = () => openPdfTools('arrange');
 $('present-big').onclick = () => void pickToPresent().catch(console.error);
 $('photo-full').onclick = () => void fillWithPhoto(!filled);
@@ -595,7 +769,7 @@ window.addEventListener('keydown', (event) => {
     else library.focus();
     return;
   }
-  if (tools.open || organizer.open || renamer.open) return;
+  if (tools.open || organizer.open || renamer.open || editor.open) return;
   if (place) return photoKey(event);
   if (!view || !side) return;
   if (event.ctrlKey && event.key.toLowerCase() === 'f') {

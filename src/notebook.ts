@@ -23,12 +23,29 @@ interface Book {
   reviewed: boolean;
 }
 
+/** 화면이 쪽마다 노트를 보여 주고 고치는 데 쓰는 것. 묶음에서는 여러 문서의 노트가 하나처럼 보인다. */
+export interface Notes {
+  /** 노트를 불러와 쪽에 연결했는가 */
+  readonly ready: boolean;
+  /** 다른 창에서 고치고 있어 볼 수만 있다. */
+  isLocked(page: number): boolean;
+  readonly state: SaveState;
+  readonly needsReview: boolean;
+  readonly unsureCount: number;
+  textAt(page: number): string;
+  write(page: number, text: string): void;
+  flush(): Promise<void>;
+  /** 모든 기록을 지웠을 때 부른다. */
+  reset(): Promise<void>;
+}
+
 export type SaveState = 'idle' | 'saving' | 'saved' | 'failed';
 
 /** 한 문서의 발표노트. 고치면 스스로 저장하고, 문서가 바뀌었으면 쪽을 다시 찾아 연결한다. */
-export class Notebook {
+export class Notebook implements Notes {
   /** 노트를 불러와 쪽에 연결하기 전에는 고칠 수 없다. */
   ready = false;
+  locked = false;
   state: SaveState = 'idle';
   onChange?: () => void;
 
@@ -42,10 +59,13 @@ export class Notebook {
   private wake: (() => void) | undefined;
   /** 노트를 불러올 때 받은 값. 저장할 때 돌려준다. */
   private cleared = 0;
+  /** 묶음에 담은 파일의 번호. 없으면 이 창의 문서이다. */
+  private file: number | undefined;
   /** 불러오는 사이에 처음부터 다시 불러오면 앞의 것을 버린다. */
   private opening = 0;
 
-  constructor(engine: Engine, content: Content, name: string, hash: string) {
+  constructor(engine: Engine, content: Content, name: string, hash: string, file?: number) {
+    this.file = file;
     this.engine = engine;
     this.content = content;
     this.name = name;
@@ -55,8 +75,9 @@ export class Notebook {
   async open(): Promise<void> {
     const { hash } = this.book;
     const turn = ++this.opening;
-    const draft = this.draft();
-    const loaded = await loadNotes(hash);
+    const loaded = await loadNotes(hash, this.file);
+    // 다른 창이 쓰는 중이면 초안도 그 창의 것이다.
+    const draft = loaded.locked ? null : this.draft();
     const stored = draft ?? (loaded.notes as Book | null);
     let book: Book;
     let same = true;
@@ -69,9 +90,10 @@ export class Notebook {
     }
     if (turn !== this.opening) return;
     this.cleared = loaded.cleared;
+    this.locked = loaded.locked;
     this.book = book;
     if (!this.unsure.length) book.reviewed = true;
-    if (draft || !same) this.touch();
+    if (!this.locked && (draft || !same)) this.touch();
     this.ready = true;
     this.onChange?.();
   }
@@ -95,7 +117,15 @@ export class Notebook {
   }
 
   get needsReview(): boolean {
-    return !this.book.reviewed && this.unsure.length > 0;
+    return !this.locked && !this.book.reviewed && this.unsure.length > 0;
+  }
+
+  get unsureCount(): number {
+    return this.unsure.length;
+  }
+
+  isLocked(): boolean {
+    return this.locked;
   }
 
   get canRevert(): boolean {
@@ -188,7 +218,7 @@ export class Notebook {
     clearTimeout(this.timer);
     this.changed = false;
     await this.saving;
-    await removeNotes();
+    await removeNotes(this.file);
     this.forget();
     this.onChange?.();
   }
@@ -246,7 +276,7 @@ export class Notebook {
     try {
       await this.fillMarks();
       if (book !== this.book) return;
-      const saved = await saveNotes(book.hash, book, this.cleared);
+      const saved = await saveNotes(book.hash, book, this.cleared, this.file);
       // 저장하는 사이에 노트를 모두 지웠으면, 지운 것을 되살리거나 다시 저장하지 않는다.
       if (book !== this.book) return;
       if (!saved) return void (await this.reset());

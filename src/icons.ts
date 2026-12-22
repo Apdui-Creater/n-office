@@ -1,7 +1,7 @@
 import {
   ArrowLeftRight, BookOpen, ChevronLeft, ChevronRight, CircleQuestionMark, Copy, FolderOpen, Library, Maximize, Minus,
-  FileImage, Files, Images, LayoutGrid, TextCursorInput, NotebookPen, Split, Trash2, PanelLeft, Plus, Presentation, Search, Settings, createElement,
-  Crop, Expand, EyeOff, Minimize2, Pencil, RefreshCcw, RotateCw, Scaling, Stamp, SunMedium, FileDigit, FoldVertical, Frame, GalleryVertical, ListChecks, type IconNode,
+  FileImage, FileOutput, Files, Images, LayoutGrid, TextCursorInput, NotebookPen, Split, Trash2, PanelLeft, Plus, Presentation, Search, Settings, createElement,
+  Crop, Expand, EyeOff, Minimize2, Pencil, RefreshCcw, RotateCw, Scaling, Stamp, SunMedium, FileDigit, FoldVertical, Frame, GalleryVertical, ListChecks, Layers, type IconNode,
 } from 'lucide';
 import { element } from './dom.ts';
 
@@ -37,6 +37,7 @@ const ICONS: Record<string, IconNode> = {
   split: Split,
   erase: Trash2,
   album: FileImage,
+  document: FileOutput,
   image: Images,
   rename: TextCursorInput,
   number: FileDigit,
@@ -44,6 +45,7 @@ const ICONS: Record<string, IconNode> = {
   pad: Frame,
   join: GalleryVertical,
   steps: ListChecks,
+  bundle: Layers,
 };
 
 /** HTML 에 data-icon 으로 적어 둔 자리에 그림을 넣는다. */

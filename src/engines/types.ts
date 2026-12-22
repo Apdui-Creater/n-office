@@ -17,6 +17,8 @@ export interface PageSize {
 /** 상태 줄에 알릴 표시 제한 */
 export interface Limit {
   text: string;
+  /** 움직임처럼 PDF 로 바꾸면 어차피 사라지는 것 */
+  screenOnly?: boolean;
   /** 더 자세한 내용. 마우스를 올리면 보인다. */
   detail?: string;
   /** 해당하는 쪽(0부터). 있으면 눌러서 차례로 가 볼 수 있다. */
@@ -36,6 +38,8 @@ export interface Engine {
   readonly pages: readonly PageSize[];
   /** 모든 쪽이 정해졌는가 */
   readonly complete: boolean;
+  /** 여러 파일을 이었을 때, 그 쪽이 든 파일의 이름과 그 안에서의 쪽 */
+  placeOf?(page: number): string;
   /** 발표할 때 건너뛰도록 숨긴 쪽 */
   readonly hidden?: ReadonlySet<number>;
   /** 문서를 살피는 동안 늘어날 수 있다. */
@@ -44,6 +48,10 @@ export interface Engine {
   onProgress?: (error?: unknown) => void;
   /** host 안에 한 쪽을 그린다. 돌려준 함수는 그 쪽이 쓰던 자원을 놓는다. */
   render(page: number, host: HTMLElement, scale: number): Promise<() => void>;
+  /** PDF 로 찍을 쪽을 host 안에 그린다. 화면에는 그림으로 그리는 형식에만 있다. 나머지는 render 를 쓴다. */
+  paint?(page: number, host: HTMLElement): Promise<void>;
+  /** 표시 제한을 모두 찾았을 때. 없으면 처음부터 다 적혀 있다. */
+  readonly checked?: Promise<void>;
   text(page: number): Promise<PageText>;
   /** 문서에 든 목차. 없으면 빈 목록이다. 모든 쪽이 정해진 뒤에 부른다. */
   outline(): Promise<Heading[]>;

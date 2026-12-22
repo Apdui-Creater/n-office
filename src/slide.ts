@@ -1,4 +1,4 @@
-import { stopsOf, type Move, type Position } from './deck.ts';
+import { beside, stopsOf, type Move, type Position } from './deck.ts';
 import { element } from './dom.ts';
 import type { Engine } from './engines/types.ts';
 
@@ -62,7 +62,7 @@ export class Slide {
     const { position, host } = this;
     if (!position || !host.clientWidth || !host.clientHeight) return;
     const { page } = position;
-    const wanted = (this.ahead ? [page, page + 1, page - 1] : [page]).filter((p) => this.engine.pages[p]);
+    const wanted = (this.ahead ? [page, beside(this.engine, page, 1), beside(this.engine, page, -1)] : [page]).filter((p): p is number => p !== undefined && !!this.engine.pages[p]);
     if (!wanted.includes(page)) return;
     if (this.layers.get(page)?.ready) this.reveal(page);
     for (const old of [...this.layers.keys()]) if (!wanted.includes(old) && old !== this.visible) this.drop(old);

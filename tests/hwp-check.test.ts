@@ -9,6 +9,7 @@ function fake(body: string[], cell: string[], pages: object[][]): CheckedDocumen
   const cellParagraph = (path: string) => cell[JSON.parse(path).at(-1).cellParaIndex];
   return {
     getPageTextLayout: (page) => JSON.stringify({ runs: pages[page] }),
+    getPageInfo: () => JSON.stringify({ width: 794, height: 1123 }),
     getParagraphCount: () => body.length,
     getParagraphLength: (_, i) => body[i].length,
     getTextRange: (_, i, from, count) => body[i].slice(from, from + count),
@@ -51,4 +52,9 @@ test('글이 포개진 것만 겹침으로 본다', () => {
   assert.equal(hasOverlap([run('위', 0), run('겹침', 5)]), true);
   assert.equal(hasOverlap([run('왼쪽', 0), { ...run('오른쪽', 0), x: 300 }]), false);
   assert.equal(hasOverlap([run('글', 0), run('  ', 0)]), false);
+});
+
+test('쪽 밖으로 나간 글이 있으면 알린다', () => {
+  const doc = fake(['제1조', '제2조'], [''], [[inBody(0, '제1조', 0)], [inBody(1, '제2조', 1200)]]);
+  assert.deepEqual(problems(doc, 2), [1]);
 });

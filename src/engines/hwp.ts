@@ -1,6 +1,7 @@
 import { damaged, locked } from '../errors.ts';
 import type { Heading } from '../outline.ts';
-import type { HwpReply, HwpRequest, HwpResult } from './hwp.worker.ts';
+import type { HwpReply, HwpRequest, HwpResult, Painted } from './hwp.worker.ts';
+import { placeSvg } from './hwp-print.ts';
 import { PieceText, type Piece } from './text.ts';
 import type { Engine, Limit, PageSize } from './types.ts';
 
@@ -15,6 +16,8 @@ export async function openHwp(data: ArrayBuffer, signal: AbortSignal): Promise<E
   const limits: Limit[] = [];
   let complete = false;
   let nextId = 0;
+  let endCheck: () => void;
+  const checked = new Promise<void>((done) => (endCheck = done));
 
   const call = (request: WithoutId<HwpRequest>, transfer: Transferable[] = []) =>
     new Promise<HwpResult>((resolve, reject) => {
@@ -24,6 +27,7 @@ export async function openHwp(data: ArrayBuffer, signal: AbortSignal): Promise<E
     });
 
   const failAll = (error: Error) => {
+    endCheck();
     for (const { reject } of pending.values()) reject(error);
     pending.clear();
     engine.onProgress?.(error);
@@ -43,6 +47,11 @@ export async function openHwp(data: ArrayBuffer, signal: AbortSignal): Promise<E
       canvas.getContext('bitmaprenderer')!.transferFromImageBitmap(bitmap);
       host.replaceChildren(canvas);
       return () => host.replaceChildren();
+    },
+    checked,
+    async paint(page, host) {
+      const { svg, letters } = (await call({ op: 'paint', page })) as Painted;
+      placeSvg(host, svg, page, letters);
     },
     text: async (page) => new PieceText((await call({ op: 'text', page })) as Piece[]),
     outline: async () => (await call({ op: 'outline' })) as Heading[],
@@ -69,6 +78,7 @@ export async function openHwp(data: ArrayBuffer, signal: AbortSignal): Promise<E
           detail: reply.missingFonts.join(', '),
         });
       }
+      endCheck();
       engine.onProgress?.();
     } else if (reply.kind === 'done') {
       pending.get(reply.id)?.resolve(reply.result);

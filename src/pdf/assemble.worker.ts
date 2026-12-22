@@ -1,3 +1,4 @@
+import type { Heading } from '../outline.ts';
 import type { Paper } from './paper.ts';
 import { photoPdf, withoutInfo, type PhotoPage } from './photos.ts';
 import { finish, type Finish } from './finish.ts';
@@ -13,6 +14,8 @@ export interface SourceFile {
   /** PDF 의 내용, 또는 한 쪽씩 만들 사진 */
   data: ArrayBuffer | PhotoPage[];
   paper: Paper;
+  /** 책갈피로 넣을 목차 */
+  headings?: Heading[];
 }
 
 export type Job = { open: SourceFile } | { make: PageRef[]; finish?: Finish };
@@ -23,9 +26,9 @@ const sources: Source[] = [];
 
 async function run(job: Job): Promise<Answer> {
   if ('open' in job) {
-    const { id, name, password, pages, data, paper } = job.open;
+    const { id, name, password, pages, data, paper, headings } = job.open;
     try {
-      sources[id] = await openSource(Array.isArray(data) ? await photoPdf(data, paper) : data, name, password);
+      sources[id] = await openSource(Array.isArray(data) ? await photoPdf(data, paper) : data, name, password, headings);
     } catch (error) {
       console.error(error);
       return { problem: `${name}: 손상됐거나 지원하지 않는 방식으로 만든 파일입니다` };

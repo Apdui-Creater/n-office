@@ -1,6 +1,7 @@
+import { JoinedEngine, openMember } from './bundle/joined.ts';
 import type { Position } from './deck.ts';
 import { openDocument } from './engines/index.ts';
-import { openLink, type FromAudience, type ToAudience } from './link.ts';
+import { openLink, type FromAudience, type Shown, type ToAudience } from './link.ts';
 import { windowLabel } from './platform.ts';
 import { AudienceStage } from './slide.ts';
 
@@ -11,11 +12,17 @@ const send = (message: FromAudience) => link.postMessage(message);
 let stage: AudienceStage | undefined;
 let position: Position | undefined;
 
-async function open(file: Blob, password: string): Promise<void> {
-  const engine = await openDocument(await file.arrayBuffer(), {
-    signal: new AbortController().signal,
-    askPassword: async () => password,
-  });
+const options = (password: string) => ({ signal: new AbortController().signal, askPassword: async () => password });
+
+async function engineOf(content: Shown) {
+  if ('file' in content) return openDocument(await content.file.arrayBuffer(), options(content.password));
+  const opened = [];
+  for (const { name, file, password, start } of content.members) opened.push({ name, start, engine: await openMember(file, options(password)) });
+  return new JoinedEngine(opened);
+}
+
+async function open(content: Shown): Promise<void> {
+  const engine = await engineOf(content);
   stage = new AudienceStage(host, engine, (move) => send({ kind: 'move', move }));
   stage.slide.onShown = (page) => send({ kind: 'shown', page });
   engine.onProgress = () => stage!.slide.pagesAdded();
@@ -27,7 +34,7 @@ link.onmessage = ({ data }: MessageEvent<ToAudience>) => {
     position = data.position;
     stage?.show(position);
   } else {
-    void open(data.file, data.password).catch((error) => {
+    void open(data.content).catch((error) => {
       console.error(error);
       send({ kind: 'failed' });
     });

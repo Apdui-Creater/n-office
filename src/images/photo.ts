@@ -3,7 +3,7 @@ import { element } from '../dom.ts';
 import type { Size } from './edit.ts';
 import { Tiff } from './tiff.ts';
 
-const MIME: Record<Exclude<ImageKind, 'tiff'>, string> = {
+export const MIME: Record<Exclude<ImageKind, 'tiff'>, string> = {
   jpg: 'image/jpeg',
   png: 'image/png',
   gif: 'image/gif',

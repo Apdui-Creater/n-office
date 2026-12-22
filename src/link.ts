@@ -1,9 +1,13 @@
+import type { Member } from './bundle/joined.ts';
 import type { Move, Position, Size } from './deck.ts';
+
+/** 발표할 문서 하나, 또는 이어서 발표할 묶음 */
+export type Shown = { file: Blob; password: string } | { members: Member[] };
 
 /** 발표하는 창이 청중 화면에 보내는 말 */
 export type ToAudience =
   /** 발표를 시작할 때의 문서. 그 뒤 원본이 바뀌어도 이 내용을 보여 준다. */
-  | { kind: 'document'; file: Blob; password: string }
+  | { kind: 'document'; content: Shown }
   | { kind: 'position'; position: Position };
 
 /** 청중 화면이 발표하는 창에 보내는 말 */

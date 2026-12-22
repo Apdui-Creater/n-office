@@ -118,25 +118,35 @@ export function depthOf(content: string): { least: number; last: number } {
   return { least: Math.abs(least), last: depth - least };
 }
 
+const partsOf = (page: PDFPage) => {
+  const contents = page.node.Contents();
+  if (!contents) return [];
+  return contents instanceof PDFArray ? contents.asArray() : [page.node.get(PDFName.of('Contents'))!];
+};
+
+/** 쪽을 그리는 명령. 읽지 못하면 던진다. */
+export function contentOf(page: PDFPage): string {
+  let text = '';
+  for (const part of partsOf(page)) {
+    const stream = page.doc.context.lookup(part);
+    if (stream instanceof PDFRawStream) text += `${new TextDecoder('latin1').decode(decodePDFRawStream(stream).decode())}\n`;
+  }
+  return text;
+}
+
 /** 상태를 되돌리지 않고 끝난 쪽에서는 새로 얹는 것의 크기와 자리가 틀어진다. 모자란 만큼 채운다. */
 function balance(page: PDFPage): void {
   const { context } = page.doc;
-  const contents = page.node.Contents();
-  if (!contents) return;
-  const parts = contents instanceof PDFArray ? contents.asArray() : [page.node.get(PDFName.of('Contents'))!];
-  let text = '';
+  let text;
   try {
-    for (const part of parts) {
-      const stream = context.lookup(part);
-      if (stream instanceof PDFRawStream) text += `${new TextDecoder('latin1').decode(decodePDFRawStream(stream).decode())}\n`;
-    }
+    text = contentOf(page);
   } catch {
     return; // 읽지 못하는 내용은 화면에도 나오지 않는다
   }
   const { least, last } = depthOf(text);
   if (!least && !last) return;
   const more = (mark: string, count: number) => (count ? [context.register(context.stream(`\n${mark.repeat(count)}`))] : []);
-  page.node.set(PDFName.of('Contents'), context.obj([...more('q ', least), ...parts, ...more('Q ', last)]));
+  page.node.set(PDFName.of('Contents'), context.obj([...more('q ', least), ...partsOf(page), ...more('Q ', last)]));
 }
 
 /** 앞 내용이 바꿔 둔 상태에 흔들리지 않도록 그 내용은 pdf-lib 가 따로 감싼다. */

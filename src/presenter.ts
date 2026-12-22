@@ -1,7 +1,7 @@
 import type { Deck, Move } from './deck.ts';
 import { button, element } from './dom.ts';
 import type { Engine } from './engines/types.ts';
-import type { Notebook } from './notebook.ts';
+import type { Notes } from './notebook.ts';
 import { prefs, stepSize } from './prefs.ts';
 import { Slide } from './slide.ts';
 import { bindNote } from './notes-pane.ts';
@@ -66,7 +66,7 @@ export class PresenterView {
   /** 청중 화면의 상태. 청중 화면이 없으면 undefined */
   audience: { shown: number | undefined; failed: boolean } | undefined;
 
-  constructor(host: HTMLElement, engine: Engine, deck: Deck, notebook: Notebook, { go, swap, toggleFit }: PresenterActions) {
+  constructor(host: HTMLElement, engine: Engine, deck: Deck, notebook: Notes, { go, swap, toggleFit }: PresenterActions) {
     this.host = host;
     this.deck = deck;
     this.engine = engine;
@@ -146,13 +146,13 @@ export class PresenterView {
 
     const total = `${engine.pages.length}${engine.complete ? '' : '…'}`;
     const within = deck.stops > 1 ? ` · 쪽 안 ${stop + 1}/${deck.stops}` : '';
-    this.place.textContent = `${page + 1} / ${total}쪽${within}`;
+    this.place.textContent = [engine.placeOf?.(page), `${page + 1} / ${total}쪽${within}`].filter(Boolean).join(' · ');
     this.fitButton.textContent = fit === 'page' ? '폭 맞춤' : '쪽 맞춤';
     this.swapButton.hidden = !this.audience;
     this.covers.black.ariaPressed = String(cover === 'black');
     this.covers.white.ariaPressed = String(cover === 'white');
     this.nextTitle.textContent =
-      next !== undefined ? `다음 ${next + 1}쪽` : ended ? '끝 화면을 보여 주는 중' : engine.complete ? '마지막 쪽' : '다음 쪽을 불러오는 중';
+      next !== undefined ? `다음 ${engine.placeOf?.(next) ?? `${next + 1}쪽`}` : ended ? '끝 화면을 보여 주는 중' : engine.complete ? '마지막 쪽' : '다음 쪽을 불러오는 중';
     this.report();
   }
 

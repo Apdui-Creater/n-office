@@ -17,6 +17,15 @@ const EXPECTED: Record<string, number> = {
   'elements.pdf': 6,
 };
 
+/** 묶음에 담을 파일과 발표를 시작할 쪽(0부터) */
+const BUNDLE: Record<string, { from: string; start: number }> = {
+  '한글.hwp': { from: 'elements.hwp', start: 0 },
+  '발표.pptx': { from: 'elements.pptx', start: 1 },
+  '사진.jpg': { from: 'photos/1.jpg', start: 0 },
+  '워드.docx': { from: 'elements.docx', start: 0 },
+  '별첨.pdf': { from: 'elements.pdf', start: 0 },
+};
+
 const exe = join(process.env.LOCALAPPDATA!, 'N-Vkit', 'n-vkit.exe');
 const files = Object.keys(EXPECTED).map((name) => resolve('tests/fixtures', name));
 const run = (args: string[]) => spawn(exe, args, { stdio: 'inherit' });
@@ -235,6 +244,75 @@ async function pdfTools(): Promise<void> {
   await evaluate(target, `document.querySelector('#pdf-tools .tool-back').click()`);
   await sleep(500);
   check((await evaluate<string>(target, `document.getElementById('page').value`)) === '3', 'PDF 도구를 닫으면 보던 쪽으로 돌아옴');
+}
+
+/** 형식이 다른 파일을 묶어 한 PDF 로 만들고, 이어서 보고, 두 화면으로 발표한다. */
+async function bundle(start: Target, folder: string): Promise<void> {
+  const names = Object.keys(BUNDLE);
+  const originals = names.map((name) => readFileSync(join(folder, name)));
+  const text = (selector: string) => evaluate<string>(start, `document.querySelector('${selector}').textContent`);
+  const saved = (what: string) => until(what, async () => (await text('#pdf-tools .tool-result')).includes('저장했습니다') || undefined);
+  await evaluate(start, `document.querySelector('#bundle-cards .tool-card').click()`);
+  await until('묶음 열기', async () => (await evaluate<number>(start, `document.querySelectorAll('.bundle-card').length`)) === names.length || undefined);
+  await shoot(start, 'bundle');
+
+  await press(start, '한 PDF로 묶기');
+  await until('PDF로 바꾸기', async () => (await text('#pdf-tools .tool-caption')) === '20쪽 저장합니다.' || undefined);
+  await evaluate(start, `document.querySelector('#pdf-tools .tool-save').click()`);
+  await saved('묶은 PDF 저장');
+  const merged = await textOf(join(folder, '한글_합치기.pdf'));
+  check(merged.length === 20 && merged[5].includes('발표 자료 시험'), '한글, PPT, 사진, Word, PDF를 한 PDF로', merged.length);
+  await press(start, '문서를 PDF로');
+  await shoot(start, 'to-pdf');
+  await evaluate(start, `document.querySelector('#pdf-tools .tool-result').textContent = ''; document.querySelector('#pdf-tools .tool-save').click()`);
+  await saved('문서마다 PDF 저장');
+  for (const [name, count] of Object.entries({ 한글: 5, 발표: 2, 워드: 6 })) {
+    const file = join(folder, `${name}.pdf`);
+    const pages = await textOf(file);
+    check(pages.length === count && pages.join('').includes('시험'), '문서를 PDF로', name, pages.length, `${statSync(file).size}바이트`);
+    cpSync(file, join('smoke-out', `${name}.pdf`));
+  }
+  // 굵은 글자는 테두리를 덧그려 나타내므로, 그대로 두면 글이 두 번씩 들어간다.
+  const [first] = await textOf(join(folder, '한글.pdf'));
+  check(!/(.)\1(.)\2(.)\3/u.test(first.replace(/[\s.\-·]/g, '')), '굵은 글자가 겹쳐 들어가지 않음', first.slice(0, 80));
+  await evaluate(start, `document.querySelector('#pdf-tools .tool-back').click()`);
+
+  // 발표.pptx 는 다른 창에 먼저 열어, 노트를 두 곳에서 고치지 못하는지 본다.
+  run([join(folder, '발표.pptx')]);
+  const other = await windowOf('발표.pptx ');
+  await until('문서 열기', async () => (await evaluate<boolean>(other, `document.body.dataset.state === 'complete' && !document.querySelector('#notes textarea').disabled`)) || undefined);
+  await press(start, '이어서 보기');
+  await until('이어서 보기', async () => (await evaluate<string>(start, 'document.body.dataset.state')) === 'complete' || undefined);
+  check((await text('#page-count')) === '20', '묶음을 이어서 보기', await text('#status b'));
+  const go = (page: number) => evaluate(start, `document.getElementById('page').value = '${page}'; document.getElementById('page').dispatchEvent(new Event('change'))`);
+  await evaluate(start, `document.getElementById('notes').hidden && document.getElementById('notes-toggle').click()`);
+  await go(6);
+  await until('잠긴 노트', async () => (await evaluate<string>(start, `document.querySelector('#notes textarea').placeholder`)).includes('다른 창') || undefined);
+  await go(5);
+  await until('노트 칸', async () => (await evaluate<boolean>(start, `!document.querySelector('#notes textarea').disabled`)) || undefined);
+  check(true, '다른 창에 열린 문서의 노트만 잠금');
+  await shoot(start, 'bundle-view');
+
+  await pretendTwoScreens(start);
+  await evaluate(start, `document.getElementById('show-start').click()`);
+  await until('발표 시작 창', async () => (await evaluate<boolean>(start, `!!document.querySelector('.screen-map .chosen')`)) || undefined);
+  await press(start, '지금 쪽부터 (5쪽)');
+  const audience = await windowOf('N-Vkit 청중 화면');
+  const shown = () => evaluate<string>(audience, `[...document.querySelectorAll('.sheet')].filter((s) => s.style.visibility === 'visible').map((s) => s.textContent || 'canvas').join()`);
+  await until('청중 화면의 한글', async () => (await shown()) === 'canvas' || undefined);
+  check((await text('.presenter h3')).includes('발표.pptx 2쪽'), '다음 문서를 시작 쪽부터 미리 보여 줌', await text('.presenter h3'));
+  await shoot(start, 'bundle-presenter');
+  await evaluate(audience, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', code: 'PageDown' }))`);
+  await until('청중 화면의 다음 문서', async () => (await shown()).includes('표와 차트') || undefined);
+  check(true, '발표가 다음 문서로 이어짐');
+  await press(start, '발표 끝내기');
+  await until('청중 화면 닫힘', async () => ((await targets()).some((t) => t.title.includes('청중')) ? undefined : true));
+  check(names.every((name, i) => readFileSync(join(folder, name)).equals(originals[i])), '묶음의 원본은 그대로임');
+
+  await evaluate(start, `document.getElementById('bundle-edit').click()`);
+  await until('묶음 고치기', async () => (await evaluate<number>(start, `document.querySelectorAll('.bundle-card').length`)) === names.length || undefined);
+  await evaluate(start, `document.querySelector('#bundle .tool-back').click()`);
+  await until('시작 화면', async () => (await evaluate<boolean>(start, `!document.getElementById('start').hidden`)) || undefined);
 }
 
 /** 사진을 넘겨 보고, 도구로 새 파일을 만든다. 원본이 그대로인지도 본다. */
@@ -519,6 +597,11 @@ try {
   app.kill();
   await until('프로그램 종료', async () => ((await targets()).length ? undefined : true));
   await sleep(2000);
+  // 파일을 고르는 창은 자동으로 누를 수 없어, 저장해 둔 묶음을 미리 만들어 둔다.
+  const bundled = mkdtempSync(join(tmpdir(), 'bundle-'));
+  for (const [name, { from }] of Object.entries(BUNDLE)) cpSync(join('tests/fixtures', from), join(bundled, name));
+  const members = Object.entries(BUNDLE).map(([name, { start }]) => ({ path: join(bundled, name), start }));
+  writeFileSync(join(process.env.LOCALAPPDATA!, 'kr.n-office.viewer', 'bundles.json'), JSON.stringify([{ id: 1, name: '회의', files: members }]));
   app = run([]);
   const empty = await windowOf('N-Vkit');
   await until('시작 화면', async () => (await evaluate<boolean>(empty, `!!document.querySelector('.library-bar')`)) || undefined);
@@ -533,6 +616,7 @@ try {
   check(revived !== '지울 노트' && revived !== NOTE, '모두 지운 뒤 노트가 되살아나지 않음', revived);
   await photos();
   await pdfTools();
+  await bundle(empty, bundled);
   // 덮어 설치와 제거 시험에 쓸 노트를 남긴다.
   await evaluate(
     reopened,

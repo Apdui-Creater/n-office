@@ -77,7 +77,7 @@ export class SummaryPane {
     const { text, page, article, exception } = sentence;
     const item = button('', () => void this.go(sentence, item), { className: 'side-item found' });
     item.append(
-      element('span', { className: 'side-page' }, `${page + 1}쪽${article ? ` · ${article}` : ''}`),
+      element('span', { className: 'side-page' }, `${this.content.placeOf(page)}${article ? ` · ${article}` : ''}`),
       element('span', {}, text),
       ...(exception ? [element('span', { className: 'exception' }, `예외: ${exception}`)] : []),
     );

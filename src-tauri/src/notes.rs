@@ -55,6 +55,26 @@ pub struct Loaded {
     cleared: u64,
 }
 
+/// 문서마다 노트를 고칠 수 있는 창. 묶음에 든 문서는 다른 창에도 열려 있을 수 있어, 먼저 연 창만 고치게 한다.
+#[derive(Default)]
+pub struct Writers(Mutex<HashMap<PathBuf, String>>);
+
+impl Writers {
+    /// 다른 창이 고치고 있으면 false
+    pub fn claim(&self, path: &Path, label: &str) -> bool {
+        self.0.lock().unwrap().entry(path.to_owned()).or_insert_with(|| label.to_owned()) == label
+    }
+
+    pub fn taken(&self, path: &Path) -> bool {
+        self.0.lock().unwrap().contains_key(path)
+    }
+
+    /// 창이 `keep` 말고는 더 고치지 않는다.
+    pub fn release(&self, label: &str, keep: Option<&Path>) {
+        self.0.lock().unwrap().retain(|path, owner| owner != label || Some(path.as_path()) == keep);
+    }
+}
+
 impl Notes {
     pub fn new(folder: PathBuf) -> Self {
         Self { folder, state: Mutex::default() }
@@ -206,6 +226,18 @@ mod tests {
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).unwrap();
         folder
+    }
+
+    #[test]
+    fn only_one_window_writes_notes() {
+        let writers = Writers::default();
+        let (a, b) = (Path::new("a"), Path::new("b"));
+        assert!(writers.claim(a, "doc-0") && writers.claim(a, "doc-0") && writers.claim(b, "doc-0"));
+        assert!(!writers.claim(a, "doc-1"));
+        writers.release("doc-1", None);
+        writers.release("doc-0", Some(b));
+        assert!(writers.claim(a, "doc-1"));
+        assert!(!writers.claim(b, "doc-1") && writers.taken(b));
     }
 
     #[test]

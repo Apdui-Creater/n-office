@@ -35,6 +35,11 @@ export class Content {
     return !this.unread.length && this.pages.every((page) => !page.text);
   }
 
+  /** 결과가 어디에 있는지 적는 말 */
+  placeOf(page: number): string {
+    return this.engine.placeOf?.(page) ?? `${page + 1}쪽`;
+  }
+
   textOf(page: number): Promise<PageText> {
     const known = this.texts[page];
     return known ? Promise.resolve(known) : this.engine.text(page);

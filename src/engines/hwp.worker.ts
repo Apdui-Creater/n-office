@@ -2,16 +2,23 @@ import init, { HwpDocument } from '@rhwp/core';
 import wasmUrl from '@rhwp/core/rhwp_bg.wasm?url';
 import type { Heading } from '../outline.ts';
 import { HwpCheck } from './hwp-check.ts';
+import { hasEquation, type Letter } from './hwp-print.ts';
 import { piecesOf } from './hwp-text.ts';
 import type { Piece } from './text.ts';
 
 export type HwpRequest =
   | { id: number; op: 'open'; data: ArrayBuffer }
   | { id: number; op: 'render'; page: number; scale: number }
+  | { id: number; op: 'paint'; page: number }
   | { id: number; op: 'text'; page: number }
   | { id: number; op: 'outline' };
 
-export type HwpResult = ImageBitmap | Piece[] | Heading[] | undefined;
+export interface Painted {
+  svg: string;
+  letters: Letter[];
+}
+
+export type HwpResult = ImageBitmap | Painted | Piece[] | Heading[] | undefined;
 
 export type HwpReply =
   | { kind: 'pages'; sizes: { width: number; height: number }[]; complete: boolean }
@@ -94,9 +101,28 @@ function check(): void {
       else post({ kind: 'checked', problems: work.finish(), missingFonts: missingFonts(work.fonts) });
     } catch (error) {
       console.error(error);
+      post({ kind: 'checked', problems: [], missingFonts: [] });
     }
   };
   step();
+}
+
+/** 화면에 그리면서 쓴 글자를 적어 둔다. */
+function lettersOn(page: number): Letter[] {
+  const letters: Letter[] = [];
+  const pen = OffscreenCanvasRenderingContext2D.prototype;
+  const { fillText } = pen;
+  pen.fillText = function (text, x, y, ...rest) {
+    const at = this.getTransform().transformPoint({ x, y });
+    letters.push({ text, font: this.font, x: at.x, y: at.y });
+    fillText.call(this, text, x, y, ...rest);
+  };
+  try {
+    doc!.renderViewportPageToCanvas(page, canvas, 1);
+  } finally {
+    pen.fillText = fillText;
+  }
+  return letters;
 }
 
 self.onmessage = async ({ data: request }: MessageEvent<HwpRequest>) => {
@@ -113,6 +139,9 @@ self.onmessage = async ({ data: request }: MessageEvent<HwpRequest>) => {
       doc!.renderViewportPageToCanvas(request.page, canvas, request.scale);
       const bitmap = canvas.transferToImageBitmap();
       post({ kind: 'done', id: request.id, result: bitmap }, [bitmap]);
+    } else if (request.op === 'paint') {
+      const svg = doc!.renderPageSvg(request.page);
+      post({ kind: 'done', id: request.id, result: { svg, letters: hasEquation(svg) ? lettersOn(request.page) : [] } });
     } else if (request.op === 'text') {
       post({ kind: 'done', id: request.id, result: piecesOf(doc!.getPageTextLayout(request.page)) });
     } else {

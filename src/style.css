@@ -56,9 +56,9 @@ input, select { border: 1px solid var(--line); border-radius: 8px; color: inheri
 #start .lead { margin: 12px 0 0; font-size: 16px; }
 #areas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; width: min(960px, 100%); margin-top: 28px; text-align: left; }
 .area-card { display: flex; flex-direction: column; align-items: flex-start; padding: 22px 24px; border-radius: 16px; background: #fff; box-shadow: var(--shadow); }
-#tasks { width: min(960px, 100%); margin-top: 16px; text-align: left; }
+#tasks, #bundles { width: min(960px, 100%); margin-top: 16px; text-align: left; }
 #tasks[hidden] { display: none; }
-#tasks small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
+:is(#tasks, #bundles) small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
 .area-card h2 { margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -0.02em; }
 #start .area-card p { margin: 6px 0 16px; line-height: 1.5; }
 #start .area-card .hint { margin: 12px 0 0; font-size: 12px; }
@@ -171,7 +171,7 @@ dialog .buttons { justify-content: flex-end; margin-top: 18px; }
 .cover.white { background: #fff; }
 .slide { overflow: hidden; background: #000; }
 .slide .sheet { position: absolute; left: 0; right: 0; margin: 0 auto; background: #fff; overflow: hidden; }
-.sheet > div, .sheet canvas { display: block; width: 100%; height: 100%; }
+.sheet > div, .sheet canvas, .photo-page { display: block; width: 100%; height: 100%; }
 .presenter { display: flex; flex-direction: column; background: #1b2028 !important; color: #e6eaf0; }
 .presenter header, .presenter footer { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 16px; }
 .presenter button { background: #2c3440; border-color: #454f5e; color: inherit; }
@@ -281,6 +281,7 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 .tool-name { padding: 8px 28px 8px 10px; }
 .tool-files li > button:first-child { display: block; width: 100%; padding: 8px 28px 8px 10px; border: 0; background: none; text-align: left; }
 .tool-files :is(b, span) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool-files .recent-place { white-space: normal; }
 .tool-files span { margin-top: 3px; }
 .tool-files .done { color: var(--accent); }
 .tool-files .failed { color: #a02020; white-space: normal; }
@@ -324,8 +325,10 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 .tool-result.failed { color: #a02020; }
 .tool-options button:disabled { opacity: 0.45; cursor: default; }
 .tool-middle > .tool-empty { margin: auto; }
-#renamer .tool-body { grid-template-columns: minmax(0, 1fr) 300px; }
-#renamer header .buttons { margin-left: auto; }
+#bundle header input { padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px; font: inherit; flex: 0 1 320px; min-width: 120px; font-weight: 700; }
+#bundle .tool-save:not(.primary) { background: #fff; }
+#renamer .tool-body, #bundle .tool-body { grid-template-columns: minmax(0, 1fr) 300px; }
+#renamer header .buttons, #bundle header .buttons { margin-left: auto; }
 .rename-list { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 0; list-style: none; border-radius: 12px; background: #fff; box-shadow: var(--shadow); }
 .rename-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) 20px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .rename-list span { overflow-wrap: anywhere; }
@@ -353,6 +356,12 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 .card-tool .icon { width: 16px; height: 16px; }
 .dragging .card-tools { display: none; }
 .drop-line { position: absolute; width: 4px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+.bundle-card { gap: 6px; padding-top: 16px; cursor: grab; }
+.bundle-order { position: absolute; top: 8px; left: 10px; font-weight: 800; color: var(--accent); }
+.bundle-card .file-icon { pointer-events: none; }
+.bundle-card .failed { color: #a02020; }
+.bundle-start { display: flex; align-items: center; gap: 6px; padding: 0; box-shadow: none; font-size: 12px; color: var(--muted); cursor: default; }
+.bundle-start input { width: 48px; padding: 4px 6px; box-shadow: none; text-align: center; }
 .card.unused { opacity: 0.4; }
 .compare { width: min(940px, 94vw); max-width: none; height: 92vh; padding: 0; border: 0; border-radius: 14px; }
 .compare[open] { display: flex; flex-direction: column; }
@@ -374,9 +383,19 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 .grouped .card { opacity: 0.4; }
 .grouped .card[data-group] { opacity: 1; border-top: 5px solid var(--accent); }
 .grouped .card[data-group='1'] { border-top-color: #e58a1f; }
+.ask p { white-space: pre-line; overflow-wrap: anywhere; }
 .ask input { width: 100%; margin-top: 14px; padding: 8px 10px; font: inherit; }
 @media (max-width: 860px) {
   .tool-body { display: block; overflow: auto; }
   .tool-body > .tool-middle { height: 340px; }
   .tool-files { max-height: 160px; }
+}
+/* PDF 로 찍을 쪽. 화면 밖에 두되 그려지게는 해야 그림과 글꼴을 읽는다. */
+#print { position: absolute; top: 0; left: -200000px; }
+#print > div { position: relative; overflow: hidden; margin: 0; box-shadow: none; break-after: page; }
+@media print {
+  html, body { display: block; height: auto; overflow: visible; background: #fff; }
+  body > :not(#print) { display: none !important; }
+  #print { position: static; print-color-adjust: exact; }
+  #print > :last-child { break-after: auto; }
 }

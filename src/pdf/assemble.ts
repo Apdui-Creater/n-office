@@ -2,6 +2,8 @@ import {
   decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFHexString, PDFInvalidObject, PDFName, PDFNull, PDFNumber, PDFPageLeaf, PDFRawStream, PDFRef, PDFStream, PDFString,
   type PDFContext, type PDFObject,
 } from '@cantoo/pdf-lib';
+import { silenceEdges } from './edges.ts';
+import type { Heading } from '../outline.ts';
 
 /** 새 PDF 에 넣을 쪽 하나 */
 export interface PageRef {
@@ -28,8 +30,13 @@ const NAMED = ['XObject', 'Font', 'ExtGState', 'ColorSpace', 'Pattern', 'Shading
 /** 이름을 적지 않아도 쓰이는 색 */
 const DEFAULTS = ['DefaultGray', 'DefaultRGB', 'DefaultCMYK'].map(N);
 
-export async function openSource(data: ArrayBuffer, name: string, password: string): Promise<Source> {
+/** headings 는 다른 형식에서 바꾼 PDF 에 책갈피로 넣을 목차이다. */
+export async function openSource(data: ArrayBuffer, name: string, password: string, headings?: readonly Heading[]): Promise<Source> {
   const doc = await PDFDocument.load(data, { password, updateMetadata: false, throwOnInvalidObject: false, parseSpeed: Infinity });
+  if (headings) {
+    writeBookmarks(doc, nested(doc, headings));
+    silenceEdges(doc);
+  }
   return { doc, name };
 }
 
@@ -100,6 +107,7 @@ class Part {
   private waiting: PDFRef[] = [];
   private names: Map<string, PDFObject> | undefined;
   private widgets = new Set<PDFRef>();
+  private found = new Map<PDFRawStream, Set<PDFName> | null>();
 
   constructor(source: Source, to: PDFContext, indices: number[]) {
     this.source = source;
@@ -184,14 +192,8 @@ class Part {
         continue;
       }
       if (!(content instanceof PDFRawStream)) return false;
-      let text: string;
-      try {
-        text = new TextDecoder('latin1').decode(decodePDFRawStream(content).decode());
-      } catch {
-        return false;
-      }
-      const found = new Set<PDFName>();
-      for (const [, name] of text.matchAll(/\/([^\0\s()<>[\]{}/%]+)/g)) found.add(N(name));
+      const found = this.namesIn(content);
+      if (!found) return false;
       for (const name of found) names.add(name);
       for (const kind of ['XObject', 'Pattern', 'Font', 'ExtGState']) {
         const items = resources.lookup(N(kind));
@@ -204,6 +206,21 @@ class Part {
       }
     }
     return true;
+  }
+
+  /** 여러 쪽이 함께 쓰는 글꼴의 글자 모양을 쪽마다 다시 풀지 않도록 적어 둔다. 읽지 못하면 null */
+  private namesIn(content: PDFRawStream): Set<PDFName> | null {
+    let found = this.found.get(content);
+    if (found === undefined) {
+      try {
+        const text = new TextDecoder('latin1').decode(decodePDFRawStream(content).decode());
+        found = new Set([...text.matchAll(/\/([^\0\s()<>[\]{}/%]+)/g)].map(([, name]) => N(name)));
+      } catch {
+        found = null;
+      }
+      this.found.set(content, found);
+    }
+    return found;
   }
 
   /** 문서 안의 링크는 새 파일에서도 같은 쪽을 가리키게 한다. 그 쪽을 뺐으면 링크도 뺀다. */
@@ -485,6 +502,21 @@ function append(to: PDFDict, from: PDFDict, key: string): void {
   if (!(more instanceof PDFArray)) return;
   if (list instanceof PDFArray) for (const entry of more.asArray()) list.push(entry);
   else to.set(N(key), more);
+}
+
+/** 차례로 적힌 제목을 수준에 따라 안쪽으로 넣는다. */
+function nested(doc: PDFDocument, headings: readonly Heading[]): Bookmark[] {
+  const top: Bookmark[] = [];
+  const path: { level: number; children: Bookmark[] }[] = [];
+  const pages = headings.length ? doc.getPages() : [];
+  for (const { title, level, page } of headings) {
+    if (!pages[page]) continue;
+    while (path.length && path[path.length - 1].level >= level) path.pop();
+    const made: Bookmark = { title: PDFHexString.fromText(title), dest: doc.context.obj([pages[page].ref, 'Fit']), open: level < 1, children: [] };
+    (path[path.length - 1]?.children ?? top).push(made);
+    path.push({ level, children: made.children });
+  }
+  return top;
 }
 
 function writeBookmarks(target: PDFDocument, bookmarks: Bookmark[]): void {

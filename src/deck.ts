@@ -32,6 +32,16 @@ export function stopsOf(page: PageSize, screen: Size, fit: ShowFit): number[] {
 
 type Pages = Pick<Engine, 'pages' | 'complete' | 'hidden'>;
 
+/** 숨긴 쪽을 건너뛴 앞이나 뒤 쪽 */
+export function beside({ pages, hidden }: Pick<Engine, 'pages' | 'hidden'>, page: number, by: 1 | -1): number | undefined {
+  page += by;
+  while (hidden?.has(page)) page += by;
+  return page >= 0 && page < pages.length ? page : undefined;
+}
+
+/** 발표를 처음부터 할 때의 쪽. 모두 숨겼으면 맨 앞이다. */
+export const firstPage = (engine: Pick<Engine, 'pages' | 'hidden'>): number => beside(engine, -1, 1) ?? 0;
+
 /** 발표의 자리를 옮기는 규칙 */
 export class Deck {
   position: Position;
@@ -52,13 +62,13 @@ export class Deck {
 
   /** 넘기면 나올 쪽. 마지막이면 undefined */
   get nextPage(): number | undefined {
-    return this.beside(1);
+    return beside(this.engine, this.position.page, 1);
   }
 
   next(): void {
     const { stop, ended } = this.position;
     if (ended) return;
-    const page = this.beside(1);
+    const page = this.nextPage;
     if (stop + 1 < this.stops) this.change({ stop: stop + 1 });
     else if (page !== undefined) this.change({ page, stop: 0 });
     else if (this.engine.complete) this.change({ ended: true });
@@ -66,7 +76,7 @@ export class Deck {
 
   previous(): void {
     const { stop, ended } = this.position;
-    const page = this.beside(-1);
+    const page = beside(this.engine, this.position.page, -1);
     if (ended) this.change({ ended: false });
     else if (stop > 0) this.change({ stop: stop - 1 });
     else if (page !== undefined) this.change({ page, stop: this.stopsAt(page) - 1 });
@@ -76,8 +86,12 @@ export class Deck {
     this.change({ page: Math.min(this.engine.pages.length - 1, Math.max(0, page)), stop: 0, ended: false });
   }
 
+  goToFirst(): void {
+    this.goTo(firstPage(this.engine));
+  }
+
   goToEnd(): void {
-    this.goTo(this.engine.pages.length - 1);
+    this.goTo(beside(this.engine, this.engine.pages.length, -1) ?? this.engine.pages.length - 1);
   }
 
   setFit(fit: ShowFit): void {
@@ -97,13 +111,6 @@ export class Deck {
 
   toggleCover(cover: 'black' | 'white'): void {
     this.change({ cover: this.position.cover === cover ? null : cover });
-  }
-
-  /** 숨긴 쪽을 건너뛴 앞이나 뒤 쪽 */
-  private beside(by: 1 | -1): number | undefined {
-    let page = this.position.page + by;
-    while (this.engine.hidden?.has(page)) page += by;
-    return page >= 0 && page < this.engine.pages.length ? page : undefined;
   }
 
   private stopsAt(page: number): number {
@@ -161,7 +168,7 @@ export function move(deck: Deck, to: Exclude<Move, 'end'>): void {
   if (typeof to === 'object') deck.goTo(to.page);
   else if (to === 'next') deck.next();
   else if (to === 'previous') deck.previous();
-  else if (to === 'first') deck.goTo(0);
+  else if (to === 'first') deck.goToFirst();
   else if (to === 'last') deck.goToEnd();
   else deck.toggleCover(to);
 }

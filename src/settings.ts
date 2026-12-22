@@ -4,7 +4,7 @@ import { removeDrafts } from './notebook.ts';
 import { clearRecords, enableIndex, indexStatus, type RecordKind } from './platform.ts';
 import { applyListSize, prefs, resetPrefs, savePrefs, type Prefs } from './prefs.ts';
 
-const RECORDS: Record<RecordKind, string> = { recent: '최근 문서 목록', notes: '발표노트', index: '모아 둔 글' };
+const RECORDS: Record<RecordKind, string> = { recent: '최근 문서 목록', notes: '발표노트', bundles: '문서 묶음', index: '모아 둔 글' };
 
 type Choices<T> = [value: T, label: string][];
 
@@ -95,7 +95,7 @@ async function draw(dialog: HTMLElement, close: () => void): Promise<void> {
       button('노트까지 모든 기록 지우기', async () => {
         const answer = await ask(
           '기록을 모두 지울까요?',
-          '모든 문서의 발표노트, 최근 문서 목록, 모아 둔 글을 지웁니다. 되돌릴 수 없습니다. 원본 문서와 환경 설정은 그대로 남습니다.',
+          '모든 문서의 발표노트, 최근 문서 목록, 저장한 문서 묶음, 모아 둔 글을 지웁니다. 되돌릴 수 없습니다. 원본 문서와 환경 설정은 그대로 남습니다.',
           '취소',
           '모두 지우기',
         );

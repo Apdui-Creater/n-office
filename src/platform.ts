@@ -56,15 +56,18 @@ export const removeRecent = (path: string): Promise<void> => invoke('remove_rece
 
 export const clearRecent = (): Promise<void> => invoke('clear_recent');
 
-/** 화면이 읽은 내용의 고유값으로 이 문서의 노트를 찾는다. 저장한 모양은 notebook.ts 가 정한다. */
-export const loadNotes = async (hash: string): Promise<{ notes: unknown; cleared: number }> =>
-  isTauri() ? invoke('load_notes', { hash }) : { notes: null, cleared: 0 };
+/**
+ * 화면이 읽은 내용의 고유값으로 이 문서의 노트를 찾는다. 저장한 모양은 notebook.ts 가 정한다.
+ * `file` 은 묶음에 담은 파일의 번호이다. locked 면 다른 창에서 고치고 있어 저장할 수 없다.
+ */
+export const loadNotes = async (hash: string, file?: number): Promise<{ notes: unknown; cleared: number; locked: boolean }> =>
+  isTauri() ? invoke('load_notes', { hash, file }) : { notes: null, cleared: 0, locked: false };
 
 /** cleared 는 불러올 때 받은 값. 그 뒤에 모든 기록을 지웠으면 저장하지 않고 false 를 준다. */
-export const saveNotes = async (hash: string, notes: unknown, cleared: number): Promise<boolean> =>
-  isTauri() ? invoke('save_notes', { hash, notes, cleared }) : true;
+export const saveNotes = async (hash: string, notes: unknown, cleared: number, file?: number): Promise<boolean> =>
+  isTauri() ? invoke('save_notes', { hash, notes, cleared, file }) : true;
 
-export const removeNotes = async (): Promise<void> => (isTauri() ? invoke('remove_notes') : undefined);
+export const removeNotes = async (file?: number): Promise<void> => (isTauri() ? invoke('remove_notes', { file }) : undefined);
 
 /** 저장할 곳을 묻는다. 취소하면 false */
 export const exportNotes = (name: string, text: string): Promise<boolean> => invoke('export_notes', { name, text });
@@ -204,9 +207,9 @@ export function onJump(callback: () => void): void {
   if (isTauri()) void getCurrentWindow().listen('jump', callback);
 }
 
-export type RecordKind = 'recent' | 'notes' | 'index';
+export type RecordKind = 'recent' | 'notes' | 'bundles' | 'index';
 
-/** 최근 문서, 노트, 색인을 모두 지우고, 지우지 못한 것을 돌려준다. */
+/** 최근 문서, 노트, 묶음, 색인을 모두 지우고, 지우지 못한 것을 돌려준다. */
 export const clearRecords = async (): Promise<RecordKind[]> => (isTauri() ? invoke('clear_records') : []);
 
 export const dataFolder = async (): Promise<string> => (isTauri() ? invoke('data_folder') : '');
@@ -246,6 +249,8 @@ export const pickImages = (folder: boolean): Promise<void> => invoke('pick_image
 export const removeImage = (id: number): Promise<void> => invoke('remove_image', { id });
 /** `same` 이면 마지막으로 읽어 간 뒤에 내용이 바뀐 파일은 CHANGED 를 던진다. 미리 본 것과 다른 것을 저장하지 않게 한다. */
 export const readImage = (id: number, same = false): Promise<ArrayBuffer> => invoke('read_image', { id, same });
+/** 이 창에 인쇄용으로 늘어놓은 쪽을 PDF 로 만든다. */
+export const printPage = (): Promise<ArrayBuffer> => invoke('print_page');
 export const CHANGED = 'changed';
 /** 고른 폴더. 고른 적이 없으면 null 이고 원본과 같은 폴더에 저장한다. */
 export const chooseOutput = (): Promise<string | null> => invoke('choose_output');
@@ -259,6 +264,29 @@ export const MANY = 5;
 /** 새 폴더를 만들어, 끝낼 때까지 저장하는 것을 모두 거기에 담는다. 폴더 이름을 돌려준다. */
 export const startBatch = (id: number, tool: string): Promise<string> => invoke('start_batch', { id, tool });
 export const endBatch = (): Promise<void> => invoke('end_batch');
+
+/** 저장해 둔 문서 묶음 */
+export interface Bundle {
+  id: number;
+  name: string;
+  /** 담은 파일의 이름 */
+  files: string[];
+}
+export interface BundleFile {
+  file: ImageFile;
+  /** 발표를 시작할 쪽. 0부터 */
+  start: number;
+  /** 파일을 옮겼거나 지웠다. */
+  missing: boolean;
+}
+export const bundles = async (): Promise<Bundle[]> => (isTauri() ? invoke('bundles') : []);
+/** 묶음의 파일을 이 창에 담는다. id 가 null 이면 빈 묶음으로 시작한다. */
+export const openBundle = async (id: number | null): Promise<{ name: string; files: BundleFile[] }> =>
+  isTauri() ? invoke('open_bundle', { id }) : { name: '', files: [] };
+/** 저장한 묶음의 번호를 돌려준다. */
+export const saveBundle = (id: number | null, name: string, files: [id: number, start: number][]): Promise<number> =>
+  invoke('save_bundle', { id, name, files });
+export const removeBundle = (id: number): Promise<void> => invoke('remove_bundle', { id });
 
 export interface FileDates {
   id: number;

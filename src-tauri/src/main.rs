@@ -1,10 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bounds;
+mod bundles;
 mod images;
 mod index;
 mod library;
 mod notes;
+mod print;
 mod recent;
 mod rename;
 mod show;
@@ -15,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+use serde::Serialize;
 use serde_json::Value;
 use tauri::ipc::Response;
 use tauri::{
@@ -24,9 +27,10 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt;
 
 use bounds::LastBounds;
+use bundles::Bundles;
 use images::Benches;
 use index::{Index, Stamp};
-use notes::{Loaded, Notes};
+use notes::{Loaded, Notes, Writers};
 use recent::{Listing, Recent, View};
 use show::Shows;
 
@@ -164,8 +168,9 @@ fn read_document(window: WebviewWindow, documents: State<Documents>) -> Result<R
 
 /// 창은 그대로 두고 문서만 뗀다. 다음 문서가 이 창에 열린다.
 #[tauri::command]
-fn release_document(window: WebviewWindow, documents: State<Documents>) {
+fn release_document(window: WebviewWindow, documents: State<Documents>, writers: State<Writers>) {
     documents.forget(window.label());
+    writers.release(window.label(), None);
     let _ = window.set_title("N-Vkit");
 }
 
@@ -241,34 +246,46 @@ fn clear_recent(recent: State<Recent>) -> Result<(), String> {
     recent.clear().map_err(|e| e.to_string())
 }
 
+/// 노트를 쓰는 문서. `file` 은 묶음에 담은 파일의 번호이고, 없으면 이 창의 문서이다.
+fn noted(window: &WebviewWindow, file: Option<usize>) -> Result<PathBuf, String> {
+    let label = window.label();
+    let path = match file {
+        Some(id) => window.state::<Benches>().file(label, id),
+        None => window.state::<Documents>().of(label),
+    };
+    Ok(path.ok_or(NO_DOCUMENT)?)
+}
+
+fn writable(window: &WebviewWindow, file: Option<usize>) -> Result<PathBuf, String> {
+    let path = noted(window, file)?;
+    if window.state::<Writers>().claim(&path, window.label()) { Ok(path) } else { Err("다른 창에서 고치는 노트".into()) }
+}
+
+#[derive(Serialize)]
+struct Book {
+    #[serde(flatten)]
+    loaded: Loaded,
+    /// 다른 창에서 고치고 있어 이 창에서는 볼 수만 있다.
+    locked: bool,
+}
+
 /// `hash` 는 화면이 읽은 문서 내용의 고유값이다. 그사이 파일이 바뀌어도 화면에 뜬 문서와 맞는다.
 #[tauri::command(async)]
-fn load_notes(
-    window: WebviewWindow,
-    documents: State<Documents>,
-    notes: State<Notes>,
-    hash: String,
-) -> Result<Loaded, String> {
-    let path = documents.of(window.label()).ok_or(NO_DOCUMENT)?;
-    notes.load(&path, &hash).map_err(|e| e.to_string())
+fn load_notes(window: WebviewWindow, notes: State<Notes>, writers: State<Writers>, file: Option<usize>, hash: String) -> Result<Book, String> {
+    let path = noted(&window, file)?;
+    let loaded = notes.load(&path, &hash).map_err(|e| e.to_string())?;
+    Ok(Book { loaded, locked: !writers.claim(&path, window.label()) })
 }
 
 #[tauri::command(async)]
-fn save_notes(
-    window: WebviewWindow,
-    documents: State<Documents>,
-    store: State<Notes>,
-    hash: String,
-    notes: Value,
-    cleared: u64,
-) -> Result<bool, String> {
-    let path = documents.of(window.label()).ok_or(NO_DOCUMENT)?;
+fn save_notes(window: WebviewWindow, store: State<Notes>, file: Option<usize>, hash: String, notes: Value, cleared: u64) -> Result<bool, String> {
+    let path = writable(&window, file)?;
     store.save(&path, &hash, notes, cleared).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
-fn remove_notes(window: WebviewWindow, documents: State<Documents>, notes: State<Notes>) -> Result<(), String> {
-    let path = documents.of(window.label()).ok_or(NO_DOCUMENT)?;
+fn remove_notes(window: WebviewWindow, notes: State<Notes>, file: Option<usize>) -> Result<(), String> {
+    let path = writable(&window, file)?;
     notes.remove(&path).map_err(|e| e.to_string())
 }
 
@@ -301,13 +318,14 @@ fn import_notes(app: AppHandle, window: WebviewWindow) -> Result<Option<String>,
     std::fs::read_to_string(path).map(Some).map_err(|e| e.to_string())
 }
 
-/// 최근 문서, 노트, 색인을 모두 지운다. 환경 설정과 원본 문서는 남긴다.
+/// 최근 문서, 노트, 묶음, 색인을 모두 지운다. 환경 설정과 원본 문서는 남긴다.
 /// 하나를 지우지 못해도 나머지는 지우고, 지우지 못한 것을 돌려준다.
 #[tauri::command(async)]
-fn clear_records(app: AppHandle, recent: State<Recent>, notes: State<Notes>) -> Vec<&'static str> {
+fn clear_records(app: AppHandle, recent: State<Recent>, notes: State<Notes>, bundles: State<Bundles>) -> Vec<&'static str> {
     let results = [
         ("recent", recent.clear().map_err(|e| e.to_string())),
         ("notes", notes.clear().map_err(|e| e.to_string())),
+        ("bundles", bundles.clear().map_err(|e| e.to_string())),
         ("index", library::clear(&app)),
     ];
     // 열린 창은 들고 있던 노트를 버리고 다시 읽는다.
@@ -364,6 +382,7 @@ fn main() {
         .manage(Documents::default())
         .manage(Shows::default())
         .manage(Benches::default())
+        .manage(Writers::default())
         .invoke_handler(tauri::generate_handler![
             document_name,
             read_document,
@@ -383,6 +402,10 @@ fn main() {
             remove_notes,
             export_notes,
             import_notes,
+            bundles::bundles,
+            bundles::open_bundle,
+            bundles::save_bundle,
+            bundles::remove_bundle,
             library::index_status,
             library::enable_index,
             library::pause_index,
@@ -417,6 +440,7 @@ fn main() {
             images::rename_files,
             images::undo_rename,
             images::retry_follow,
+            print::print_page,
             show::screens,
             show::place_show,
             show::end_show,
@@ -445,6 +469,7 @@ fn main() {
             WindowEvent::Destroyed => {
                 window.state::<Documents>().forget(window.label());
                 window.state::<Benches>().forget(window.label());
+                window.state::<Writers>().release(window.label(), None);
                 window.state::<Index>().forget_window(window.label());
                 show::forget(window.app_handle(), window.label());
             }
@@ -454,6 +479,7 @@ fn main() {
             let folder = app.path().app_local_data_dir()?;
             app.manage(LastBounds::load(folder.join("window.json")));
             app.manage(Recent::load(folder.join("recent.json")));
+            app.manage(Bundles::load(folder.join("bundles.json")));
             app.manage(Index::open(folder.join("index.db"), library::turned_off_by_policy())?);
             app.manage(library::Jumps::default());
             app.manage(Notes::new(folder.join("notes")));

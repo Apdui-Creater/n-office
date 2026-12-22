@@ -16,10 +16,11 @@ use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::index::Index;
-use crate::notes::Notes;
+use crate::bundles::Bundles;
+use crate::notes::{Notes, Writers};
 use crate::recent::Recent;
 use crate::rename::{self, Done, Steps};
-use crate::{library, Documents, NO_DOCUMENT};
+use crate::{library, Documents, EXTENSIONS as DOCUMENTS, NO_DOCUMENT};
 
 pub const EXTENSIONS: &[&str] = &["jpg", "jpeg", "jfif", "png", "gif", "webp", "bmp", "svg", "avif", "tif", "tiff"];
 
@@ -28,6 +29,10 @@ pub fn is_image(path: &Path) -> bool {
         let extension = extension.to_string_lossy();
         EXTENSIONS.iter().any(|known| extension.eq_ignore_ascii_case(known))
     })
+}
+
+fn is_document(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| DOCUMENTS.iter().any(|known| extension.eq_ignore_ascii_case(known)))
 }
 
 /// 탐색기처럼 이름 속 숫자는 크기로 견준다: 사진2 가 사진10 보다 앞이다.
@@ -79,7 +84,7 @@ fn files_in(folder: &Path, kind: Kind) -> io::Result<Vec<PathBuf>> {
         .filter_map(|entry| entry.ok())
         // 폴더를 읽을 때 함께 온 정보만 본다. 파일마다 물으면 네트워크 폴더에서 느리다.
         .filter(|entry| entry.file_type().is_ok_and(|kind| !kind.is_dir()))
-        .filter(|entry| kind != Kind::Any || !hidden(entry))
+        .filter(|entry| kind == Kind::Photo || !hidden(entry))
         .map(|entry| entry.path())
         .filter(|path| kind.takes(path))
         .collect();
@@ -152,7 +157,7 @@ pub fn fill_screen(window: WebviewWindow, on: bool) -> tauri::Result<()> {
 pub enum Kind {
     #[default]
     Photo,
-    /// PDF 와, PDF 로 만들 사진
+    /// PDF 와, PDF 로 바꿀 문서와 사진
     Pdf,
     /// 이름을 바꿀 아무 파일
     Any,
@@ -162,7 +167,7 @@ impl Kind {
     fn takes(self, path: &Path) -> bool {
         match self {
             Kind::Photo => is_image(path),
-            Kind::Pdf => is_image(path) || path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("pdf")),
+            Kind::Pdf => is_image(path) || is_document(path),
             Kind::Any => true,
         }
     }
@@ -207,6 +212,11 @@ pub struct Item {
 impl Benches {
     pub fn is_open(&self, label: &str) -> bool {
         self.0.lock().unwrap().contains_key(label)
+    }
+
+    /// 앞서 담은 것을 비우고 새로 시작한다.
+    pub fn start(&self, label: &str, kind: Kind) {
+        self.0.lock().unwrap().insert(label.to_owned(), Bench { kind, ..Bench::default() });
     }
 
     fn kind(&self, label: &str) -> Option<Kind> {
@@ -283,7 +293,7 @@ impl Benches {
         true
     }
 
-    fn file(&self, label: &str, id: usize) -> Option<PathBuf> {
+    pub fn file(&self, label: &str, id: usize) -> Option<PathBuf> {
         self.0.lock().unwrap().get(label)?.files.iter().find(|(own, _)| *own == id).map(|(_, path)| path.clone())
     }
 }
@@ -301,13 +311,14 @@ fn files_from(paths: &[PathBuf], kind: Kind) -> Vec<PathBuf> {
 #[tauri::command(async)]
 pub fn open_bench(window: WebviewWindow, documents: State<Documents>, benches: State<Benches>, kind: Kind, own: bool) -> Vec<Item> {
     let label = window.label();
-    benches.0.lock().unwrap().insert(label.to_owned(), Bench { kind, ..Bench::default() });
+    benches.start(label, kind);
     benches.add(label, documents.of(label).filter(|_| own).into_iter().collect())
 }
 
 #[tauri::command]
-pub fn close_bench(window: WebviewWindow, benches: State<Benches>) {
+pub fn close_bench(window: WebviewWindow, documents: State<Documents>, benches: State<Benches>, writers: State<Writers>) {
     benches.forget(window.label());
+    writers.release(window.label(), documents.of(window.label()).as_deref());
 }
 
 #[tauri::command]
@@ -325,7 +336,7 @@ pub fn pick_images(app: AppHandle, window: WebviewWindow, folder: bool) {
     } else {
         match kind {
             Kind::Photo => dialog.add_filter("사진", EXTENSIONS),
-            Kind::Pdf => dialog.add_filter("PDF와 사진", &[&["pdf"], EXTENSIONS].concat()),
+            Kind::Pdf => dialog.add_filter("문서와 사진", &[DOCUMENTS, EXTENSIONS].concat()),
             Kind::Any => dialog,
         }
         .blocking_pick_files()
@@ -367,6 +378,12 @@ pub fn choose_output(app: AppHandle, window: WebviewWindow, benches: State<Bench
     bench.output.clone()
 }
 
+/// 새 파일의 이름. 형식만 바꾼 파일은 원본과 확장자가 다르므로 이름을 그대로 쓴다.
+fn stem(source: &Path, suffix: &str) -> String {
+    let own = source.file_stem().unwrap_or_default().to_string_lossy();
+    if suffix.is_empty() { own.into_owned() } else { format!("{own}_{suffix}") }
+}
+
 /// 새 파일 이름 뒤에 붙일 말. 화면 쪽이 넘긴 글자를 이름에 그대로 쓰지 않는다.
 fn suffix(tool: &str) -> Option<&'static str> {
     Some(match tool {
@@ -389,6 +406,7 @@ fn suffix(tool: &str) -> Option<&'static str> {
         "number" => "쪽번호",
         "trim" => "여백자르기",
         "steps" => "처리",
+        "document" => "",
         _ => return None,
     })
 }
@@ -401,7 +419,7 @@ pub fn start_batch(window: WebviewWindow, benches: State<Benches>, id: usize, to
     let mut benches = benches.0.lock().unwrap();
     let bench = benches.get_mut(window.label()).ok_or(NO_DOCUMENT)?;
     let parent = bench.output.as_deref().or(source.parent()).ok_or("저장할 폴더가 없음")?;
-    let folder = new_folder(parent, &format!("{}_{suffix}", source.file_stem().unwrap_or_default().to_string_lossy())).map_err(|e| e.to_string())?;
+    let folder = new_folder(parent, &stem(&source, suffix)).map_err(|e| e.to_string())?;
     let made = name(&folder);
     bench.batch = Some(Batch(folder));
     Ok(made)
@@ -464,8 +482,7 @@ pub fn save_image(window: WebviewWindow, benches: State<Benches>, request: Reque
     let source = benches.file(window.label(), id).ok_or(NO_DOCUMENT)?;
     let output = benches.0.lock().unwrap().get(window.label()).and_then(|bench| bench.batch.as_ref().map(|Batch(folder)| folder.clone()).or(bench.output.clone()));
     let folder = output.as_deref().or(source.parent()).ok_or("저장할 폴더가 없음")?;
-    let stem = format!("{}_{suffix}", source.file_stem().unwrap_or_default().to_string_lossy());
-    let saved = write_new(folder, &stem, kind, data).map_err(|e| e.to_string())?;
+    let saved = write_new(folder, &stem(&source, &suffix), kind, data).map_err(|e| e.to_string())?;
     let made = name(&saved);
     if let Some(bench) = benches.0.lock().unwrap().get_mut(window.label()) {
         bench.saved = Some(saved);
@@ -501,11 +518,11 @@ pub fn file_dates(window: WebviewWindow, benches: State<Benches>, ids: Vec<usize
 }
 
 /// 열어 둔 창은 옛 이름으로 노트를 저장하므로, 닫은 뒤에 바꾸게 한다.
-fn refuse_open(documents: &Documents, path: &Path) -> Result<(), String> {
-    match documents.window_showing(path) {
-        Some(_) => Err(format!("{}은(는) N-Vkit에서 열려 있습니다. 그 창을 먼저 닫아 주세요", name(path))),
-        None => Ok(()),
+fn refuse_open(documents: &Documents, writers: &Writers, path: &Path) -> Result<(), String> {
+    if documents.window_showing(path).is_some() || writers.taken(path) {
+        return Err(format!("{}은(는) N-Vkit에서 열려 있습니다. 그 창을 먼저 닫아 주세요", name(path)));
     }
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -521,11 +538,11 @@ pub struct Renamed {
 
 /// 확장자는 두고 이름만 바꾼다. 바뀐 번호와 이름을 돌려준다.
 #[tauri::command(async)]
-pub fn rename_files(app: AppHandle, window: WebviewWindow, documents: State<Documents>, benches: State<Benches>, changes: Vec<(usize, String)>) -> Result<Renamed, String> {
+pub fn rename_files(app: AppHandle, window: WebviewWindow, documents: State<Documents>, benches: State<Benches>, writers: State<Writers>, changes: Vec<(usize, String)>) -> Result<Renamed, String> {
     let mut plan = Vec::new();
     for (id, stem) in &changes {
         let from = benches.file(window.label(), *id).ok_or(NO_DOCUMENT)?;
-        refuse_open(&documents, &from)?;
+        refuse_open(&documents, &writers, &from)?;
         plan.push((from.clone(), rename::target(&from, stem)?));
     }
     let done = rename::run(plan)?;
@@ -536,10 +553,10 @@ pub fn rename_files(app: AppHandle, window: WebviewWindow, documents: State<Docu
 
 /// 마지막으로 바꾼 이름을 되돌린다.
 #[tauri::command(async)]
-pub fn undo_rename(app: AppHandle, window: WebviewWindow, documents: State<Documents>, benches: State<Benches>) -> Result<Renamed, String> {
+pub fn undo_rename(app: AppHandle, window: WebviewWindow, documents: State<Documents>, benches: State<Benches>, writers: State<Writers>) -> Result<Renamed, String> {
     let done = benches.0.lock().unwrap().get(window.label()).map(|bench| bench.renamed.clone()).unwrap_or_default();
     for (_, now) in &done.moves {
-        refuse_open(&documents, now)?;
+        refuse_open(&documents, &writers, now)?;
     }
     let back = rename::undo(&done)?;
     let renamed = follow(&app, window.label(), &back);
@@ -550,19 +567,19 @@ pub fn undo_rename(app: AppHandle, window: WebviewWindow, documents: State<Docum
 /// 따라가지 못한 기록을 다시 옮기고, 아직도 못 옮긴 것을 돌려준다.
 #[tauri::command(async)]
 pub fn retry_follow(app: AppHandle) -> Vec<&'static str> {
-    behind(&app, app.state::<Notes>().settle(), app.state::<Recent>().settle(), app.state::<Index>().settle())
+    behind(&app, app.state::<Notes>().settle(), app.state::<Recent>().settle(), app.state::<Bundles>().settle(), app.state::<Index>().settle())
 }
 
 /// 노트와 최근 문서와 색인이 새 이름을 따라가게 한다. 경로로 찾으므로, 그대로 두면 이름을 넘겨받은 다른 문서에 붙는다.
 /// 이름은 이미 바뀌었으므로, 기록을 옮기지 못한 것은 실패로 하지 않고 따로 알린다.
 fn follow(app: &AppHandle, label: &str, done: &Done) -> Renamed {
     let moves = &done.moves;
-    let behind = behind(app, app.state::<Notes>().follow(moves), app.state::<Recent>().follow(moves), app.state::<Index>().follow(moves));
+    let behind = behind(app, app.state::<Notes>().follow(moves), app.state::<Recent>().follow(moves), app.state::<Bundles>().follow(moves), app.state::<Index>().follow(moves));
     Renamed { names: app.state::<Benches>().follow(label, moves), count: moves.len(), stuck: done.stuck(), behind }
 }
 
-fn behind(app: &AppHandle, notes: io::Result<()>, recent: io::Result<()>, index: rusqlite::Result<()>) -> Vec<&'static str> {
-    let results = [("발표노트", notes.map_err(|e| e.to_string())), ("최근 문서", recent.map_err(|e| e.to_string())), ("전체 검색", library::changed(app, index))];
+fn behind(app: &AppHandle, notes: io::Result<()>, recent: io::Result<()>, bundles: io::Result<()>, index: rusqlite::Result<()>) -> Vec<&'static str> {
+    let results = [("발표노트", notes.map_err(|e| e.to_string())), ("최근 문서", recent.map_err(|e| e.to_string())), ("문서 묶음", bundles.map_err(|e| e.to_string())), ("전체 검색", library::changed(app, index))];
     let mut behind = Vec::new();
     for (what, result) in results {
         if let Err(error) = result {
@@ -624,10 +641,11 @@ mod tests {
     }
 
     #[test]
-    fn pdf_tools_take_pdf_and_photos() {
-        let folder = folder("pdf", &["10.pdf", "2.PDF", "1.jpg", "글.hwp"]);
+    fn pdf_tools_take_documents_and_photos() {
+        let folder = folder("pdf", &["10.pdf", "2.PDF", "1.jpg", "글.hwp", "표.xlsx"]);
         let found = files_from(&[folder.clone(), folder.join("1.jpg")], Kind::Pdf);
-        assert_eq!(found.iter().map(|path| name(path)).collect::<Vec<_>>(), ["1.jpg", "2.PDF", "10.pdf", "1.jpg"]);
+        assert_eq!(found.iter().map(|path| name(path)).collect::<Vec<_>>(), ["1.jpg", "2.PDF", "10.pdf", "글.hwp", "1.jpg"]);
+        assert_eq!((stem(Path::new("a/글.hwp"), ""), stem(Path::new("a/글.hwp"), "정리")), ("글".to_owned(), "글_정리".to_owned()));
         assert_eq!((pages(3, 3), pages(1, 12)), ("3쪽".to_owned(), "1-12쪽".to_owned()));
     }
 
