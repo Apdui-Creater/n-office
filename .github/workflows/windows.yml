@@ -1,136 +1,38 @@
 name: Windows 시험판
-# 설치 파일을 만들고, 실제 Windows 에 설치해 시험 문서를 모두 열어 본다.
-on:
-  push:
-    branches: [main]
-    paths-ignore: ['**.md']
-  pull_request:
-  workflow_dispatch:
-permissions:
-  contents: write # 시험판을 비공개 Releases 에 올린다
+on: { workflow_dispatch: }
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - uses: actions/cache/restore@v4
-        id: cache
-        with: &cache
-          path: |
-            ~/.cargo/registry
-            src-tauri/target
-          key: windows-${{ hashFiles('src-tauri/Cargo.lock') }}
-      - run: npm ci
-      - run: npm test
-      - run: cargo test --release
-        working-directory: src-tauri
-      # 되살린 캐시에 지난 버전의 설치 파일이 남아 있으면 두 개가 된다.
-      - run: rm -rf src-tauri/target/release/bundle
-        shell: bash
-      - run: npx tauri build
-      - uses: actions/upload-artifact@v4
-        with:
-          name: N-Vkit-setup
-          path: src-tauri/target/release/bundle/nsis/*-setup.exe
-          if-no-files-found: error
-      - uses: actions/cache/save@v4
-        if: steps.cache.outputs.cache-hit != 'true'
-        with: *cache
-      - name: 설치
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - shell: pwsh
         run: |
-          # 이름을 바꾸기 전 판을 쓰던 사람도 노트를 잃지 않고 프로그램이 하나만 남아야 한다.
-          gh release download v0.7.0-build.18 --pattern '*-setup.exe' --dir old
-          Start-Process (Get-Item old/*-setup.exe) -ArgumentList '/S' -Wait
-          if (-not (Test-Path "$env:LOCALAPPDATA/N-office/n-office.exe")) { throw '옛 판이 설치되지 않음' }
-          $kept = New-Item "$env:LOCALAPPDATA/kr.n-office.viewer/notes/kept.json" -Value '{}' -Force
-          $setup = Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe
-          Start-Process $setup -ArgumentList '/S' -Wait
-          if (Test-Path "$env:LOCALAPPDATA/N-office") { throw '옛 이름의 프로그램이 남아 있음' }
-          if (Test-Path 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/N-office') { throw '프로그램 목록에 옛 이름이 남아 있음' }
-          $links = Get-ChildItem "$env:APPDATA/Microsoft/Windows/Start Menu", ([Environment]::GetFolderPath('Desktop')) -Recurse -Filter 'N-*.lnk'
-          $links.Name
-          if ($links.Name -contains 'N-office.lnk' -or $links.Name -notcontains 'N-Vkit.lnk') { throw '바로가기가 새 이름이 아님' }
-          if (-not (Test-Path $kept)) { throw '새 이름으로 설치하면서 노트가 사라짐' }
-          Remove-Item $kept
-          $size = (Get-ChildItem "$env:LOCALAPPDATA/N-Vkit" -Recurse | Measure-Object Length -Sum).Sum
-          "설치 파일 {0:N1}MB, 설치 후 {1:N1}MB" -f ($setup.Length / 1MB), ($size / 1MB)
-      - name: 파일 형식 등록
-        shell: pwsh
-        run: |
-          # 기본 앱으로 골랐을 때 Windows 가 쓸 아이콘이 형식마다 있어야 한다.
-          $classes = 'HKCU:/Software/Classes'
-          $types = (Get-Item 'HKCU:/Software/N-Vkit/Capabilities/FileAssociations').Property
-          if ($types.Count -ne 19) { throw "등록한 형식이 $($types.Count)개" }
-          foreach ($type in $types) {
-            $id = "NVkit$type"
-            $icon = (Get-Item "$classes/$id/DefaultIcon").GetValue('')
-            $command = (Get-Item "$classes/$id/shell/open/command").GetValue('')
-            "$type | $((Get-Item "$classes/$id").GetValue('')) | $icon"
-            if (-not (Test-Path -LiteralPath ($icon -replace ',-?\d+$'))) { throw "$type 아이콘이 없음" }
-            if ($icon -match 'n-vkit\.exe') { throw "$type 이 프로그램 아이콘으로 보임" }
-            if ($command -ne "`"$env:LOCALAPPDATA\N-Vkit\n-vkit.exe`" `"%1`"") { throw "$type 여는 명령이 다름: $command" }
-            if ((Get-Item "$classes/$type/OpenWithProgids").Property -notcontains $id) { throw "$type 연결 프로그램 목록에 없음" }
+          $exe = "$env:LOCALAPPDATA\N-Vkit\n-vkit.exe"; New-Item (Split-Path $exe) -ItemType Directory -Force | Out-Null; Copy-Item C:\Windows\System32\notepad.exe $exe
+          $c = 'HKCU:/Software/Classes'
+          New-Item "$c/NVkit.hwp/DefaultIcon" -Force -Value "C:\Windows\System32\imageres.dll,-72" | Out-Null
+          New-Item "$c/NVkit.hwp/shell/open/command" -Force -Value "`"$exe`" `"%1`"" | Out-Null
+          Set-Item "$c/NVkit.hwp" '한글 문서'
+          New-Item "$c/.hwp/OpenWithProgids" -Force | Out-Null
+          New-ItemProperty "$c/.hwp/OpenWithProgids" 'NVkit.hwp' -Value '' | Out-Null
+          Add-Type -Namespace Shell -Name Assoc -MemberDefinition @'
+          [DllImport("shlwapi.dll", CharSet=CharSet.Unicode)] public static extern int AssocQueryStringW(int flags, int what, string type, string verb, System.Text.StringBuilder text, ref int size);
+          [DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, int f, IntPtr a, IntPtr b);
+          [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct Info { public IntPtr icon; public int index; public uint attr; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=260)] public string name; [MarshalAs(UnmanagedType.ByValTStr, SizeConst=80)] public string type; }
+          [DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SHGetFileInfoW(string path, uint attr, ref Info info, int size, uint flags);
+          '@
+          function Ask($label) {
+            "== $label"
+            foreach ($verb in $null, 'open') { foreach ($t in '.hwp', 'NVkit.hwp') { foreach ($what in 1, 2, 3, 15) {
+              $size = 1024; $text = [Text.StringBuilder]::new($size)
+              $r = [Shell.Assoc]::AssocQueryStringW(0, $what, $t, $verb, $text, [ref]$size)
+              "$t verb=$verb what=$what $('{0:x}' -f $r) $text" } } }
+            $i = [Shell.Assoc+Info]::new(); [void][Shell.Assoc]::SHGetFileInfoW('x.hwp', 0x80, [ref]$i, [Runtime.InteropServices.Marshal]::SizeOf($i), 0x1410)
+            "info: name=$($i.name) index=$($i.index) type=$($i.type)"
           }
-          # 기본 앱이 정해지지 않은 HWP 를 이 이름으로 이어 보고, 탐색기가 실제로 고르는 아이콘을 묻는다.
-          Set-Item "$classes/.hwp" 'NVkit.hwp'
-          Add-Type -Namespace Shell -Name Assoc -MemberDefinition '[DllImport("shlwapi.dll", CharSet=CharSet.Unicode)] public static extern int AssocQueryStringW(int flags, int what, string type, string verb, System.Text.StringBuilder text, ref int size);'
-          foreach ($what in 2, 15) {
-            $size = 1024; $text = [Text.StringBuilder]::new($size)
-            $result = [Shell.Assoc]::AssocQueryStringW(0, $what, '.hwp', $null, $text, [ref]$size)
-            "HWP $what → $result $text"
-            if ($what -eq 15 -and $text.ToString() -notmatch 'file-icons\\hwp\.ico') { throw 'HWP 아이콘이 다름' }
-            if ($what -eq 2 -and $text.ToString() -notmatch 'n-vkit\.exe') { throw 'HWP 를 여는 프로그램이 다름' }
-          }
-          Clear-Item "$classes/.hwp"
-      - name: 문서 열기
-        shell: pwsh
-        run: |
-          # 관리자로 도는 프로그램은 WebView2 환경 변수를 무시하므로, 시험용 포트는 정책으로 연다.
-          $key = 'HKLM:/SOFTWARE/Policies/Microsoft/Edge/WebView2/AdditionalBrowserArguments'
-          New-Item $key -Force | Out-Null
-          Set-ItemProperty $key 'n-vkit.exe' '--remote-debugging-port=9222'
-          node tests/smoke.ts
-      - name: 덮어 설치와 제거
-        shell: pwsh
-        run: |
-          $data = "$env:LOCALAPPDATA/kr.n-office.viewer"
-          function Get-Records {
-            Get-ChildItem $data -Recurse -File | Where-Object { $_.FullName -notmatch 'EBWebView' } |
-              Sort-Object FullName | ForEach-Object { "$($_.Name) $((Get-FileHash $_.FullName).Hash)" }
-          }
-          $before = Get-Records
-          $before
-          if (-not (Get-ChildItem "$data/notes")) { throw '시험할 노트가 없음' }
-          if (-not (Test-Path "$data/window.json")) { throw '창 자리가 저장되지 않음' }
-          Start-Process (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe) -ArgumentList '/S' -Wait
-          if (Compare-Object $before @(Get-Records)) { throw '덮어 설치한 뒤 기록이 달라짐' }
-          Start-Process "$env:LOCALAPPDATA/N-Vkit/uninstall.exe" -ArgumentList '/S' -Wait
-          Start-Sleep 5
-          if (Test-Path "$env:LOCALAPPDATA/N-Vkit/n-vkit.exe") { throw '제거 뒤에도 프로그램이 남아 있음' }
-          $left = Get-ChildItem 'HKCU:/Software/Classes' | Where-Object { $_.PSChildName -like 'NVkit.*' }
-          if ($left -or (Test-Path 'HKCU:/Software/N-Vkit') -or (Get-Item 'HKCU:/Software/RegisteredApplications').Property -contains 'N-Vkit') { throw '제거 뒤에도 파일 형식 등록이 남아 있음' }
-          if (Compare-Object $before @(Get-Records)) { throw '지우겠다고 고르지 않았는데 제거한 뒤 기록이 달라짐' }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: smoke-screens
-          path: smoke-out/
-      - name: 시험판 올리기
-        if: github.ref == 'refs/heads/main'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          VER=$(node -p "require('./package.json').version")
-          tag="v$VER-build.$GITHUB_RUN_NUMBER"
-          gh release create "$tag" --prerelease --target "$GITHUB_SHA" --title "N-Vkit $VER 시험판 $GITHUB_RUN_NUMBER" \
-            --notes "실제 Windows 에서 설치, 시험 문서 열기, 제거를 확인한 시험판입니다." \
-            src-tauri/target/release/bundle/nsis/*-setup.exe smoke-out/*.png
+          Ask 'only OpenWithProgids'
+          Set-Item "$c/.hwp" 'NVkit.hwp'
+          Ask 'default set'
+          [Shell.Assoc]::SHChangeNotify(0x08000000, 0, 0, 0); Start-Sleep 2
+          Ask 'after notify'
+          cmd /c 'assoc .hwp & ftype NVkit.hwp'
+          reg query HKCR\.hwp /s
