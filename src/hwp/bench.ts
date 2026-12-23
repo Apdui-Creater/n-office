@@ -6,7 +6,7 @@ import { drawIcons, fileIcon } from '../icons.ts';
 import {
   CHANGED, chooseOutput, closeBench, endBatch, MANY, onImagesAdded, openBench, pickImages, readImage, removeImage, saveImage, showSaved, startBatch, type ImageFile, type SavedPages,
 } from '../platform.ts';
-import { rangesIn, readRoster, type Roster } from './roster.ts';
+import { pastEnd, rangesIn, readRoster, type Roster } from './roster.ts';
 import type { Given, HwpAnswer, HwpJob, HwpKind, Look, Made, Pair, Problem, Values } from './work.ts';
 
 export type HwpTool = 'join' | 'split' | 'convert' | 'replace' | 'fill' | 'lock' | 'images' | 'clean';
@@ -67,6 +67,11 @@ interface Output {
   tool: string;
   pages?: SavedPages;
 }
+
+/** 나누기 전에 미리 적어 줄 파일 수 */
+const PLANNED = 8;
+/** 누름틀이 이보다 많으면 찾는 칸을 둔다. */
+const SEARCHABLE = 12;
 
 const kindOf = (name: string): HwpKind => (/\.hwpx$/i.test(name) ? 'hwpx' : 'hwp');
 const isRoster = (name: string): boolean => /\.xls[xm]$/i.test(name);
@@ -277,6 +282,20 @@ export class HwpBench {
     return starts.map((from, i) => [from, starts[i + 1] ?? pages]);
   }
 
+  /** 나누면 생길 파일. 적은 것과 다르게 나뉘는 것도 저장하기 전에 알린다. */
+  private planOf(entry: Entry): string[] {
+    if (this.by === 'range' && !this.range.trim()) return [];
+    const ranges = this.rangesOf(entry);
+    if (typeof ranges === 'string') return [ranges];
+    const { pages } = entry.look!;
+    const past = this.by === 'range' ? pastEnd(this.range, pages) : 0;
+    const shown = ranges.slice(0, PLANNED).map(([from, to]) => (to - from > 1 ? `${from + 1}-${to}` : `${to}`));
+    return [
+      `만들 파일 ${ranges.length}개: ${shown.join(', ')}${ranges.length > PLANNED ? ' …' : ''}페이지`,
+      ...(past ? [`${pages}페이지까지인 문서라 ${past}페이지는 ${pages}페이지로 봅니다`] : []),
+    ];
+  }
+
   /** 아직 할 수 없는 까닭. 없으면 빈 글 */
   private get trouble(): string {
     const { ready } = this;
@@ -296,6 +315,9 @@ export class HwpBench {
         return this.pairs.some(({ find }) => find) ? '' : '찾을 말을 적어 주세요.';
       case 'fill':
         if (!this.fields.length) return '이름 붙은 누름틀이 없는 문서입니다. 한글에서 [입력] > [개체] > [필드 입력]으로 만들 수 있습니다.';
+        for (const { name, columns } of this.roster?.list?.shared ?? []) {
+          if (this.fields.includes(name)) return `엑셀 첫 줄의 ${columns.join('열과 ')}열이 모두 "${name}"입니다. 쓰지 않을 칸의 이름을 바꿔 저장한 뒤 다시 추가해 주세요.`;
+        }
         if (this.roster && !this.roster.list?.rows.length) return '엑셀의 첫 줄에 이름, 그 아래에 값을 적어 주세요.';
         if (this.roster && !this.roster.list!.names.some((name) => this.fields.includes(name))) return '엑셀 첫 줄에 누름틀과 이름이 같은 칸이 없습니다.';
         return '';
@@ -334,7 +356,7 @@ export class HwpBench {
     const { file, look, problem, said, failed, row } = entry;
     // 암호를 적는 동안 다시 그리면 적던 글이 사라진다.
     if (row.contains(document.activeElement) && document.activeElement instanceof HTMLInputElement) return;
-    const facts = look && [`${look.pages}페이지`, ...(this.tool === 'split' && look.sections.length > 1 ? [`구역 ${look.sections.length}개`] : []), ...(this.tool === 'fill' ? [`누름틀 ${look.fields.length}개`] : []), ...(this.tool === 'images' ? [`그림 ${look.images}개`] : []), ...(this.tool === 'clean' ? [look.author ? `작성자 ${look.author}` : '작성자 없음', `메모 ${look.memos}개`] : []), ...(entry.password ? ['암호 있음'] : [])].join(' · ');
+    const facts = look && [`${look.pages}페이지`, ...(this.tool === 'split' && look.sections.length > 1 ? [`구역 ${look.sections.length}개`] : []), ...(this.tool === 'split' ? this.planOf(entry) : []), ...(this.tool === 'fill' ? [`누름틀 ${look.fields.length}개`] : []), ...(this.tool === 'images' ? [`그림 ${look.images}개`] : []), ...(this.tool === 'clean' ? [look.author ? `작성자 ${look.author}` : '작성자 없음', `메모 ${look.memos}개`] : []), ...(entry.password ? ['암호 있음'] : [])].join(' · ');
     const words = element('span', { className: `rename-new${failed || problem ? ' failed' : ''}` }, file.name, element('small', {}, said || (problem ? (entry.why ?? WHY[problem]) : (facts ?? '읽는 중…'))));
     if (problem === 'locked' || problem === 'wrong') words.append(this.passwordForm(entry));
     const order = this.tool === 'join' ? [button('↑', () => this.move(entry, -1), { ariaLabel: `${file.name} 위로`, title: '위로' }), button('↓', () => this.move(entry, 1), { ariaLabel: `${file.name} 아래로`, title: '아래로' })] : [];
@@ -420,9 +442,7 @@ export class HwpBench {
       return [
         heading('엑셀 명단으로 여러 부 만들기'),
         note('첫 줄에 누름틀 이름, 그 아래에 한 줄씩 값을 적은 엑셀 파일을 추가하세요. 한 줄마다 한 부를 만듭니다.'),
-        ...(fields.length
-          ? [heading('직접 채우기'), ...fields.slice(0, 60).map((name) => textField(name, this.values[name] ?? '', (value) => ((this.values[name] = value), changed(), value), { placeholder: now.get(name) || '비워 두면 그대로', maxLength: 2000 }))]
-          : []),
+        ...(fields.length ? [heading(`직접 채우기 (누름틀 ${fields.length}개)`), ...this.fieldInputs(fields, now, changed)] : []),
       ];
     }
     const { file, list } = roster;
@@ -432,6 +452,7 @@ export class HwpBench {
       again();
     };
     const matched = list?.names.filter((name) => fields.includes(name)) ?? [];
+    const shared = list?.shared.filter(({ name }) => !fields.includes(name)) ?? [];
     const spare = list?.names.filter((name) => !fields.includes(name)) ?? [];
     const absent = list ? fields.filter((name) => !list.names.includes(name)) : [];
     return [
@@ -442,11 +463,27 @@ export class HwpBench {
             note(`채울 칸: ${matched.join(', ') || '없음'}`),
             ...(absent.length ? [note(`그대로 두는 누름틀: ${absent.join(', ')}`)] : []),
             ...(spare.length ? [note(`양식에 없는 칸: ${spare.join(', ')}`)] : []),
+            ...(shared.length ? [note(`이름이 겹쳐 쓰지 않는 칸: ${shared.map(({ name, columns }) => `${name}(${columns.join(', ')}열)`).join(', ')}`)] : []),
             heading('파일 이름 뒤에 붙일 칸'),
             pills('파일 이름 뒤에 붙일 칸', list.names.slice(0, 12).map((name) => [name, name] as const), this.naming, (value) => ((this.naming = value), again())),
           ]
         : []),
     ];
+  }
+
+  /** 누름틀마다 한 칸. 많으면 이름이나 지금 값으로 찾는다. */
+  private fieldInputs(fields: string[], now: Map<string, string>, changed: () => void): Node[] {
+    const inputs = fields.map((name) => textField(name, this.values[name] ?? '', (value) => ((this.values[name] = value), changed(), value), { placeholder: now.get(name) || '비워 두면 그대로', maxLength: 2000 }));
+    if (fields.length <= SEARCHABLE) return inputs;
+    const none = note('찾는 누름틀이 없습니다.');
+    none.hidden = true;
+    const search = textField('누름틀 찾기', '', (value) => {
+      const words = value.trim().toLowerCase();
+      inputs.forEach((input, i) => (input.hidden = ![fields[i], now.get(fields[i]), this.values[fields[i]]].some((text) => text?.toLowerCase().includes(words))));
+      none.hidden = inputs.some((input) => !input.hidden);
+      return value;
+    }, { placeholder: '이름이나 적힌 글' });
+    return [search, none, ...inputs];
   }
 
   /** 문서마다 할 일. 합치기는 하나로 묶는다. */

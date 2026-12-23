@@ -156,6 +156,13 @@ export function columnOf(letters: string): number {
   return value - 1;
 }
 
+/** 54 → "BC" */
+export function lettersOf(column: number): string {
+  let made = '';
+  for (let left = column + 1; left > 0; left = Math.floor((left - 1) / 26)) made = String.fromCharCode(65 + ((left - 1) % 26)) + made;
+  return made;
+}
+
 /** "$A$1:C3", "A:C", "1:3" 을 읽는다. 줄이나 칸만 적은 것은 끝없는 범위가 된다. */
 export function rangeOf(text: string): Range | undefined {
   const [from, to = from] = text.replaceAll('$', '').trim().split(':');

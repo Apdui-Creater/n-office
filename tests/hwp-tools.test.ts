@@ -5,7 +5,7 @@ import init, { HwpDocument } from '@rhwp/core';
 import JSZip from 'jszip';
 import { join } from '../src/hwp/join.ts';
 import { unpack } from '../src/hwp/package.ts';
-import { rangesIn, readRoster } from '../src/hwp/roster.ts';
+import { pastEnd, rangesIn, readRoster } from '../src/hwp/roster.ts';
 import { bodyOf } from '../src/hwp/split.ts';
 import { HwpWork, type Given, type HwpAnswer, type HwpJob, type HwpKind, type Look, type Made } from '../src/hwp/work.ts';
 
@@ -187,5 +187,19 @@ test('엑셀 명단은 보이는 모양대로 읽고, 나눌 페이지는 적은
   assert.ok(roster!.names.length && roster!.rows.length);
   assert.deepEqual(rangesIn('1-3, 5, 8-', 10), [[0, 3], [4, 5], [7, 10]]);
   assert.deepEqual(rangesIn('2~20', 10), [[1, 10]]);
+  assert.equal(pastEnd('1-3, 5, 8-', 10), 0);
+  assert.equal(pastEnd('2~20, 4', 10), 20);
   for (const wrong of ['', '가', '3-1', '0', '11']) assert.equal(typeof rangesIn(wrong, 10), 'string', wrong);
+});
+
+test('엑셀 명단에서 이름이 겹치는 칸은 값을 고르지 않고 알린다', async () => {
+  const zip = await JSZip.loadAsync(readFileSync('tests/fixtures/elements.xlsx'));
+  const text = (ref: string, value: string) => `<c r="${ref}" t="inlineStr"><is><t>${value}</t></is></c>`;
+  const sheets = Object.keys(zip.files).filter((name) => /worksheets\/sheet\d+\.xml$/.test(name));
+  const rows = `<row r="1">${text('A1', '이름')}${text('B1', '부서')}${text('AB1', '이름')}</row><row r="2">${text('A2', '김하나')}${text('B2', '법무')}${text('AB2', '이두리')}</row>`;
+  for (const name of sheets) zip.file(name, `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows}</sheetData></worksheet>`);
+  const roster = await readRoster(await zip.generateAsync({ type: 'arraybuffer' }));
+  assert.deepEqual(roster!.names, ['부서']);
+  assert.deepEqual(roster!.rows, [{ 부서: '법무' }]);
+  assert.deepEqual(roster!.shared, [{ name: '이름', columns: ['A', 'AB'] }]);
 });

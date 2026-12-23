@@ -1,4 +1,4 @@
-import { readBook, type Cell } from '../excel/book.ts';
+import { lettersOf, readBook, type Cell } from '../excel/book.ts';
 import { show } from '../excel/value.ts';
 import type { Values } from './work.ts';
 
@@ -7,6 +7,8 @@ export interface Roster {
   sheet: string;
   names: string[];
   rows: Values[];
+  /** 두 칸 이상이 함께 쓰는 이름과 그 칸들. 어느 값을 쓸지 알 수 없어 names 와 rows 에는 넣지 않는다. */
+  shared: { name: string; columns: string[] }[];
 }
 
 /** 글이 있는 첫 시트를 읽는다. 값은 엑셀에 보이는 모양대로 옮긴다. */
@@ -23,10 +25,13 @@ export async function readRoster(data: ArrayBuffer): Promise<Roster | undefined>
     }
     const [head, ...rest] = [...lines].sort(([a], [b]) => a - b).map(([, line]) => line);
     if (!head) continue;
-    const names = [...head].sort(([a], [b]) => a - b);
+    const titles = [...head].sort(([a], [b]) => a - b);
+    const columnsOf = (name: string) => titles.filter(([, title]) => title === name).map(([column]) => column);
+    const names = titles.filter(([, title]) => columnsOf(title).length === 1);
+    const shared = [...new Set(titles.map(([, title]) => title))].map((name) => ({ name, columns: columnsOf(name).map(lettersOf) })).filter(({ columns }) => columns.length > 1);
     const rows = rest.map((line) => Object.fromEntries(names.map(([column, title]) => [title, line.get(column) ?? ''])));
     // 제목 칸 밖에만 글이 있는 줄은 명단이 아니다.
-    return { sheet: name, names: names.map(([, title]) => title), rows: rows.filter((row) => Object.values(row).some(Boolean)) };
+    return { sheet: name, names: names.map(([, title]) => title), rows: rows.filter((row) => Object.values(row).some(Boolean)), shared };
   }
   return undefined;
 }
@@ -39,9 +44,12 @@ export function rangesIn(text: string, total: number): [from: number, to: number
     if (!found) return `"${piece}"는 페이지로 읽을 수 없습니다. 1-3, 4-10처럼 적어 주세요`;
     const from = Number(found[1]);
     const to = found[3] ? Number(found[3]) : found[2] ? total : from;
-    if (from < 1 || to < from) return `"${piece}"의 차례가 맞지 않습니다`;
     if (from > total) return `이 문서는 ${total}페이지까지 있습니다`;
+    if (from < 1 || to < from) return `"${piece}"의 차례가 맞지 않습니다`;
     ranges.push([from - 1, Math.min(to, total)]);
   }
   return ranges.length ? ranges : '나눌 페이지를 적어 주세요';
 }
+
+/** 적은 범위 가운데 문서의 끝을 넘는 가장 큰 페이지. 없으면 0 */
+export const pastEnd = (text: string, total: number): number => Math.max(0, ...(text.match(/\d+/g) ?? []).map(Number).filter((page) => page > total));
