@@ -165,6 +165,7 @@ const closeTab = async (name: string) => {
 async function drag(name: string, title: string, toX: number, toY: number): Promise<void> {
   const { strip, x, y } = await tabOf(name);
   const shown = await evaluate<string>(strip, `document.querySelector('.tab.active .tab-face').title`);
+  await evaluate(strip, `window.traced = []; if (!window.tracing) { window.tracing = 1; for (const name of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture', 'blur', 'focus']) addEventListener(name, (e) => traced.push(name + (e.clientX ?? '') + ',' + (e.clientY ?? '')), true); new MutationObserver(() => traced.push('draw')).observe(document.getElementById('tab-list'), { childList: true }); }`);
   const from = shown === '홈' ? 'N-Vkit' : `${shown} - N-Vkit`;
   execFileSync('pwsh', [
     '-NoProfile',
@@ -188,6 +189,7 @@ async function drag(name: string, title: string, toX: number, toY: number): Prom
      Start-Sleep -Milliseconds 200
      [N.W]::mouse_event(4, 0, 0, 0, 0)`,
   ]);
+  console.log('TRACE', name, from, await evaluate(strip, `traced.join(' ')`).catch(String));
 }
 
 /** 시험 기계에는 모니터가 하나뿐이라, 화면 쪽에는 두 대로 알리고 창은 모두 그 한 대에 띄운다. */

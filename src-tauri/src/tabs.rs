@@ -277,6 +277,46 @@ fn can_focus(window: &Window, always: bool) -> bool {
     front.0 == own.0 && (always || holder.is_invalid() || holder.0 == own.0)
 }
 
+/// 창이 앞에 나오는 것을 직접 지켜본다. 옮겨 온 탭의 초점 변화는 tauri 가 옛 창의 것으로 적어, 창의 `Focused` 가 오지 않을 때가 있다.
+#[cfg(windows)]
+fn watch_front(window: &Window) -> tauri::Result<()> {
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{WM_ACTIVATE, WM_NCDESTROY};
+
+    type Watched = (AppHandle, String);
+    unsafe extern "system" fn watch(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM, _: usize, data: usize) -> LRESULT {
+        let watched = data as *mut Watched;
+        if message == WM_ACTIVATE && wparam.0 & 0xffff != 0 {
+            let (app, frame) = unsafe { (*watched).clone() };
+            // 창이 앞에 나오는 일을 다 마친 뒤에 하도록 다른 스레드를 거쳐 창 스레드에 맡긴다.
+            std::thread::spawn(move || {
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || focused(&handle, &frame));
+            });
+        }
+        if message == WM_NCDESTROY {
+            drop(unsafe { Box::from_raw(watched) });
+        }
+        unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+    }
+
+    let watched: Watched = (window.app_handle().clone(), window.label().to_owned());
+    let kept = window.clone();
+    window.run_on_main_thread(move || {
+        let Ok(own) = kept.hwnd() else { return };
+        let data = Box::into_raw(Box::new(watched));
+        if !unsafe { SetWindowSubclass(HWND(own.0), Some(watch), 1, data as usize) }.as_bool() {
+            drop(unsafe { Box::from_raw(data) });
+        }
+    })
+}
+
+#[cfg(not(windows))]
+fn watch_front(_: &Window) -> tauri::Result<()> {
+    Ok(())
+}
+
 #[cfg(not(windows))]
 fn can_focus(_: &Window, _: bool) -> bool {
     true
@@ -293,6 +333,7 @@ fn build_frame(app: &AppHandle) -> tauri::Result<Window> {
         let _ = discard(app, &window);
         return Err(error);
     }
+    watch_front(&window)?;
     Ok(window)
 }
 
@@ -530,7 +571,9 @@ fn keep_title(y: i32, top: i32, height: u32, scale: f64) -> i32 {
 
 /// 탭을 빼내 다른 창에 붙이거나 새 창으로 만든다. 화면을 그대로 옮기므로 보던 자리와 하던 일이 남는다.
 fn detach(app: &AppHandle, label: &str, at: Option<PhysicalPosition<f64>>) -> tauri::Result<()> {
+    eprintln!("TRACE detach {label} at {at:?}");
     building(app, || {
+        eprintln!("TRACE locked");
         let tabs = app.state::<Tabs>();
         let (Some(from), Some(webview)) = (tabs.frame_of(label), app.get_webview(label)) else { return Ok(()) };
         let Some(old) = app.get_window(&from).filter(|_| label != HOME) else { return Ok(()) };
@@ -539,6 +582,7 @@ fn detach(app: &AppHandle, label: &str, at: Option<PhysicalPosition<f64>>) -> ta
         let onto = at.and_then(|at| frame_under(app, at, &from));
         if alone && onto.is_none() {
             let Some(at) = at else { return Ok(()) };
+            eprintln!("TRACE move {:?}", corner(app, at, old.scale_factor()?));
             return old.set_position(corner(app, at, old.scale_factor()?));
         }
         let fresh = onto.is_none();
