@@ -49,12 +49,18 @@ const strips = async () => (await pages()).filter(isStrip);
 
 async function command<T>(target: Target, method: string, params: object): Promise<T> {
   const socket = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((done, fail) => ((socket.onopen = done), (socket.onerror = fail)));
-  const reply = new Promise<T>((done) => (socket.onmessage = (e) => done(JSON.parse(e.data).result)));
-  socket.send(JSON.stringify({ id: 1, method, params }));
-  const result = await reply;
-  socket.close();
-  return result;
+  // 닫히는 중인 화면은 대답하지 않을 수 있다.
+  const late = AbortSignal.timeout(30_000);
+  try {
+    return await new Promise<T>((done, fail) => {
+      late.onabort = () => fail(new Error(`${target.title} (${target.url}) 이 ${method} 에 대답하지 않음`));
+      socket.onerror = socket.onclose = () => fail(new Error(`${target.title} (${target.url}) 과 끊김`));
+      socket.onmessage = (e) => done(JSON.parse(e.data).result);
+      socket.onopen = () => socket.send(JSON.stringify({ id: 1, method, params }));
+    });
+  } finally {
+    socket.close();
+  }
 }
 
 const evaluate = async <T>(target: Target, expression: string): Promise<T> => {
@@ -90,7 +96,7 @@ const windowOf = (name: string) =>
 function describeFailure(): void {
   const script = `
     Get-CimInstance Win32_Process | Where-Object Name -match 'n-vkit|msedgewebview2' | ForEach-Object { $_.Name + ' ' + $_.CommandLine }
-    Get-Process | Where-Object MainWindowTitle | ForEach-Object { 'window: ' + $_.ProcessName + ' / ' + $_.MainWindowTitle }
+    Get-Process | Where-Object MainWindowTitle | ForEach-Object { 'window: ' + $_.ProcessName + ' / ' + $_.MainWindowTitle + ' / 응답 ' + $_.Responding }
     Add-Type -AssemblyName System.Windows.Forms, System.Drawing
     $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
@@ -150,7 +156,7 @@ const topOf = (title: string) =>
 const tabOf = (name: string) =>
   until(`${name} 탭`, async () => {
     for (const strip of await strips()) {
-      const box = await evaluate<{ x: number; y: number } | undefined>(strip, `[...document.querySelectorAll('.tab-face')].find((face) => face.title.startsWith(${JSON.stringify(name)}))?.getBoundingClientRect().toJSON()`);
+      const box = await evaluate<{ x: number; y: number } | undefined>(strip, `[...document.querySelectorAll('.tab-face')].find((face) => face.title.startsWith(${JSON.stringify(name)}))?.getBoundingClientRect().toJSON()`).catch(() => undefined);
       if (box) return { strip, ...box };
     }
     return undefined;
@@ -158,7 +164,7 @@ const tabOf = (name: string) =>
 
 const closeTab = async (name: string) => {
   const { strip } = await tabOf(name);
-  await evaluate(strip, `[...document.querySelectorAll('.tab')].find((tab) => tab.querySelector('.tab-face').title.startsWith(${JSON.stringify(name)})).querySelector('.tab-close').click()`);
+  await evaluate(strip, `[...document.querySelectorAll('.tab')].find((tab) => tab.querySelector('.tab-face').title.startsWith(${JSON.stringify(name)})).querySelector('.tab-close').click()`).catch(() => {}); // 마지막 탭이면 창이 닫혀 대답도 끊긴다.
 };
 
 /** 진짜 마우스로 탭을 끌어 그 창의 안쪽에서 잰 자리에, 창 제목이 비어 있으면 화면에서 잰 자리에 놓는다. */
