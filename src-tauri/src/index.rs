@@ -32,7 +32,7 @@ impl Stamp {
     pub fn of(path: &Path) -> Option<Self> {
         let data = fs::metadata(path).ok()?;
         let modified = data.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis();
-        Some(Self { size: data.len() as i64, modified: modified as i64, changed: change_time(path).unwrap_or(0) })
+        Some(Self { size: data.len() as i64, modified: modified as i64, changed: known_change_time(path).unwrap_or(0) })
     }
 
     /// 크기와 수정 시각만 본 답
@@ -40,6 +40,11 @@ impl Stamp {
         (self.size, self.modified) == (other.size, other.modified)
     }
 }
+
+#[cfg(not(test))]
+use change_time as known_change_time;
+#[cfg(test)]
+use tests::known_change_time;
 
 #[cfg(windows)]
 fn change_time(path: &Path) -> Option<i64> {
@@ -229,8 +234,8 @@ pub struct Index {
     paused: AtomicBool,
     running: Mutex<HashMap<i64, Running>>,
     database: Mutex<Connection>,
-    /// 내용까지 읽어 본 문서: 그때의 파일 상태와, 색인한 내용 그대로인지. 읽지 못했으면 없다.
-    checked: Mutex<HashMap<i64, (Stamp, Option<bool>)>>,
+    /// 내용까지 읽어 본 문서: 그때의 파일 상태와 내용의 해시. 읽지 못했으면 해시가 없다.
+    checked: Mutex<HashMap<i64, (Stamp, Option<String>)>>,
     /// 내용을 읽어 확인할 문서
     doubtful: Mutex<Vec<i64>>,
     checking: AtomicBool,
@@ -304,7 +309,10 @@ impl Index {
             return answer(now.looks_like(&document.stamp));
         }
         match self.checked.lock().unwrap().get(&document.id) {
-            Some((seen, same)) if *seen == now => return answer(same.unwrap_or(now.looks_like(&document.stamp))),
+            // 그 뒤에 다시 색인했을 수 있으므로 지금의 색인과 견준다.
+            Some((seen, hash)) if *seen == now => {
+                return answer(hash.as_ref().map_or(now.looks_like(&document.stamp), |hash| *hash == document.hash));
+            }
             _ => {}
         }
         let mut doubtful = self.doubtful.lock().unwrap();
@@ -325,15 +333,18 @@ impl Index {
     /// 오래 걸릴 수 있어 화면을 기다리게 하는 곳에서 부르지 않는다.
     pub fn check(&self) -> bool {
         let mut differs = false;
-        // 멈추거나 끄면 남은 것은 다음에 상태를 볼 때 다시 줄에 선다.
-        while self.active().unwrap_or(false) {
+        loop {
             let Some(id) = self.doubtful.lock().unwrap().pop() else { break };
+            // 멈추거나 끄면 남은 것은 다음에 상태를 볼 때 다시 줄에 선다.
+            if !self.active().unwrap_or(false) {
+                self.doubtful.lock().unwrap().clear();
+                break;
+            }
             differs |= self.check_one(id).unwrap_or_else(|error| {
                 eprintln!("문서가 바뀌었는지 확인하지 못함: {error}");
                 false
             });
         }
-        self.doubtful.lock().unwrap().clear();
         self.checking.store(false, Ordering::Relaxed);
         differs
     }
@@ -346,8 +357,8 @@ impl Index {
         if Stamp::of(&document.path) != Some(now) {
             return Ok(false);
         }
-        let same = hash.map(|hash| hash == document.hash);
-        self.checked.lock().unwrap().insert(id, (now, same));
+        let same = hash.as_ref().map(|hash| *hash == document.hash);
+        self.checked.lock().unwrap().insert(id, (now, hash));
         if same == Some(true) {
             // 다음부터는 겉만 보고 알 수 있다. 그사이 새로 색인했으면 그쪽이 맞다.
             self.database.lock().unwrap().execute(
@@ -738,6 +749,15 @@ mod tests {
 
     const WINDOW: &str = "doc-0";
 
+    thread_local! {
+        /// 변경 시각을 알려 주지 않는 드라이브처럼 답하게 한다.
+        static NO_CHANGE_TIME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    pub fn known_change_time(path: &Path) -> Option<i64> {
+        if NO_CHANGE_TIME.get() { None } else { change_time(path) }
+    }
+
     fn index(name: &str) -> (Index, PathBuf) {
         let folder = std::env::temp_dir().join(format!("n-office-index-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
@@ -1039,6 +1059,22 @@ mod tests {
         assert_eq!(source_of(&index, &path), Source::Same);
         assert!(index.start_check());
         assert!(!index.check());
+        assert_eq!(source_of(&index, &path), Source::Same);
+        assert!(!index.start_check());
+    }
+
+    #[test]
+    fn drive_without_change_times_follows_a_new_index() {
+        NO_CHANGE_TIME.set(true);
+        let (index, folder) = index("usb");
+        let path = folder.join("a.hwp");
+        let time = put_file(&index, &path, "처음 글");
+        fs::write(&path, "바뀐 글").unwrap();
+        set_time(&path, time + std::time::Duration::from_secs(60));
+        assert_eq!(source_of(&index, &path), Source::Changed);
+        assert!(!check(&index));
+        assert_eq!(source_of(&index, &path), Source::Changed);
+        put(&index, &path, &hash_of(&path).unwrap(), &[page("바뀐 글")]);
         assert_eq!(source_of(&index, &path), Source::Same);
         assert!(!index.start_check());
     }
