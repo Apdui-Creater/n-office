@@ -865,7 +865,7 @@ try {
   await shoot(paper, 'tab-out');
   await evaluate(paper, `document.getElementById('home').click()`);
   await sleep(1000);
-  check((await homes()).length === 1 && (await strips()).length === 2, '별도 창의 홈 단추는 이미 있는 홈을 보여 줌');
+  check((await homes()).length === 1 && (await strips()).length === 2 && (await evaluate<boolean>(start, 'document.hasFocus()')), '별도 창의 홈 단추는 이미 있는 홈을 보여 줌');
   // 가려진 창의 탭 줄 위에 놓으면 그 창에 합치지 않는다.
   await drag('elements.docx', 'elements.pdf - N-Vkit', 400, 20);
   await until('빼낸 둘째 창', async () => (await strips()).length === 3 || undefined);

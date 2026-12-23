@@ -246,14 +246,40 @@ pub fn moved(app: &AppHandle, frame: &str) {
     let _ = (app, frame);
 }
 
+/// 창이 앞에 나왔다. 입력을 받는 화면이 없으면 지금 탭이 받게 한다. 이미 있으면 그대로 두어야 초점이 오가며 되풀이되지 않는다.
 pub fn focused(app: &AppHandle, frame: &str) {
-    let active = app.state::<Tabs>().with(|layout| {
-        layout.touch(frame);
-        layout.at(frame).map(|strip| strip.active.clone())
-    });
-    if let Some(shown) = active.and_then(|label| app.get_webview(&label)) {
+    app.state::<Tabs>().with(|layout| layout.touch(frame));
+    give_focus(app, frame, false);
+}
+
+/// 지금 탭이 입력을 받게 한다. 창을 앞으로 가져온 뒤에 하도록 창 스레드에 차례로 맡긴다.
+fn focus_tab(app: &AppHandle, frame: &str) {
+    app.state::<Tabs>().with(|layout| layout.touch(frame));
+    let (handle, frame) = (app.clone(), frame.to_owned());
+    let _ = app.run_on_main_thread(move || give_focus(&handle, &frame, true));
+}
+
+fn give_focus(app: &AppHandle, frame: &str, always: bool) {
+    let active = app.state::<Tabs>().with(|layout| layout.at(frame).map(|strip| strip.active.clone()));
+    let (Some(window), Some(shown)) = (app.get_window(frame), active.and_then(|label| app.get_webview(&label))) else { return };
+    if can_focus(&window, always) {
         let _ = shown.set_focus();
     }
+}
+
+/// 앞에 있는 창에만 초점을 준다. 뒤에 있는 창의 화면에 주면 그 창이 앞으로 나온다. 창 스레드에서만 부른다.
+#[cfg(windows)]
+fn can_focus(window: &Window, always: bool) -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    let Ok(own) = window.hwnd() else { return false };
+    let (front, holder) = unsafe { (GetForegroundWindow(), GetFocus()) };
+    front.0 == own.0 && (always || holder.is_invalid() || holder.0 == own.0)
+}
+
+#[cfg(not(windows))]
+fn can_focus(_: &Window, _: bool) -> bool {
+    true
 }
 
 /// 빈 창을 만든다. 자리와 크기를 맞춘 뒤에 보여야 창이 튀지 않으므로 감춰 둔다.
@@ -333,7 +359,7 @@ pub fn open(app: &AppHandle, label: &str, from: Option<&str>, active: bool) -> t
         announce(app, frame);
         if active || fresh {
             reveal(&window)?;
-            focused(app, frame);
+            focus_tab(app, frame);
         }
         Ok(())
     })
@@ -370,7 +396,7 @@ fn bring(app: &AppHandle, label: &str, leave_full: bool) -> tauri::Result<()> {
         arrange(app, frame);
         announce(app, frame);
         reveal(&window)?;
-        focused(app, frame);
+        focus_tab(app, frame);
         Ok(())
     })
 }
@@ -447,7 +473,7 @@ pub fn close(app: &AppHandle, label: &str) -> tauri::Result<()> {
         arrange(app, &frame);
         announce(app, &frame);
         if window.is_some_and(|window| window.is_focused().unwrap_or(false)) {
-            focused(app, &frame);
+            focus_tab(app, &frame);
         }
         let gone = app.get_webview(label).map(|webview| webview.close());
         cleanup(app, label);
@@ -515,19 +541,15 @@ fn detach(app: &AppHandle, label: &str, at: Option<PhysicalPosition<f64>>) -> ta
             let Some(at) = at else { return Ok(()) };
             return old.set_position(corner(app, at, old.scale_factor()?));
         }
-        eprintln!("TRACE detach {label} 0");
         let fresh = onto.is_none();
         let window = onto.map_or_else(|| build_frame(app), Ok)?;
-        eprintln!("TRACE detach {label} 1");
         let moved = if fresh { place_beside(app, &window, &old, at) } else { Ok(()) };
-        eprintln!("TRACE detach placed {moved:?}");
         if let Err(error) = moved.and_then(|()| move_into(app, &webview, &window)) {
             if fresh {
                 let _ = discard(app, &window);
             }
             return Err(error);
         }
-        eprintln!("TRACE detach {label} 2");
         let left = tabs.with(|layout| {
             let left = layout.take(label);
             layout.add(window.label(), label, true);
@@ -535,10 +557,8 @@ fn detach(app: &AppHandle, label: &str, at: Option<PhysicalPosition<f64>>) -> ta
         });
         arrange(app, window.label());
         announce(app, window.label());
-        eprintln!("TRACE detach {label} 3");
         reveal(&window)?;
-        focused(app, window.label());
-        eprintln!("TRACE detach {label} 4");
+        focus_tab(app, window.label());
         if let Some((_, Left::Nothing)) = left {
             return discard(app, &old);
         }
@@ -546,7 +566,6 @@ fn detach(app: &AppHandle, label: &str, at: Option<PhysicalPosition<f64>>) -> ta
         fill(app, &old, &active)?;
         arrange(app, &from);
         announce(app, &from);
-        eprintln!("TRACE detach {label} 5");
         Ok(())
     })
 }
