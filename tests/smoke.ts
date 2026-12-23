@@ -105,9 +105,9 @@ const shoot = async (target: Target, name: string) => {
   writeFileSync(join('smoke-out', `${name}.png`), Buffer.from(data, 'base64'));
 };
 
-/** 화면에 그 글자가 적힌 단추를 누른다. */
+/** 화면에 그 글자가 적힌 단추를 누른다. 감춰 둔 다른 도구에도 같은 이름이 있어 보이는 것을 고른다. */
 const press = (target: Target, label: string) =>
-  evaluate(target, `[...document.querySelectorAll('button')].findLast((b) => b.textContent.startsWith(${JSON.stringify(label)})).click()`);
+  evaluate(target, `[...document.querySelectorAll('button')].findLast((b) => b.getClientRects().length && b.textContent.startsWith(${JSON.stringify(label)})).click()`);
 
 /** 창을 닫으라는 신호를 보낸다. 제목 줄의 X 를 누른 것과 같다. */
 const askToClose = (title: string) =>
