@@ -84,7 +84,7 @@ jobs:
           Add-Type -Namespace Shell -Name Assoc -MemberDefinition '[DllImport("shlwapi.dll", CharSet=CharSet.Unicode)] public static extern int AssocQueryStringW(int flags, int what, string type, string verb, System.Text.StringBuilder text, ref int size);'
           foreach ($what in 2, 15) {
             $size = 1024; $text = [Text.StringBuilder]::new($size)
-            $result = [Shell.Assoc]::AssocQueryStringW(0, $what, '.hwp', $null, $text, [ref]$size)
+            $result = [Shell.Assoc]::AssocQueryStringW(0, $what, '.hwp', 'open', $text, [ref]$size)
             "HWP $what → $result $text"
             if ($what -eq 15 -and $text.ToString() -notmatch 'file-icons\\hwp\.ico') { throw 'HWP 아이콘이 다름' }
             if ($what -eq 2 -and $text.ToString() -notmatch 'n-vkit\.exe') { throw 'HWP 를 여는 프로그램이 다름' }
