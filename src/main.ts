@@ -388,10 +388,9 @@ function openEditor(open: () => void | Promise<void>): void {
 
 /** 만든 묶음을 저장하고 새 창에서 연다. 홈에는 목록이 남는다. */
 async function viewStored(present: boolean): Promise<void> {
-  const { changed } = editor.current;
   const id = await editor.stored();
   if (id === null) return;
-  await viewBundle(id, present, changed);
+  await viewBundle(id, present);
   await editor.close();
 }
 
@@ -414,7 +413,7 @@ async function showBundles(): Promise<void> {
   listed = next;
   const edit = (id: number | null) => openEditor(() => editor.show(id));
   const rows = saved.map(({ id, name, files, saved: at }) => {
-    const see = (present: boolean) => void viewBundle(id, present, false).catch(console.error);
+    const see = (present: boolean) => void viewBundle(id, present).catch(console.error);
     const open = button('', () => see(false), { className: 'recent-open', title: '새 창에서 이어서 봅니다' });
     const icon = element('span', { className: 'row-icon' });
     icon.dataset.icon = 'bundle';

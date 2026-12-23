@@ -421,11 +421,11 @@ async function bundle(start: Target, folder: string): Promise<void> {
   await evaluate(view, `document.querySelector('#bundle .tool-back').click()`);
   await press(view, '저장 안 함');
   await until('묶음 창 닫힘', async () => ((await targets()).some(({ title }) => title.startsWith('회의')) ? undefined : true));
-  // 목록에서 바로 연다. 이미 열려 있으면 그 창을 앞으로 가져온다.
-  for (let i = 0; i < 2; i++) {
-    await evaluate(start, `document.querySelector('#bundles .recent-open').click()`);
+  // 목록에서 바로 연다. 두 번 눌러도, 이미 열려 있어도 창은 하나다.
+  for (const clicks of [2, 1]) {
+    await evaluate(start, `for (let i = 0; i < ${clicks}; i++) document.querySelector('#bundles .recent-open').click()`);
     await windowOf('회의 ');
-    await sleep(1500);
+    await sleep(2000);
   }
   check((await targets()).filter(({ title }) => title.startsWith('회의')).length === 1, '묶음 목록에서 다시 열고, 창은 하나');
   askToClose((await windowOf('회의 ')).title);

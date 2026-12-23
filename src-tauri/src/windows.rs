@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::bounds::LastBounds;
+use crate::bundles::Bundles;
 use crate::images::{self, Benches};
 use crate::Documents;
 
@@ -33,26 +34,70 @@ pub struct Task {
 #[derive(Default)]
 pub struct Tasks {
     waiting: Mutex<HashMap<String, Task>>,
-    /// 창마다 보여 주는 묶음
-    bundles: Mutex<HashMap<String, u64>>,
+    /// 창마다 보여 주는 묶음과, 그 묶음을 저장한 때. 고쳐서 다시 저장한 묶음은 다른 것으로 친다.
+    bundles: Mutex<HashMap<String, (u64, Option<u64>)>>,
+    /// 창을 찾고 정하는 동안 잡는다. 두 번 눌러도 창이 둘 열리지 않게 한다. 창을 만지는 동안에는 잡지 않는다.
+    choosing: Mutex<()>,
+}
+
+/// 문서나 묶음을 보일 창
+enum Choice {
+    /// 이미 보여 주고 있다.
+    Showing(String),
+    /// 비어 있던 창에 맡겼다.
+    Reused(String),
+    /// 이제 만들어야 한다.
+    New(String),
 }
 
 impl Tasks {
     fn give(&self, label: &str, task: Task) {
         self.waiting.lock().unwrap().insert(label.to_owned(), task);
-        if let Some(id) = task.bundle {
-            self.bundles.lock().unwrap().insert(label.to_owned(), id);
-        }
     }
 
-    fn window_of(&self, bundle: u64) -> Option<String> {
-        self.bundles.lock().unwrap().iter().find(|(_, id)| **id == bundle).map(|(label, _)| label.clone())
+    /// 저장한 그대로의 묶음을 보여 주는 창. 없으면 새 창에 맡긴다.
+    fn choose_bundle(&self, id: u64, saved: Option<u64>, present: bool) -> Choice {
+        let _choosing = self.choosing.lock().unwrap();
+        let task = Task { bundle: Some(id), present };
+        let mut bundles = self.bundles.lock().unwrap();
+        if let Some((label, _)) = bundles.iter().find(|(_, shown)| **shown == (id, saved)) {
+            if present {
+                self.give(label, task);
+            }
+            return Choice::Showing(label.clone());
+        }
+        let label = next_label();
+        bundles.insert(label.clone(), (id, saved));
+        self.give(&label, task);
+        Choice::New(label)
+    }
+
+    /// 문서를 보여 주는 창. 없으면 `empty` 창이나 새 창에 맡긴다.
+    fn choose_document(&self, documents: &Documents, path: PathBuf, empty: impl FnOnce() -> Option<String>, present: bool) -> Choice {
+        let _choosing = self.choosing.lock().unwrap();
+        let task = Task { bundle: None, present };
+        if let Some(label) = documents.window_showing(&path) {
+            if present {
+                self.give(&label, task);
+            }
+            return Choice::Showing(label);
+        }
+        let choice = empty().map_or_else(|| Choice::New(next_label()), Choice::Reused);
+        let (Choice::Reused(label) | Choice::New(label) | Choice::Showing(label)) = &choice;
+        documents.assign(label, path);
+        self.give(label, task);
+        choice
     }
 
     pub fn forget(&self, label: &str) {
         self.waiting.lock().unwrap().remove(label);
         self.bundles.lock().unwrap().remove(label);
     }
+}
+
+fn next_label() -> String {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    format!("{WORK}{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
 
 fn front(window: &WebviewWindow) -> tauri::Result<()> {
@@ -84,47 +129,37 @@ pub fn home(app: &AppHandle) -> tauri::Result<()> {
     }
 }
 
-/// 문서나 묶음을 볼 창. 할 일을 먼저 정해야 화면이 뜨자마자 그 일을 한다.
-fn viewer(app: &AppHandle, path: Option<PathBuf>, task: Task) {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let label = format!("{WORK}{}", NEXT.fetch_add(1, Ordering::Relaxed));
-    let (documents, tasks) = (app.state::<Documents>(), app.state::<Tasks>());
-    if let Some(path) = path {
-        documents.assign(&label, path);
-    }
-    tasks.give(&label, task);
-    if let Err(error) = open(app, &label) {
-        eprintln!("창을 열지 못함: {error}");
-        documents.forget(&label);
-        tasks.forget(&label);
+/// 정한 창을 보여 준다. 할 일은 이미 맡겨 두어, 화면이 뜨자마자 그 일을 한다.
+fn show(app: &AppHandle, choice: Choice, present: bool) {
+    let (label, event) = match choice {
+        Choice::New(label) => {
+            if let Err(error) = open(app, &label) {
+                eprintln!("창을 열지 못함: {error}");
+                app.state::<Documents>().forget(&label);
+                app.state::<Tasks>().forget(&label);
+            }
+            return;
+        }
+        Choice::Showing(label) => (label, present.then_some("task")),
+        Choice::Reused(label) => (label, Some("document")),
+    };
+    // 아직 만드는 중이면 창이 없다. 다 뜨면 맡긴 일을 스스로 가져간다.
+    let Some(window) = app.get_webview_window(&label) else { return };
+    let _ = front(&window);
+    if let Some(event) = event {
+        let _ = app.emit_to(window.label(), event, ());
     }
 }
 
 /// 이미 열린 문서는 그 창을 앞으로 가져오고, 아니면 새 창에 연다.
 /// 문서를 열지 못해 비어 있는 `from` 창이면 그 창에 연다. 홈은 언제나 그대로 둔다. `present` 는 첫 문서만 발표한다.
 pub fn open_paths(app: &AppHandle, paths: Vec<PathBuf>, from: Option<&str>, present: bool) {
-    let documents = app.state::<Documents>();
-    let benches = app.state::<Benches>();
-    let tasks = app.state::<Tasks>();
+    let (documents, benches, tasks) = (app.state::<Documents>(), app.state::<Benches>(), app.state::<Tasks>());
     for (i, path) in images::one_per_folder(paths).into_iter().enumerate() {
         let path = std::path::absolute(&path).unwrap_or(path);
-        let task = Task { bundle: None, present: present && i == 0 };
-        if let Some(window) = documents.window_showing(&path).and_then(|label| app.get_webview_window(&label)) {
-            let _ = front(&window);
-            if task.present {
-                tasks.give(window.label(), task);
-                let _ = app.emit_to(window.label(), "task", ());
-            }
-            continue;
-        }
-        match from.filter(|label| *label != HOME && documents.of(label).is_none() && !benches.is_open(label)) {
-            Some(label) => {
-                documents.assign(label, path);
-                tasks.give(label, task);
-                let _ = app.emit_to(label, "document", ());
-            }
-            None => viewer(app, Some(path), task),
-        }
+        let present = present && i == 0;
+        let empty = || from.filter(|label| *label != HOME && documents.of(label).is_none() && !benches.is_open(label)).map(str::to_owned);
+        show(app, tasks.choose_document(&documents, path, empty, present), present);
     }
 }
 
@@ -133,21 +168,10 @@ pub fn show_home(app: AppHandle) -> tauri::Result<()> {
     home(&app)
 }
 
-/// 저장한 묶음을 이어서 볼 창을 연다. 이미 보고 있으면 그 창을 앞으로 가져온다. `changed` 는 방금 고친 묶음이다.
+/// 저장한 묶음을 이어서 볼 창을 연다. 저장한 그대로 보고 있으면 그 창을 앞으로 가져온다.
 #[tauri::command(async)]
-pub fn view_bundle(app: AppHandle, tasks: State<Tasks>, id: u64, present: bool, changed: bool) -> tauri::Result<()> {
-    let task = Task { bundle: Some(id), present };
-    match tasks.window_of(id).filter(|_| !changed).and_then(|label| app.get_webview_window(&label)) {
-        Some(window) => {
-            front(&window)?;
-            if present {
-                tasks.give(window.label(), task);
-                app.emit_to(window.label(), "task", ())?;
-            }
-        }
-        None => viewer(&app, None, task),
-    }
-    Ok(())
+pub fn view_bundle(app: AppHandle, tasks: State<Tasks>, bundles: State<Bundles>, id: u64, present: bool) {
+    show(&app, tasks.choose_bundle(id, bundles.saved_at(id), present), present);
 }
 
 /// 이 창이 뜨고 나서 할 일. 한 번만 준다.
@@ -160,17 +184,38 @@ pub fn take_task(window: WebviewWindow, tasks: State<Tasks>) -> Option<Task> {
 mod tests {
     use super::*;
 
+    fn label(choice: &Choice) -> (&str, &str) {
+        match choice {
+            Choice::Showing(label) => ("showing", label),
+            Choice::Reused(label) => ("reused", label),
+            Choice::New(label) => ("new", label),
+        }
+    }
+
     #[test]
-    fn a_task_is_given_once_and_the_bundle_is_remembered_until_the_window_closes() {
+    fn a_bundle_gets_one_window_until_it_is_saved_again() {
         let tasks = Tasks::default();
-        tasks.give("doc-1", Task { bundle: Some(7), present: false });
-        assert!(tasks.waiting.lock().unwrap().remove("doc-1").is_some());
-        assert_eq!(tasks.window_of(7).as_deref(), Some("doc-1"));
-        tasks.give("doc-1", Task { bundle: None, present: true });
-        assert_eq!(tasks.window_of(7).as_deref(), Some("doc-1"));
-        tasks.forget("doc-1");
-        assert_eq!(tasks.window_of(7), None);
-        assert!(tasks.waiting.lock().unwrap().is_empty());
+        let first = tasks.choose_bundle(7, Some(1), false);
+        let (kind, window) = label(&first);
+        assert_eq!(kind, "new");
+        // 창이 아직 뜨지 않았어도 둘째 창을 만들지 않는다.
+        assert_eq!(label(&tasks.choose_bundle(7, Some(1), true)), ("showing", window));
+        assert_eq!(tasks.waiting.lock().unwrap().remove(window), Some(Task { bundle: Some(7), present: true }));
+        let edited = tasks.choose_bundle(7, Some(2), false);
+        assert_eq!(label(&edited).0, "new");
+        assert_eq!(label(&tasks.choose_bundle(7, Some(2), false)), ("showing", label(&edited).1));
+        tasks.forget(label(&edited).1);
+        assert_eq!(label(&tasks.choose_bundle(7, Some(2), false)).0, "new");
+    }
+
+    #[test]
+    fn a_document_gets_one_window() {
+        let (tasks, documents) = (Tasks::default(), Documents::default());
+        let path = PathBuf::from("a.hwp");
+        let first = tasks.choose_document(&documents, path.clone(), || None, false);
+        assert_eq!(label(&first).0, "new");
+        assert_eq!(label(&tasks.choose_document(&documents, path, || None, false)), ("showing", label(&first).1));
+        assert_eq!(label(&tasks.choose_document(&documents, "b.hwp".into(), || Some("doc-9".into()), false)), ("reused", "doc-9"));
     }
 
     #[test]

@@ -76,6 +76,10 @@ impl Bundles {
         })
     }
 
+    pub fn saved_at(&self, id: u64) -> Option<u64> {
+        self.all.lock().unwrap().iter().find(|bundle| bundle.id == id)?.saved
+    }
+
     fn remove(&self, id: u64) -> io::Result<()> {
         self.change(|all| all.retain(|bundle| bundle.id != id))
     }

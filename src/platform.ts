@@ -332,8 +332,8 @@ export async function markUnsaved(screen: 'bundle' | 'pdf', unsaved: boolean): P
   if (isTauri()) await invoke('mark_unsaved', { unsaved: unsavedIn.size > 0 });
 }
 export const titleBundle = async (name: string | null): Promise<void> => (isTauri() ? invoke('title_bundle', { name }) : undefined);
-/** 저장한 묶음을 새 창에서 이어서 본다. changed 는 방금 고친 묶음이다. */
-export const viewBundle = (id: number, present: boolean, changed: boolean): Promise<void> => invoke('view_bundle', { id, present, changed });
+/** 저장한 묶음을 새 창에서 이어서 본다. 저장한 그대로 보고 있는 창이 있으면 그 창을 앞으로 가져온다. */
+export const viewBundle = (id: number, present: boolean): Promise<void> => invoke('view_bundle', { id, present });
 export const removeBundle = (id: number): Promise<void> => invoke('remove_bundle', { id });
 
 export interface FileDates {

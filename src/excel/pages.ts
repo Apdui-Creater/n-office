@@ -43,9 +43,9 @@ function cut(at: number[], from: number, to: number, room: number, forced: numbe
     if (at[stop] - at[start] <= room * SPARE) end = stop;
     else {
       while (end < stop && at[end + 1] - at[start] <= room) end++;
-      // 걸친 것이 있으면 그 앞에서 자른다. 그러면 페이지가 반도 차지 않을 때는 그대로 자른다.
-      const before = keep.filter(([a, b]) => a < end && b > end).reduce((least, [a]) => Math.min(least, a), end);
-      if (at[before] - at[start] >= room / 2) end = before;
+      // 걸친 것이 있으면 그 앞에서 자른다. 그러면 페이지가 반도 차지 않게 되는 것은 그대로 자른다.
+      const full = keep.filter(([a]) => at[a] - at[start] >= room / 2);
+      end = full.filter(([a, b]) => a < end && b > end).reduce((least, [a]) => Math.min(least, a), end);
     }
     pieces.push([start, end]);
     start = end;
