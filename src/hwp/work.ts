@@ -2,6 +2,7 @@ import type { HwpDocument } from '@rhwp/core';
 import { isReadOnlyHwp } from '../detect.ts';
 import { join } from './join.ts';
 import { pack, unpack, type Package } from './package.ts';
+import { hidePreview } from './preview.ts';
 import { cut, type Place } from './split.ts';
 
 export type HwpKind = 'hwp' | 'hwpx';
@@ -53,8 +54,8 @@ export interface Made {
   pages?: [from: number, to: number];
 }
 
-/** 열지 못한 까닭. readonly 는 만든 사람이 복사와 인쇄를 막아 둔 배포용 문서다. */
-export type Problem = 'locked' | 'wrong' | 'readonly' | 'broken';
+/** 하지 못한 까닭. readonly 는 만든 사람이 복사와 인쇄를 막아 둔 배포용 문서이고, differs 는 만든 파일의 글이 원본과 달라 저장하지 않은 것이다. */
+export type Problem = 'locked' | 'wrong' | 'readonly' | 'broken' | 'differs';
 
 export type HwpAnswer = { look: Look } | { files: Made[]; notes: string[]; count?: number } | { problem: Problem };
 
@@ -146,18 +147,36 @@ export class HwpWork {
     // 고친 문단의 화면이 옛것으로 남아 있을 수 있어 처음부터 다시 놓게 한다.
     doc.setDpi(doc.getDpi());
     const data = !password ? this.bytesOf(doc, kind) : ((kind === 'hwp' ? doc.exportHwpWithPassword(password) : doc.exportHwpxWithPassword(password)) as Uint8Array<ArrayBuffer>);
+    if (password && kind === 'hwp') hidePreview(data);
     const again = this.open({ data: data.buffer, kind, password });
     try {
-      if (letters(again) !== letters(doc)) throw new Error('저장한 파일의 글이 원본과 다름');
+      if (!this.sameText(doc, again, kind)) throw new Refused('differs');
     } finally {
       again.free();
     }
     return { data, kind };
   }
 
+  /**
+   * 고친 문서는 엔진이 칸의 높이를 다시 재지 않아 끝이 가려질 때가 있다. 저장한 파일에만 더 보이는 글이 있으면,
+   * 다른 형식으로 저장한 것과 견줘 정말 있는 글인지 본다. 빠지거나 바뀐 글이 있으면 언제나 거짓이다.
+   */
+  private sameText(doc: Doc, again: Doc, kind: HwpKind): boolean {
+    const [before, after] = [textsOf(doc), textsOf(again)];
+    if ([...before].some(([place, text]) => !after.get(place)?.startsWith(text))) return false;
+    if (before.size === after.size && [...before].every(([place, text]) => text === after.get(place))) return true;
+    const other = kind === 'hwp' ? 'hwpx' : 'hwp';
+    const twin = this.open({ data: this.bytesOf(doc, other).buffer, kind: other, password: '' });
+    try {
+      return letters(twin) === letters(again);
+    } finally {
+      twin.free();
+    }
+  }
+
   private look(doc: Doc): Look {
     const starts = parsed<number[]>(doc.getSectionStarts());
-    const page = (section: number) => parsed<{ page: number }>(doc.getPageOfPosition(section, 0)).page;
+    const page = (section: number) => pageOf(doc, section, 0) ?? 0;
     const fields = new Map(fieldsOf(doc).reverse().map(({ name, value }) => [name, value]));
     const { author, lastSavedBy } = parsed<{ author: string; lastSavedBy: string }>(doc.getDocumentSummary());
     return {
@@ -205,7 +224,7 @@ export class HwpWork {
     }
     const whole = this.open({ data: (await pack(join(packages, { restart }))).buffer, kind: 'hwpx', password: '' });
     try {
-      if (letters(whole).length !== text) throw new Error('합친 파일의 글이 원본과 다름');
+      if (letters(whole).length !== text) throw new Refused('differs');
       const notes = changed(pages, whole.pageCount());
       if (given.some(({ password }) => password)) notes.push('합친 파일에는 암호를 걸지 않음');
       if (ends) notes.push('문서 끝에 두는 미주는 합친 파일의 맨 뒤에 모임');
@@ -217,9 +236,10 @@ export class HwpWork {
 
   private async split(doc: Doc, kind: HwpKind, ranges: [number, number][], restart: boolean) {
     const from = await unpack(this.bytesOf(doc, 'hwpx'));
-    const places: (Place & { page: number })[] = list(doc.getSectionCount()).flatMap((section) =>
-      list(doc.getParagraphCount(section)).map((paragraph) => ({ section, paragraph, page: parsed<{ page: number }>(doc.getPageOfPosition(section, paragraph)).page })),
-    );
+    const places: (Place & { page: number })[] = [];
+    for (const section of list(doc.getSectionCount())) {
+      for (const paragraph of list(doc.getParagraphCount(section))) places.push({ section, paragraph, page: pageOf(doc, section, paragraph) ?? places.at(-1)?.page ?? 0 });
+    }
     const end = { section: doc.getSectionCount(), paragraph: 0 };
     const files: Made[] = [];
     const notes: string[] = [];
@@ -244,7 +264,7 @@ export class HwpWork {
     }
     // 빠짐없이 이어 나눴으면 글도 빠짐없이 들어 있어야 한다.
     const whole = ranges.every(([first], i) => first === (ranges[i - 1]?.[1] ?? 0)) && ranges.at(-1)?.[1] === doc.pageCount();
-    if (whole && text !== letters(doc).length) throw new Error('나눈 파일의 글이 원본과 다름');
+    if (whole && text !== letters(doc).length) throw new Refused('differs');
     if (moved) notes.push('페이지를 넘어 이어지는 문단과 표는 시작한 페이지의 파일에 통째로 넣음');
     return { files, notes };
   }
@@ -256,12 +276,15 @@ export class HwpWork {
       return made[0] + made[1];
     };
     // 앞에서 바꾼 글이 뒤의 찾을 말에 다시 걸리지 않게, 자리만 표시해 두었다가 한꺼번에 채운다. 긴 말부터 찾는다.
-    const mark = (i: number) => `\u27e6N-Vkit ${i}\u27e7`;
+    // 찾을 말에 걸리지 않도록, 글자가 정해지지 않은 자리의 글자 하나로 표시한다.
+    const mark = (i: number) => String.fromCodePoint(0x10fe00 + i);
     const order = list(pairs.length).sort((a, b) => pairs[b].find.length - pairs[a].find.length);
     if (pairs.length === 1) count = change(pairs[0].find, pairs[0].replace);
     else {
-      for (const i of order) count += change(pairs[i].find, mark(i));
-      for (const i of order) change(mark(i), pairs[i].replace);
+      const found = order.map((i) => change(pairs[i].find, mark(i)));
+      count = found.reduce((sum, n) => sum + n, 0);
+      // 표시한 자리를 모두 채우지 못했으면 표시가 문서에 남은 것이다.
+      for (const [at, i] of order.entries()) if (found[at] && change(mark(i), pairs[i].replace) !== found[at]) throw new Refused('differs');
     }
     if (!count) return { files: [], notes: [], count };
     return { files: [this.save(doc, kind)], notes: [], count };
@@ -276,7 +299,7 @@ export class HwpWork {
           const count = fieldsOf(doc).filter((field) => field.name === name).length;
           if (!count) notes.add(`"${name}" 누름틀이 없음`);
           // 글을 넣으면 번호가 바뀔 수 있어 그때마다 다시 찾는다.
-          for (let i = 0; i < count; i++) doc.setFieldValue(fieldsOf(doc).filter((field) => field.name === name)[i].fieldId, value);
+          for (let i = 0; i < count; i++) doc.setFieldValue(fieldsOf(doc).filter((field) => field.name === name)[i].fieldId, value.replace(/\r\n?/g, '\n'));
         }
         return this.save(doc, from.kind);
       } finally {
@@ -287,7 +310,9 @@ export class HwpWork {
   }
 
   private lock(doc: Doc, kind: HwpKind, password: string) {
-    return { files: [this.save(doc, kind, password)], notes: [] };
+    const { title, subject, author, keywords, comments, lastSavedBy } = parsed<Record<string, string | null>>(doc.getDocumentSummary());
+    const shown = [title, subject, author, keywords, comments, lastSavedBy].some((text) => text?.trim());
+    return { files: [this.save(doc, kind, password)], notes: shown ? ['제목과 작성자 같은 문서 정보는 암호 없이도 보임. 감추려면 [정보 지우기]를 먼저 하세요'] : [] };
   }
 
   private async images(doc: Doc) {
@@ -323,14 +348,48 @@ export class HwpWork {
 /** 머리말과 꼬리말에 엔진이 붙이는 문단 번호 */
 const REPEATED = 0xffffffff;
 
-/** 문서에 적힌 글. 빈칸과 엔진이 매긴 번호, 페이지마다 되풀이하는 머리말은 뺀다. */
-function letters(doc: Doc): string {
-  let text = '';
+interface Run {
+  text: string;
+  charStart?: number;
+  secIdx?: number;
+  paraIdx?: number;
+  parentParaIdx?: number;
+  controlIdx?: number;
+  cellPath?: unknown;
+}
+
+/**
+ * 문서에 적힌 글. 빈칸과 엔진이 매긴 번호, 페이지마다 되풀이하는 머리말은 뺀다.
+ * 페이지를 넘는 표는 칸이 놓이는 차례가 달라지고 제목 줄도 되풀이하므로, 그려진 차례가 아니라 문단마다 모아 적는다.
+ */
+function textsOf(doc: Doc): Map<string, string> {
+  const paragraphs = new Map<string, Map<string, Run>>();
   for (let page = 0; page < doc.pageCount(); page++) {
-    const { runs } = parsed<{ runs: { text: string; charStart?: number; paraIdx?: number }[] }>(doc.getPageTextLayout(page));
-    for (const run of runs) if (run.charStart !== undefined && run.paraIdx !== REPEATED) text += run.text;
+    for (const run of parsed<{ runs: Run[] }>(doc.getPageTextLayout(page)).runs) {
+      if (run.charStart === undefined || run.paraIdx === REPEATED) continue;
+      const place = JSON.stringify([run.secIdx, run.parentParaIdx, run.controlIdx, run.cellPath, run.paraIdx]);
+      const own = paragraphs.get(place) ?? new Map<string, Run>();
+      // 되풀이하는 것은 표의 제목 줄뿐이다. 각주는 서로 자리가 같게 나오므로 모두 센다.
+      paragraphs.set(place, own.set(run.cellPath ? `${run.charStart} ${run.text}` : String(own.size), run));
+    }
   }
-  return text.replace(/\s/g, '');
+  const texts = new Map<string, string>();
+  for (const [place, runs] of paragraphs) {
+    const text = [...runs.values()].sort((a, b) => a.charStart! - b.charStart!).map((run) => run.text).join('').replace(/\s/g, '');
+    if (text) texts.set(place, text);
+  }
+  return texts;
+}
+
+const letters = (doc: Doc): string => [...textsOf(doc)].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, text]) => text).join('');
+
+/** 문단이 놓인 페이지. 앞 문단에 묻혀 자리가 없는 빈 문단이면 undefined */
+function pageOf(doc: Doc, section: number, paragraph: number): number | undefined {
+  try {
+    return parsed<{ page: number }>(doc.getPageOfPosition(section, paragraph)).page;
+  } catch {
+    return undefined;
+  }
 }
 
 const changed = (before: number, after: number): string[] => (before === after ? [] : [`페이지 수가 ${before}에서 ${after}로 바뀜`]);

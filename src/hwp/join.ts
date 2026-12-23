@@ -92,8 +92,9 @@ export function join(packages: Package[], { restart }: JoinOptions): Package {
       moved.parts.set(part.id, id);
       parts.push({ ...part, id, href: `${folder}${name}d${i + 2}${extension ?? ''}` });
     }
-    header = joinFonts(header, other.header, moved);
-    for (const [list, name] of LISTS) header = joinList(header, other.header, list, name, moved);
+    const from = has(sections, '<hp:pageNum ') ? withoutPageStyle(other.header, header) : other.header;
+    header = joinFonts(header, from, moved);
+    for (const [list, name] of LISTS) header = joinList(header, from, list, name, moved);
     for (const part of parts.slice(-other.parts.length || parts.length)) {
       if (part.href.endsWith('.xml')) part.data = new TextEncoder().encode(redirect(new TextDecoder().decode(part.data), moved));
     }
@@ -103,6 +104,15 @@ export function join(packages: Package[], { restart }: JoinOptions): Package {
     sections.push(...own.map((xml) => redirect(xml, moved)));
   }
   return { header, sections, parts, zip: first.zip };
+}
+
+/** 페이지 번호는 이 이름의 스타일로 그린다. 앞 문서에 없으면 이름을 바꿔, 앞 문서의 페이지 번호까지 모양이 바뀌지 않게 한다. */
+function withoutPageStyle(from: string, header: string): string {
+  const named = (piece: string) => attribute(piece, 'type') === 'CHAR' && attribute(piece, 'name') === '쪽 번호';
+  if (pieces(listOf(header, 'styles') ?? '', 'style').some(named)) return from;
+  return pieces(listOf(from, 'styles') ?? '', 'style')
+    .filter(named)
+    .reduce((made, style) => made.replace(style, () => setAttribute(setAttribute(style, 'name', '쪽 번호 2'), 'engName', 'Page Number 2')), from);
 }
 
 function joinFonts(header: string, from: string, moved: Moved): string {

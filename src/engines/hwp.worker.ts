@@ -125,7 +125,8 @@ self.onmessage = async ({ data: request }: MessageEvent<HwpRequest>) => {
     if (request.op === 'open') {
       await init({ module_or_path: wasmUrl });
       if (request.data) bytes = new Uint8Array(request.data);
-      doc = HwpDocument.openForViewport(bytes, request.password ? new TextEncoder().encode(request.password) : null);
+      // 화면만 보는 방식은 암호가 걸린 문서를 열지 못한다.
+      doc = request.password ? HwpDocument.openWithPassword(bytes, request.password) : HwpDocument.openForViewport(bytes, null);
       bytes = new Uint8Array();
       let complete = false;
       while (known === 0 && !complete) complete = advance(0);

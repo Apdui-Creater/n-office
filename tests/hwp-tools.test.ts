@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { before, test } from 'node:test';
 import init, { HwpDocument } from '@rhwp/core';
 import JSZip from 'jszip';
+import { join } from '../src/hwp/join.ts';
+import { unpack } from '../src/hwp/package.ts';
 import { rangesIn, readRoster } from '../src/hwp/roster.ts';
 import { bodyOf } from '../src/hwp/split.ts';
 import { HwpWork, type Given, type HwpAnswer, type HwpJob, type HwpKind, type Look, type Made } from '../src/hwp/work.ts';
@@ -63,6 +65,15 @@ test('합치면 문서마다 페이지, 머리말, 그림이 그대로 이어진
   assert.equal(Object.keys(zip.files).filter((name) => /^BinData\/./.test(name)).length, 2);
 });
 
+test('앞 문서에 없던 페이지 번호 스타일이 앞 문서에 걸리지 않는다', async () => {
+  const plain = await unpack(new Uint8Array(HWPX));
+  plain.header = plain.header.replace('name="쪽 번호" engName="Page Number"', 'name="다른 이름" engName="Other"');
+  plain.sections[0] = plain.sections[0].replace('</hp:secPr>', '</hp:secPr><hp:ctrl><hp:pageNum pos="BOTTOM_CENTER" formatType="DIGIT" sideChar="-"/></hp:ctrl>');
+  const { header } = join([plain, await unpack(new Uint8Array(HWPX))], { restart: true });
+  assert.doesNotMatch(header, /name="쪽 번호"/);
+  assert.match(header, /name="쪽 번호 2" engName="Page Number 2"/);
+});
+
 test('페이지마다 나눠도 빠지는 글이 없고, 머리말과 구역 모양이 따라간다', async () => {
   const total = same(HWPX, 'hwpx').length;
   const ranges = Array.from({ length: total }, (_, i): [number, number] => [i, i + 1]);
@@ -104,6 +115,23 @@ test('암호를 걸고, 맞는 암호로만 열고, 다른 일을 해도 암호�
   }
 });
 
+test('바꿀 말이 다른 말의 자리 표시에 걸리지 않는다', async () => {
+  const before = same(HWPX, 'hwpx').join('');
+  const { files } = await made({ op: 'replace', from: given(HWPX, 'hwpx'), pairs: [{ find: '1', replace: '7' }, { find: '시험용', replace: '연습용' }, { find: 'n', replace: 'm' }], exact: true });
+  const after = pagesOf(files[0]).join('');
+  assert.equal(count(after, '연습용'), count(before, '시험용'));
+  assert.doesNotMatch(after, /\p{Private_Use}|N-V/u);
+});
+
+test('암호를 건 HWP 의 미리보기에 그림이 남지 않는다', async () => {
+  const { files } = await made({ op: 'lock', from: given(HWP, 'hwp'), password: '가나다1' });
+  const [before, after] = [HWP, files[0].data].map((data) => Buffer.from(data));
+  const picture = before.subarray(before.indexOf('\x89PNG', 'latin1')).subarray(0, 64);
+  assert.ok(picture.length === 64 && before.includes(picture));
+  assert.ok(!after.includes(picture));
+  assert.ok(after.includes('GIF89a'));
+});
+
 test('배포용 문서는 다루지 않는다', async () => {
   const bytes = new Uint8Array(HWP);
   bytes[Buffer.from(bytes).indexOf('HWP Document File\0') + 36] |= 4;
@@ -116,7 +144,8 @@ test('누름틀을 명단의 값으로 채워 한 줄에 한 부씩 만든다', 
   doc.insertClickHereField(0, 2, 0, '이름을 적는 곳', '', '성명', true);
   const form = given(doc.exportHwpx(), 'hwpx');
   assert.deepEqual((await look(form)).fields.map(({ name }) => name), ['성명']);
-  const { files } = await made({ op: 'fill', from: form, rows: [{ 성명: '홍길동' }, { 성명: '이영희' }] });
+  const { files } = await made({ op: 'fill', from: form, rows: [{ 성명: '홍길동' }, { 성명: '이영희' }, { 성명: '첫 줄\r\n둘째 줄' }] });
+  assert.ok(pagesOf(files.pop()!).join('').includes('첫줄둘째줄'));
   assert.deepEqual(files.map((file) => ['홍길동', '이영희'].map((name) => count(pagesOf(file).join(''), name))), [[2, 0], [0, 2]]);
 });
 
