@@ -104,3 +104,9 @@ Set-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/N-Vk
 Install '2-update' 'PDF 한글 한쇼 PowerPoint' @('한쇼', 'PowerPoint')
 Assert-Defaults '다시 설치' @{ '.pdf' = 'NVkit.pdf'; '.hwp' = 'NVkit.hwp'; '.show' = 'Other.Show'; '.pptx' = '' }
 if ((Get-ItemProperty 'HKCU:/Software/N-Vkit').DefaultKinds -ne 'pdf hwp') { throw '고른 것을 기억하지 않음' }
+
+# 다른 프로그램이 가져간 종류는 말없이 되찾지 않는다. /P 는 고르는 화면 없이 진행 상황만 보이는 설치다.
+Set-Item 'HKCU:/Software/Classes/.hwp' 'Other.Show'
+Start-Process $Setup -ArgumentList '/P' -Wait
+Assert-Defaults '자동 업데이트' @{ '.pdf' = 'NVkit.pdf'; '.hwp' = 'Other.Show'; '.show' = 'Other.Show' }
+Set-Item 'HKCU:/Software/Classes/.hwp' 'NVkit.hwp'

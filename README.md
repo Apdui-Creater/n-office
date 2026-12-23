@@ -26,7 +26,7 @@ PDF에 형광펜, 글, 메모, 도장 그림을 얹고, 양식을 채우고, 보
 - `src/notebook.ts` 발표노트를 저장하고 복원합니다. 문서가 바뀌면 `note-links.ts` 가 페이지를 다시 찾습니다.
 - `src-tauri/src/show.rs`, `notes.rs` 발표 창과 모니터, 노트 파일을 다룹니다.
 - `src/summary.ts` 문서에서 핵심 문장과 핵심어를 고릅니다. 새 문장을 만들지 않습니다.
-- `src/library.ts`, `indexer.ts` 전체 문서 검색과 뒤에서 하는 색인. 저장과 검색은 `src-tauri/src/index.rs` 가 SQLite 로 합니다.
+- `src/library.ts`, `indexer.ts` 전체 문서 검색과 뒤에서 하는 색인. 저장과 검색은 `src-tauri/src/index.rs` 가 SQLite 로 합니다. 색인한 뒤 파일이 바뀌었는지는 크기, 수정 시각, 파일 시스템의 변경 시각으로 보고, 애매하면 뒤에서 내용을 읽어 확인합니다.
 - `src/images/photo.ts` 사진 한 장을 보여 주는 화면. 넘겨 보기와 저장은 `src-tauri/src/images.rs` 가 합니다.
 - `src/images/tools.ts` 사진 도구 화면. 처리는 `edit.worker.ts` 가 화면과 따로 하고, 크기와 자리 계산은 `edit.ts` 에 있습니다.
 - `src/ai/` 배경과 얼굴을 찾고 사진을 늘립니다. `helper.ts` 가 일을 나눠 맡기고, `ai.worker.ts` 가 `public/ai/` 의 모델을 돌리고, 모델에 넣고 꺼내는 셈은 `photo.ts` 에 있습니다. 글자 인식도 여기의 `pool.ts` 와 `ort.ts` 를 씁니다.

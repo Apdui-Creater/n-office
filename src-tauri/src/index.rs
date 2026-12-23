@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -10,25 +11,83 @@ use std::time::UNIX_EPOCH;
 
 use rusqlite::{params, Connection, OptionalExtension, Result, Row};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 /// 저장하는 모양이나 글을 뽑는 방식이 바뀌면 올린다. 이전 색인은 비우고 다시 만든다.
-const VERSION: i32 = 2;
+const VERSION: i32 = 3;
 const MAX_DOCUMENTS: usize = 50;
 const MAX_PAGES: usize = 30;
 
-/// 파일이 그대로인지 가리는 값
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// 파일이 그대로인지 가리는 값. 하나라도 다르면 내용을 읽어 확인한다.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Stamp {
     size: i64,
     modified: i64,
+    /// 파일 시스템이 스스로 적는 변경 시각. 수정 시각을 그대로 둔 채 내용을 바꿔도 달라진다.
+    /// 알려 주지 않는 드라이브와, 이것을 적기 전에 색인한 문서는 0 이다.
+    changed: i64,
 }
 
 impl Stamp {
     pub fn of(path: &Path) -> Option<Self> {
         let data = fs::metadata(path).ok()?;
         let modified = data.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_millis();
-        Some(Self { size: data.len() as i64, modified: modified as i64 })
+        Some(Self { size: data.len() as i64, modified: modified as i64, changed: change_time(path).unwrap_or(0) })
     }
+
+    /// 크기와 수정 시각만 본 답
+    fn looks_like(&self, other: &Self) -> bool {
+        (self.size, self.modified) == (other.size, other.modified)
+    }
+}
+
+#[cfg(windows)]
+fn change_time(path: &Path) -> Option<i64> {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{FileBasicInfo, GetFileInformationByHandleEx, FILE_BASIC_INFO, FILE_READ_ATTRIBUTES};
+
+    // 내용은 읽지 않으므로 다른 프로그램이 잡고 있어도 열린다.
+    let file = fs::OpenOptions::new().access_mode(FILE_READ_ATTRIBUTES.0).open(path).ok()?;
+    let mut info = FILE_BASIC_INFO::default();
+    let size = std::mem::size_of::<FILE_BASIC_INFO>() as u32;
+    unsafe { GetFileInformationByHandleEx(HANDLE(file.as_raw_handle()), FileBasicInfo, (&raw mut info).cast(), size) }.ok()?;
+    Some(info.ChangeTime)
+}
+
+#[cfg(unix)]
+fn change_time(path: &Path) -> Option<i64> {
+    use std::os::unix::fs::MetadataExt;
+    let data = fs::metadata(path).ok()?;
+    Some(data.ctime() * 1_000_000_000 + data.ctime_nsec())
+}
+
+/// 내용이 이 PC에 없고 클라우드에만 있는 파일. 읽으면 내려받게 되므로 확인하느라 읽지 않는다.
+#[cfg(windows)]
+fn is_online_only(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN};
+    let away = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN;
+    fs::metadata(path).is_ok_and(|data| data.file_attributes() & away.0 != 0)
+}
+
+#[cfg(unix)]
+fn is_online_only(_: &Path) -> bool {
+    false
+}
+
+/// `fingerprint.ts` 와 같은 고유값
+fn hash_of(path: &Path) -> std::io::Result<String> {
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut part = vec![0; 1 << 20];
+    loop {
+        match file.read(&mut part)? {
+            0 => break,
+            read => hasher.update(&part[..read]),
+        }
+    }
+    Ok(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -129,6 +188,7 @@ struct Running {
 struct Document {
     id: i64,
     path: PathBuf,
+    hash: String,
     stamp: Stamp,
     state: String,
     error: Option<String>,
@@ -141,20 +201,13 @@ impl Document {
         Ok(Self {
             id: row.get("id")?,
             path: PathBuf::from(row.get::<_, String>("path")?),
-            stamp: Stamp { size: row.get("size")?, modified: row.get("modified")? },
+            hash: row.get("hash")?,
+            stamp: Stamp { size: row.get("size")?, modified: row.get("modified")?, changed: row.get("changed")? },
             state: row.get("state")?,
             error: row.get("error")?,
             empty: row.get("empty")?,
             unread: serde_json::from_str(&row.get::<_, String>("unread")?).unwrap_or_default(),
         })
-    }
-
-    fn source(&self) -> Source {
-        match Stamp::of(&self.path) {
-            None => Source::Missing,
-            Some(now) if now == self.stamp => Source::Same,
-            Some(_) => Source::Changed,
-        }
     }
 }
 
@@ -176,6 +229,11 @@ pub struct Index {
     paused: AtomicBool,
     running: Mutex<HashMap<i64, Running>>,
     database: Mutex<Connection>,
+    /// 내용까지 읽어 본 문서: 그때의 파일 상태와, 색인한 내용 그대로인지. 읽지 못했으면 없다.
+    checked: Mutex<HashMap<i64, (Stamp, Option<bool>)>>,
+    /// 내용을 읽어 확인할 문서
+    doubtful: Mutex<Vec<i64>>,
+    checking: AtomicBool,
     /// 색인에 아직 적지 못한 이름 바꾸기
     behind: Mutex<Vec<Vec<(PathBuf, PathBuf)>>>,
 }
@@ -195,6 +253,9 @@ impl Index {
             managed,
             paused: AtomicBool::new(false),
             running: Mutex::default(),
+            checked: Mutex::default(),
+            doubtful: Mutex::default(),
+            checking: AtomicBool::new(false),
             behind: Mutex::default(),
             database: Mutex::new(database),
         })
@@ -215,7 +276,7 @@ impl Index {
                     "failed" => State::Failed,
                     _ => State::Waiting,
                 },
-                source: document.source(),
+                source: self.source(&document),
                 error: document.error,
                 empty: document.empty,
                 unread: document.unread,
@@ -230,6 +291,71 @@ impl Index {
             excluded: self.excluded()?,
             documents,
         })
+    }
+
+    /// 색인한 뒤에 파일이 바뀌었는지. 겉만 보고 가릴 수 없으면 우선 크기와 수정 시각으로 답하고, 내용을 읽을 줄에 세운다.
+    fn source(&self, document: &Document) -> Source {
+        let Some(now) = Stamp::of(&document.path) else { return Source::Missing };
+        let answer = |same| if same { Source::Same } else { Source::Changed };
+        if now == document.stamp && now.changed != 0 {
+            return Source::Same;
+        }
+        if document.hash.is_empty() || now.size != document.stamp.size {
+            return answer(now.looks_like(&document.stamp));
+        }
+        match self.checked.lock().unwrap().get(&document.id) {
+            Some((seen, same)) if *seen == now => return answer(same.unwrap_or(now.looks_like(&document.stamp))),
+            _ => {}
+        }
+        let mut doubtful = self.doubtful.lock().unwrap();
+        if !doubtful.contains(&document.id) {
+            doubtful.push(document.id);
+        }
+        answer(now.looks_like(&document.stamp))
+    }
+
+    /// 확인할 문서가 있고 아무도 하고 있지 않으면 맡는다. 맡았으면 `check` 를 불러야 한다.
+    pub fn start_check(&self) -> bool {
+        !self.doubtful.lock().unwrap().is_empty()
+            && self.active().unwrap_or(false)
+            && !self.checking.swap(true, Ordering::Relaxed)
+    }
+
+    /// 줄에 선 문서의 내용을 읽어 색인한 것과 견준다. 화면에 보인 답이 달라지면 true.
+    /// 오래 걸릴 수 있어 화면을 기다리게 하는 곳에서 부르지 않는다.
+    pub fn check(&self) -> bool {
+        let mut differs = false;
+        // 멈추거나 끄면 남은 것은 다음에 상태를 볼 때 다시 줄에 선다.
+        while self.active().unwrap_or(false) {
+            let Some(id) = self.doubtful.lock().unwrap().pop() else { break };
+            differs |= self.check_one(id).unwrap_or_else(|error| {
+                eprintln!("문서가 바뀌었는지 확인하지 못함: {error}");
+                false
+            });
+        }
+        self.doubtful.lock().unwrap().clear();
+        self.checking.store(false, Ordering::Relaxed);
+        differs
+    }
+
+    fn check_one(&self, id: i64) -> Result<bool> {
+        let Some(document) = self.documents(&format!("WHERE id = {id}"))?.pop() else { return Ok(false) };
+        let Some(now) = Stamp::of(&document.path) else { return Ok(false) };
+        let hash = if is_online_only(&document.path) { None } else { hash_of(&document.path).ok() };
+        // 읽는 사이에 바뀌었으면 다음에 다시 본다.
+        if Stamp::of(&document.path) != Some(now) {
+            return Ok(false);
+        }
+        let same = hash.map(|hash| hash == document.hash);
+        self.checked.lock().unwrap().insert(id, (now, same));
+        if same == Some(true) {
+            // 다음부터는 겉만 보고 알 수 있다. 그사이 새로 색인했으면 그쪽이 맞다.
+            self.database.lock().unwrap().execute(
+                "UPDATE documents SET size = ?3, modified = ?4, changed = ?5 WHERE id = ?1 AND hash = ?2",
+                params![id, document.hash, now.size, now.modified, now.changed],
+            )?;
+        }
+        Ok(same.is_some_and(|same| same != now.looks_like(&document.stamp)))
     }
 
     pub fn enabled(&self) -> Result<Option<bool>> {
@@ -299,16 +425,11 @@ impl Index {
         self.follow_move(path, hash)?;
         self.add(path)?;
         let Some(document) = self.find(path)? else { return Ok(Begin::Later) };
-        let known: String = self.database.lock().unwrap().query_row(
-            "SELECT hash FROM documents WHERE id = ?1",
-            [document.id],
-            |row| row.get(0),
-        )?;
-        if document.state == "done" && known == hash {
+        if document.state == "done" && document.hash == hash {
             if let Some(stamp) = stamp {
                 self.database.lock().unwrap().execute(
-                    "UPDATE documents SET size = ?2, modified = ?3 WHERE id = ?1",
-                    params![document.id, stamp.size, stamp.modified],
+                    "UPDATE documents SET size = ?2, modified = ?3, changed = ?4 WHERE id = ?1",
+                    params![document.id, stamp.size, stamp.modified, stamp.changed],
                 )?;
             }
             return Ok(Begin::Done);
@@ -378,7 +499,8 @@ impl Index {
             }
         }
         change.execute(
-            "UPDATE documents SET hash = ?2, size = ?3, modified = ?4, state = 'done', error = NULL, empty = ?5, unread = ?6
+            "UPDATE documents SET hash = ?2, size = ?3, modified = ?4, state = 'done', error = NULL, empty = ?5, unread = ?6,
+                changed = ?7
              WHERE id = ?1",
             params![
                 id,
@@ -387,6 +509,7 @@ impl Index {
                 stamp.modified,
                 unread.is_empty() && pages.iter().all(|page| page.folded.is_empty()),
                 serde_json::to_string(unread).unwrap_or_default(),
+                stamp.changed,
             ],
         )?;
         change.commit()
@@ -397,8 +520,8 @@ impl Index {
         // 까닭을 적지 못하더라도 놓아야 다른 문서가 기다리지 않는다.
         self.release(id, window);
         self.database.lock().unwrap().execute(
-            "UPDATE documents SET state = 'failed', error = ?2, size = ?3, modified = ?4 WHERE id = ?1",
-            params![id, reason, stamp.size, stamp.modified],
+            "UPDATE documents SET state = 'failed', error = ?2, size = ?3, modified = ?4, changed = ?5 WHERE id = ?1",
+            params![id, reason, stamp.size, stamp.modified, stamp.changed],
         )?;
         Ok(())
     }
@@ -418,7 +541,7 @@ impl Index {
     fn stamp_of(&self, id: i64, window: &str) -> Option<Stamp> {
         let running = self.running.lock().unwrap();
         let job = running.get(&id).filter(|job| job.window == window)?;
-        Some(job.stamp.unwrap_or(Stamp { size: 0, modified: 0 }))
+        Some(job.stamp.unwrap_or_default())
     }
 
     /// 창이 닫히면 그 창이 맡은 색인을 놓는다.
@@ -509,7 +632,7 @@ impl Index {
                 id: document.id,
                 name: name(&document.path),
                 folder: folder(&document.path),
-                source: document.source(),
+                source: self.source(&document),
                 total,
                 pages,
             });
@@ -574,6 +697,9 @@ fn connect(file: &Path) -> Result<Connection> {
     let version: i32 = database.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if version == 1 {
         database.execute_batch("ALTER TABLE documents ADD COLUMN unread TEXT NOT NULL DEFAULT '[]';")?;
+    }
+    if version == 1 || version == 2 {
+        database.execute_batch("ALTER TABLE documents ADD COLUMN changed INTEGER NOT NULL DEFAULT 0;")?;
     } else if version != VERSION {
         database.execute_batch("DROP TABLE IF EXISTS pages; DROP TABLE IF EXISTS documents;")?;
     }
@@ -592,7 +718,8 @@ fn connect(file: &Path) -> Result<Connection> {
              state TEXT NOT NULL,
              error TEXT,
              empty INTEGER NOT NULL DEFAULT 0,
-             unread TEXT NOT NULL DEFAULT '[]'
+             unread TEXT NOT NULL DEFAULT '[]',
+             changed INTEGER NOT NULL DEFAULT 0
          );
          CREATE TABLE IF NOT EXISTS pages (
              document INTEGER NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
@@ -744,13 +871,13 @@ mod tests {
         assert!(index.search("늦은글", "").unwrap().is_empty());
         assert_eq!(index.status().unwrap().documents[0].state, State::Waiting);
         // 맡은 것을 확인한 직후에 꺼도 쓰지 않는다.
-        index.write(id, "1", Stamp { size: 0, modified: 0 }, &[page("늦은 글")], &[]).unwrap();
+        index.write(id, "1", Stamp::default(), &[page("늦은 글")], &[]).unwrap();
         assert!(index.search("늦은글", "").unwrap().is_empty());
         index.enable(true).unwrap();
         assert!(index.next(WINDOW).unwrap().is_some());
         // 저장하는 사이에 모두 지워도 되살아나지 않는다.
         index.clear().unwrap();
-        index.write(id, "1", Stamp { size: 0, modified: 0 }, &[page("늦은 글")], &[]).unwrap();
+        index.write(id, "1", Stamp::default(), &[page("늦은 글")], &[]).unwrap();
         assert!(index.status().unwrap().documents.is_empty());
     }
 
@@ -798,12 +925,122 @@ mod tests {
         let path = folder.join("a.hwp");
         fs::write(&path, b"1").unwrap();
         put(&index, &path, "1", &[page("예전 글")]);
-        index.database.lock().unwrap().execute_batch("ALTER TABLE documents DROP COLUMN unread; PRAGMA user_version = 1;").unwrap();
+        index.database.lock().unwrap().execute_batch("ALTER TABLE documents DROP COLUMN unread; ALTER TABLE documents DROP COLUMN changed; PRAGMA user_version = 1;").unwrap();
         let file = index.file.clone();
         drop(index);
         let index = Index::open(file, false).unwrap();
         assert_eq!(index.search("예전글", "").unwrap().len(), 1);
         assert!(index.status().unwrap().documents[0].unread.is_empty());
+    }
+
+    fn source_of(index: &Index, path: &Path) -> Source {
+        index.status().unwrap().documents.into_iter().find(|it| Path::new(&it.folder).join(&it.name) == path).unwrap().source
+    }
+
+    /// 화면이 상태를 물은 뒤 뒤에서 확인하는 데까지
+    fn check(index: &Index) -> bool {
+        index.start_check() && index.check()
+    }
+
+    fn put_file(index: &Index, path: &Path, text: &str) -> std::time::SystemTime {
+        fs::write(path, text).unwrap();
+        put(index, path, &hash_of(path).unwrap(), &[page(text)]);
+        fs::metadata(path).unwrap().modified().unwrap()
+    }
+
+    fn set_time(path: &Path, time: std::time::SystemTime) {
+        fs::File::options().write(true).open(path).unwrap().set_modified(time).unwrap();
+    }
+
+    /// 크기와 수정 시각이 같게 내용만 바꾼 파일을 알아보는가
+    fn replaced_file_is_noticed(index: &Index, folder: &Path) {
+        let (over, swapped) = (folder.join("덮어쓴 것.hwp"), folder.join("바꿔 넣은 것.hwp"));
+        for path in [&over, &swapped] {
+            let time = put_file(index, path, "처음 글");
+            assert_eq!(source_of(index, path), Source::Same);
+            assert!(!index.start_check());
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            if path == &over {
+                fs::write(path, "바뀐 글").unwrap();
+            } else {
+                let other = folder.join("새 파일");
+                fs::write(&other, "바뀐 글").unwrap();
+                fs::rename(other, path).unwrap();
+            }
+            set_time(path, time);
+            assert!(Stamp::of(path).unwrap().looks_like(&index.find(path).unwrap().unwrap().stamp));
+            source_of(index, path);
+            assert!(check(index));
+            assert_eq!(source_of(index, path), Source::Changed);
+            assert_eq!(index.search("처음글", "").unwrap().iter().find(|it| it.name == name(path)).unwrap().source, Source::Changed);
+            // 한 번 읽은 것은 다시 읽지 않는다.
+            assert!(!index.start_check());
+            // 열어서 다시 색인하면 제대로 돌아온다.
+            put(index, path, &hash_of(path).unwrap(), &[page("바뀐 글")]);
+            assert_eq!(source_of(index, path), Source::Same);
+        }
+    }
+
+    #[test]
+    fn file_replaced_with_the_same_size_and_time_is_noticed() {
+        let (index, folder) = index("replaced");
+        replaced_file_is_noticed(&index, &folder);
+    }
+
+    /// 이 PC의 관리용 공유를 거쳐 네트워크 드라이브와 같은 길(SMB)로 본다.
+    #[cfg(windows)]
+    #[test]
+    fn file_replaced_on_a_network_drive_is_noticed() {
+        let (index, folder) = index("network");
+        let local = folder.to_str().unwrap();
+        let shared = PathBuf::from(format!(r"\\localhost\{}${}", &local[..1], &local[2..]));
+        if !shared.is_dir() && std::env::var_os("CI").is_none() {
+            return;
+        }
+        replaced_file_is_noticed(&index, &shared);
+        // 다른 PC가 바꾼 것처럼 공유를 거치지 않고 바꾼다.
+        let time = put_file(&index, &shared.join("남이 바꾼 것.hwp"), "처음 글");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        fs::write(folder.join("남이 바꾼 것.hwp"), "바뀐 글").unwrap();
+        set_time(&folder.join("남이 바꾼 것.hwp"), time);
+        source_of(&index, &shared.join("남이 바꾼 것.hwp"));
+        check(&index);
+        assert_eq!(source_of(&index, &shared.join("남이 바꾼 것.hwp")), Source::Changed);
+    }
+
+    #[test]
+    fn untouched_content_is_not_called_changed() {
+        let (index, folder) = index("touched");
+        let path = folder.join("a.hwp");
+        let time = put_file(&index, &path, "그대로");
+        set_time(&path, time + std::time::Duration::from_secs(60));
+        assert_eq!(source_of(&index, &path), Source::Changed);
+        assert!(check(&index));
+        assert_eq!(source_of(&index, &path), Source::Same);
+        // 확인한 상태를 적어 두어 다시 켜도 읽지 않는다.
+        let file = index.file.clone();
+        drop(index);
+        let index = Index::open(file, false).unwrap();
+        assert_eq!(source_of(&index, &path), Source::Same);
+        assert!(!index.start_check());
+        // 멈춘 동안에는 읽지 않는다.
+        set_time(&path, time);
+        source_of(&index, &path);
+        index.pause(true);
+        assert!(!index.start_check());
+    }
+
+    #[test]
+    fn documents_without_a_change_time_are_read_once() {
+        let (index, folder) = index("unknown");
+        let path = folder.join("a.hwp");
+        put_file(&index, &path, "그대로");
+        index.database.lock().unwrap().execute("UPDATE documents SET changed = 0", []).unwrap();
+        assert_eq!(source_of(&index, &path), Source::Same);
+        assert!(index.start_check());
+        assert!(!index.check());
+        assert_eq!(source_of(&index, &path), Source::Same);
+        assert!(!index.start_check());
     }
 
     #[test]

@@ -1,22 +1,34 @@
-; 설치 창에서 고르는 파일 종류: (비트, 이름, 보일 이름, 창 안의 세로 자리). 비트와 이름은 src/assoc.rs 의 KINDS 와 같다.
+; 설치 창에서 고르는 파일 종류: (비트, 이름, 대표 확장자, 보일 이름, 창 안의 세로 자리). 비트와 이름은 src/assoc.rs 의 KINDS 와 같다.
 !macro NVKIT_EACH_KIND DO
-  !insertmacro ${DO} 1 pdf "PDF" "PDF (.pdf)" 30u
-  !insertmacro ${DO} 2 hwp "한글" "한글 (.hwp, .hwpx)" 43u
-  !insertmacro ${DO} 4 show "한쇼" "한쇼 (.show)" 56u
-  !insertmacro ${DO} 8 pptx "PowerPoint" "PowerPoint (.pptx)" 69u
-  !insertmacro ${DO} 16 docx "Word" "Word (.docx)" 82u
-  !insertmacro ${DO} 32 xlsx "Excel" "Excel (.xlsx, .xlsm)" 95u
-  !insertmacro ${DO} 64 photo "사진" "사진 (JPG, PNG, GIF 등)" 108u
+  !insertmacro ${DO} 1 pdf pdf "PDF" "PDF (.pdf)" 30u
+  !insertmacro ${DO} 2 hwp hwp "한글" "한글 (.hwp, .hwpx)" 43u
+  !insertmacro ${DO} 4 show show "한쇼" "한쇼 (.show)" 56u
+  !insertmacro ${DO} 8 pptx pptx "PowerPoint" "PowerPoint (.pptx)" 69u
+  !insertmacro ${DO} 16 docx docx "Word" "Word (.docx)" 82u
+  !insertmacro ${DO} 32 xlsx xlsx "Excel" "Excel (.xlsx, .xlsm)" 95u
+  !insertmacro ${DO} 64 photo jpg "사진" "사진 (JPG, PNG, GIF 등)" 108u
 !macroend
 
 Var KindsBefore ; 전에 고른 종류 "pdf hwp show", 처음이면 빈칸
 Var KindsPicked ; 이번에 고른 종류의 비트
 Var KindsText
 
+!macro KIND_KEPT BIT KIND EXT NAME LABEL TOP
+  ReadRegStr $R1 HKCU "Software\Classes\.${EXT}" ""
+  ${If} $R1 == "NVkit.${EXT}"
+    StrCpy $KindsBefore "$KindsBefore ${KIND}"
+  ${EndIf}
+!macroend
+
 ; 새 판을 설치하면서 옛 판을 먼저 지우면 고른 것도 지워지므로 창이 뜰 때 읽어 둔다.
+; 그사이 다른 프로그램이 가져간 종류는 되찾지 않는다.
 !define MUI_CUSTOMFUNCTION_GUIINIT RememberKinds
 Function RememberKinds
-  ReadRegStr $KindsBefore HKCU "Software\N-Vkit" "DefaultKinds"
+  ReadRegStr $R0 HKCU "Software\N-Vkit" "DefaultKinds"
+  ${If} $R0 != ""
+    StrCpy $KindsBefore "-"
+    !insertmacro NVKIT_EACH_KIND KIND_KEPT
+  ${EndIf}
 FunctionEnd
 
 ; 0.7.0 까지는 N-office 라는 이름이었다. 새 이름으로 설치한 뒤 옛 프로그램을 지운다.
@@ -38,12 +50,12 @@ FunctionEnd
   ${EndIf}
 !macroend
 
-!macro KIND_VAR BIT KIND NAME LABEL TOP
+!macro KIND_VAR BIT KIND EXT NAME LABEL TOP
   Var Kind_${KIND}
 !macroend
 !insertmacro NVKIT_EACH_KIND KIND_VAR
 
-!macro KIND_BOX BIT KIND NAME LABEL TOP
+!macro KIND_BOX BIT KIND EXT NAME LABEL TOP
   ${NSD_CreateCheckbox} 8u ${TOP} 90% 11u "${LABEL}"
   Pop $Kind_${KIND}
   IntOp $R1 $KindsPicked & ${BIT}
@@ -52,7 +64,7 @@ FunctionEnd
   ${EndIf}
 !macroend
 
-!macro KIND_READ BIT KIND NAME LABEL TOP
+!macro KIND_READ BIT KIND EXT NAME LABEL TOP
   ${NSD_GetState} $Kind_${KIND} $R1
   ${If} $R1 = ${BST_CHECKED}
     IntOp $KindsPicked $KindsPicked | ${BIT}
@@ -60,7 +72,7 @@ FunctionEnd
   ${EndIf}
 !macroend
 
-!macro KIND_NAME BIT KIND NAME LABEL TOP
+!macro KIND_NAME BIT KIND EXT NAME LABEL TOP
   IntOp $R1 $R0 & ${BIT}
   ${If} $R1 <> 0
     ${If} $KindsText != ""

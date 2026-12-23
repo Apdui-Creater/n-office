@@ -53,9 +53,24 @@ fn plain<T>(result: rusqlite::Result<T>) -> Answer<T> {
     result.map_err(|error| error.to_string())
 }
 
+/// 겉만 보고는 바뀌었는지 알 수 없던 문서를 뒤에서 읽어 확인하고, 보인 것과 다르면 화면을 고치게 한다.
+fn check_doubtful(app: &AppHandle) {
+    if !app.state::<Index>().start_check() {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if app.state::<Index>().check() {
+            let _ = changed(&app, Ok(()));
+        }
+    });
+}
+
 #[tauri::command(async)]
-pub fn index_status(index: State<Index>) -> Answer<Status> {
-    plain(index.status())
+pub fn index_status(app: AppHandle, index: State<Index>) -> Answer<Status> {
+    let status = plain(index.status());
+    check_doubtful(&app);
+    status
 }
 
 /// 켜면 최근 문서부터 색인할 줄에 세운다. 꺼도 쌓은 색인은 지우지 않는다.
@@ -147,8 +162,10 @@ pub fn fail_index(app: AppHandle, window: Webview, index: State<Index>, id: i64,
 }
 
 #[tauri::command(async)]
-pub fn search_index(index: State<Index>, wanted: String, first: String) -> Answer<Vec<Found>> {
-    plain(index.search(&wanted, &first))
+pub fn search_index(app: AppHandle, index: State<Index>, wanted: String, first: String) -> Answer<Vec<Found>> {
+    let found = plain(index.search(&wanted, &first));
+    check_doubtful(&app);
+    found
 }
 
 /// 찾은 문서를 그 페이지에서 연다. 파일이 없으면 false.

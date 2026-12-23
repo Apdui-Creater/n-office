@@ -165,7 +165,7 @@ mod registry {
     use std::path::{Path, PathBuf};
 
     use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
-    use windows_registry::{Key, CLASSES_ROOT, CURRENT_USER};
+    use windows_registry::{Key, CLASSES_ROOT, CURRENT_USER, LOCAL_MACHINE};
 
     use super::{bits, kinds_in, makers, split_icon, tells_type, Defaults, FIRST, TYPES};
 
@@ -300,7 +300,13 @@ mod registry {
         // 기본 앱이 된 뒤에는 바꾸기 전의 아이콘을 알 수 없으므로 적어 둔 것을 지킨다.
         let kept = current.as_deref().is_some_and(|it| it == mine).then(|| icon_of(&mine)).flatten();
         let kept = kept.filter(|icon| Path::new(split_icon(icon).0) != drawn);
-        let named = [current, read(CLASSES_ROOT, &format!(".{extension}"), ""), read(CURRENT_USER, BEFORE, extension)];
+        let named = [
+            current,
+            read(CLASSES_ROOT, &format!(".{extension}"), ""),
+            read(CURRENT_USER, BEFORE, extension),
+            // 우리가 이은 뒤에 설치한 프로그램의 이름은 여기에만 보인다.
+            read(LOCAL_MACHINE, &format!(r"{CLASSES}\.{extension}"), ""),
+        ];
         let programs = named.iter().flatten().map(String::as_str).chain(makers(extension).iter().copied());
         kept.or_else(|| programs.filter(|it| *it != mine).find_map(icon_of)).unwrap_or_else(|| format!("{},0", drawn.display()))
     }
