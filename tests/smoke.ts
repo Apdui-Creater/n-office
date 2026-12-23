@@ -380,6 +380,8 @@ async function bundle(start: Target, folder: string): Promise<void> {
   const other = await windowOf('발표.pptx ');
   await until('문서 열기', async () => (await evaluate<boolean>(other, `document.body.dataset.state === 'complete' && !document.querySelector('#notes textarea').disabled`)) || undefined);
   await press(start, '이어서 보기');
+  // 묶음을 고치는 동안에는 홈의 제목도 묶음 이름이다.
+  await until('홈으로 돌아감', async () => (await evaluate<string>(start, 'document.title')) === 'N-Vkit' || undefined);
   const view = await windowOf('회의 ');
   await until('이어서 보기', async () => (await evaluate<string>(view, 'document.body.dataset.state')) === 'complete' || undefined);
   const textIn = (selector: string) => evaluate<string>(view, `document.querySelector('${selector}').textContent`);
