@@ -356,6 +356,9 @@ fn bring(app: &AppHandle, label: &str, leave_full: bool) -> tauri::Result<()> {
                 return reveal(&window);
             }
             window.set_fullscreen(false)?;
+            if let Some(shown) = tabs.with(|layout| layout.at(frame).map(|strip| strip.active.clone())) {
+                let _ = app.emit_to(shown, "full-ended", ());
+            }
         }
         fill(app, &window, label)?;
         tabs.with(|layout| {

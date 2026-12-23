@@ -175,6 +175,11 @@ export function onCloseAsked(callback: () => void): void {
   if (isTauri()) void getCurrentWebview().listen('close-asked', callback);
 }
 
+/** 다른 탭을 보여 주느라 전체 화면이 끝나면 알려 준다. */
+export function onFullEnded(callback: () => void): void {
+  if (isTauri()) void getCurrentWebview().listen('full-ended', callback);
+}
+
 /** 문서와 따로 뜨는 창을 연다. 이미 떠 있으면 앞으로 가져온다. */
 export const openPanel = async (kind: 'help' | 'settings' | 'about'): Promise<void> => {
   if (isTauri()) await invoke('open_panel', { kind });

@@ -30,6 +30,7 @@ import {
   imagePlace,
   onCleared,
   onCloseAsked,
+  onFullEnded,
   onImagesAdded,
   isHome,
   onJump,
@@ -918,6 +919,7 @@ onCleared(() => {
     notes?.fail();
   });
 });
+onFullEnded(() => void fillWithPhoto(false));
 onCloseAsked(() => {
   void (async () => {
     if (show ? await show.askClose() : !dialogOpen()) await closeAfterAsking();
