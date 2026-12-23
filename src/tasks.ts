@@ -129,7 +129,7 @@ export function stepsPanel({ kind, steps, chosen, options, changed, edit, use }:
     note('할 단계를 고르세요. 위에서 아래 차례로 한 번에 합니다.'),
     element('ul', { className: 'steps' }, ...rows),
     heading('자주 쓰는 작업'),
-    ...(saved.length ? [element('ul', { className: 'tasks' }, ...saved)] : [note('고른 단계에 이름을 붙여 저장하면 다음부터 시작 화면에서 바로 쓸 수 있습니다.')]),
+    ...(saved.length ? [element('ul', { className: 'tasks' }, ...saved)] : [note('고른 단계에 이름을 붙여 저장하면 다음부터 홈 화면에서 바로 쓸 수 있습니다.')]),
     form,
     said,
   ];

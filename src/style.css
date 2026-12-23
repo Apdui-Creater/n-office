@@ -57,9 +57,9 @@ input, select { border: 1px solid var(--line); border-radius: 8px; color: inheri
 #start .lead { margin: 12px 0 0; font-size: 16px; }
 #areas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; width: min(960px, 100%); margin-top: 28px; text-align: left; }
 .area-card { display: flex; flex-direction: column; align-items: flex-start; padding: 22px 24px; border-radius: 16px; background: #fff; box-shadow: var(--shadow); }
-#tasks, #bundles { width: min(960px, 100%); margin-top: 16px; text-align: left; }
+#tasks { width: min(960px, 100%); margin-top: 28px; text-align: left; }
 #tasks[hidden] { display: none; }
-:is(#tasks, #bundles) small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
+#tasks small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
 .area-card h2 { margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -0.02em; }
 #start .area-card p { margin: 6px 0 16px; line-height: 1.5; }
 #start .area-card .hint { margin: 12px 0 0; font-size: 12px; }
@@ -91,22 +91,38 @@ input, select { border: 1px solid var(--line); border-radius: 8px; color: inheri
 #message input { font: inherit; padding: 4px 8px; width: 220px; }
 .late { animation: appear 0s 1s backwards; }
 @keyframes appear { from { visibility: hidden; } }
-#recent { width: min(960px, 100%); margin-top: 34px; text-align: left; }
-#recent h2 { margin: 0 0 12px; font-size: 17px; font-weight: 700; }
-#recent ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
-#recent li { position: relative; display: flex; flex-wrap: wrap; align-items: center; background: #fff; border: 1px solid transparent; border-radius: 12px; box-shadow: var(--shadow); }
-#recent li:hover { border-color: #b4dbd2; }
-#recent li button:not(.recent-open, .recent-remove) { margin: 0 12px 12px; }
-.recent-remove { position: absolute; top: 6px; right: 6px; padding: 0 7px; border: 0; background: none; color: var(--muted); font-size: 16px; opacity: 0; }
-#recent li:hover .recent-remove, .recent-remove:focus-visible { opacity: 1; }
-.recent-open { flex: 1 1 100%; justify-content: flex-start; gap: 12px; min-width: 0; border: 0; border-radius: 12px; padding: 14px; background: none; text-align: left; }
+.list-part { width: min(960px, 100%); margin-top: 28px; text-align: left; }
+.list-part h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 17px; font-weight: 700; }
+.list-part h2 small { color: var(--muted); font-size: 13px; font-weight: 400; }
+.list-part h2 button { margin-left: auto; font-size: 13px; font-weight: 600; }
+.list-part h2 .icon { width: 16px; height: 16px; }
+#start .list-empty { margin: 0; padding: 18px 20px; border-radius: 12px; background: #fff; box-shadow: var(--shadow); line-height: 1.5; }
+/* 여덟 줄 남짓 보이고, 더 있으면 표 안에서 스크롤한다. */
+.listing { max-height: 392px; overflow: auto; border-radius: 12px; background: #fff; box-shadow: var(--shadow); }
+.listing table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.listing th { position: sticky; top: 0; z-index: 1; padding: 9px 12px; background: #f7faf9; box-shadow: inset 0 -1px 0 var(--line); color: var(--muted); font-size: 12px; font-weight: 600; text-align: left; }
+.listing td { padding: 4px 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.listing td:first-child { color: var(--ink); }
+.listing tr + tr td { border-top: 1px solid var(--line); }
+.listing tbody tr { cursor: pointer; }
+.listing tbody tr:hover { background: var(--soft); }
+.listing .wide { width: 40%; }
+.listing .narrow { width: 104px; }
+.listing .extra { width: 88px; }
+.listing .actions { width: 116px; }
+.listing td:last-child { padding: 4px 8px; text-align: right; }
+.recent-open { display: flex; justify-content: flex-start; gap: 10px; width: 100%; min-width: 0; padding: 4px 0; border: 0; border-radius: 6px; background: none; text-align: left; }
 .recent-open:hover { background: none; }
-.recent-text { flex: 1; min-width: 0; }
-.recent-name { font-weight: 600; }
-.recent-open:disabled { background: none; cursor: default; color: inherit; }
-.recent-text span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.recent-text .recent-place { margin-top: 4px; }
-.recent-place { color: var(--muted); font-size: 0.86em; }
+.recent-open:disabled { cursor: default; color: var(--muted); }
+.recent-open .file-icon { width: 26px; height: 32px; padding-bottom: 4px; border-radius: 5px 10px 5px 5px; font-size: 7.5px; }
+.row-icon { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 32px; color: var(--accent); }
+.recent-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.recent-place { color: var(--muted); font-size: 0.93em; }
+.listing .recent-place + button { margin-left: 8px; padding: 3px 8px; font-size: 12px; }
+.row-button { width: 30px; height: 30px; padding: 0; border-color: transparent; background: none; color: var(--muted); }
+.row-button:hover { background: #fff; color: var(--accent); }
+.row-button .icon { width: 16px; height: 16px; }
+@media (max-width: 760px) { .listing .extra, .listing tr > :nth-child(3) { display: none; } .listing .narrow { width: 92px; } }
 #start .recent-clear { margin: 10px 0 0; text-align: right; }
 .stage { position: absolute; left: -100000px; top: 0; visibility: hidden; }
 button[aria-pressed='true'] { background: var(--soft); border-color: var(--accent); }
@@ -204,7 +220,7 @@ dialog .buttons { justify-content: flex-end; margin-top: 18px; }
 #library > div > .buttons { margin-top: 10px; }
 .exception { display: block; margin-top: 4px; color: #7a4b00; font-size: 12px; }
 #recent.covered { display: none; }
-#library { width: min(720px, 100%); margin-top: 22px; text-align: left; }
+#library { width: min(960px, 100%); margin-top: 22px; text-align: left; }
 .library-bar { display: flex; gap: 8px; }
 .library-bar input { flex: 1; min-width: 0; font: inherit; padding: 12px 18px; border-radius: 12px; background: #fff; box-shadow: var(--shadow); border-color: transparent; }
 #start .library-note { margin: 8px 2px; font-size: 0.86em; }
@@ -226,7 +242,7 @@ dialog .buttons { justify-content: flex-end; margin-top: 18px; }
 .managed span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #start .excluded { margin: 6px 2px; font-size: 0.86em; }
 #start { justify-content: flex-start; padding: 6vh 24px 40px; }
-#recent, #library, #side { font-size: var(--list-size, 14px); }
+#recent, #bundles, #library, #side { font-size: var(--list-size, 14px); }
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; }
 .setting.check { justify-content: flex-start; gap: 8px; }
 .setting select { font: inherit; padding: 4px 6px; min-width: 150px; }

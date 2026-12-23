@@ -19,6 +19,8 @@ export interface RecentDocument {
   name: string;
   folder: string;
   page: number;
+  /** 마지막으로 연 때. 옛 기록에는 없다. */
+  opened: number | null;
 }
 
 /**
@@ -31,10 +33,30 @@ export const documentName = (): Promise<string | null> =>
 export const readDocument = async (): Promise<ArrayBuffer> =>
   isTauri() ? invoke('read_document') : (await fetch(encodeURI(devFile()!))).arrayBuffer();
 
-/** 고른 파일이 이 창에 열리면 참 */
-export const pickFiles = async (): Promise<boolean> => (isTauri() ? invoke('pick_files') : false);
+/** 홈 창인가. 문서와 묶음은 언제나 다른 창에 열린다. 창 이름은 windows.rs 와 같아야 한다. */
+export const isHome = (): boolean => (isTauri() ? getCurrentWindow().label === 'doc-home' : !devFile());
 
-/** 창에서 문서를 떼어 낸다. 그 뒤에 여는 문서는 이 창에 열린다. */
+/** 홈을 앞으로 가져온다. 닫았으면 새로 연다. */
+export const showHome = async (): Promise<void> => (isTauri() ? invoke('show_home') : undefined);
+
+/** 새로 뜬 창이 할 일 */
+export interface WindowTask {
+  /** 이어서 볼 묶음 */
+  bundle: number | null;
+  /** 열고 나서 발표를 시작한다. */
+  present: boolean;
+}
+export const takeTask = async (): Promise<WindowTask | null> => (isTauri() ? invoke('take_task') : null);
+
+/** 이미 뜬 창에 할 일이 생기면 알려 준다. */
+export function onTask(callback: () => void): void {
+  if (isTauri()) void getCurrentWindow().listen('task', callback);
+}
+
+/** 고른 파일을 새 창에 연다. present 이면 열고 나서 발표를 시작한다. */
+export const pickFiles = async (present = false): Promise<void> => (isTauri() ? invoke('pick_files', { present }) : undefined);
+
+/** 열지 못한 문서를 창에서 떼어 낸다. 그 뒤에 여는 문서는 이 창에 열린다. */
 export const releaseDocument = async (): Promise<void> => (isTauri() ? invoke('release_document') : undefined);
 
 /** 이 창의 문서를 최근 문서 맨 위에 올리고, 지난번에 보던 상태를 돌려준다. 기록을 껐으면 올리지 않는다. */
@@ -48,6 +70,9 @@ export const recentDocuments = async (): Promise<RecentDocument[]> => (isTauri()
 
 /** 파일이 없으면 false */
 export const openRecent = (path: string): Promise<boolean> => invoke('open_recent', { path });
+
+/** 파일이 있는 폴더를 탐색기로 연다. 파일이 없으면 false */
+export const revealRecent = (path: string): Promise<boolean> => invoke('reveal_recent', { path });
 
 /** 옮겨진 파일을 다시 골라 연다. 보던 페이지는 그대로 이어진다. */
 export const relocateRecent = (path: string): Promise<void> => invoke('relocate_recent', { path });
@@ -202,9 +227,6 @@ export const openIndexed = (id: number, jump: Jump): Promise<boolean> => invoke(
 /** 검색 결과에서 열었으면 갈 자리. 한 번만 준다. */
 export const takeJump = async (): Promise<Jump | null> => (isTauri() ? invoke('take_jump') : null);
 
-/** 문서가 없는 시작 창으로 간다. */
-export const openLibrary = async (): Promise<void> => (isTauri() ? invoke('open_library') : undefined);
-
 /** 색인이 바뀌거나, 켜고 끄거나, 멈추고 다시 시작할 때마다 알려 준다. active 는 지금 색인을 해도 되는가다. */
 export function onIndex(callback: (active: boolean) => void): void {
   if (isTauri()) void getCurrentWindow().listen<boolean>('index', ({ payload }) => callback(payload));
@@ -284,6 +306,8 @@ export interface Bundle {
   name: string;
   /** 담은 파일의 이름 */
   files: string[];
+  /** 마지막으로 저장한 때. 옛 기록에는 없다. */
+  saved: number | null;
 }
 export interface BundleFile {
   file: ImageFile;
@@ -308,6 +332,8 @@ export async function markUnsaved(screen: 'bundle' | 'pdf', unsaved: boolean): P
   if (isTauri()) await invoke('mark_unsaved', { unsaved: unsavedIn.size > 0 });
 }
 export const titleBundle = async (name: string | null): Promise<void> => (isTauri() ? invoke('title_bundle', { name }) : undefined);
+/** 저장한 묶음을 새 창에서 이어서 본다. changed 는 방금 고친 묶음이다. */
+export const viewBundle = (id: number, present: boolean, changed: boolean): Promise<void> => invoke('view_bundle', { id, present, changed });
 export const removeBundle = (id: number): Promise<void> => invoke('remove_bundle', { id });
 
 export interface FileDates {

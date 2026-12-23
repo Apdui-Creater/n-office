@@ -2,7 +2,7 @@ import type { PptxViewer } from '@aiden0z/pptx-renderer';
 import { MAX_ROWS, rangeOf, readBook, type Book, type Borders, type Cell, type Edge, type Font, type Look, type Missing, type Range, type Run, type Sheet } from '../excel/book.ts';
 import { inside, resolve, type Extra } from '../excel/conditions.ts';
 import { drawingOf, drawingsIn, moveTo, toSlides, type Drawing, type ValuesOf } from '../excel/drawing.ts';
-import { paginate, place, SMALLEST, type Grid, type Tile } from '../excel/pages.ts';
+import { WIDEST, paginate, place, SMALLEST, type Grid, type Tile } from '../excel/pages.ts';
 import { tableLook, type TableLook } from '../excel/table-style.ts';
 import { shorter, show, type Shown } from '../excel/value.ts';
 import { DomText, createStage, stagedText } from './dom-text.ts';
@@ -57,7 +57,8 @@ class Paper {
     this.extraOf = resolve(sheet, book.palette);
     this.tables = sheet.tables.map((table) => ({ range: table.range, at: (row, column) => tableLook(table, book.palette, row, column) }));
     for (const { from, to, look } of sheet.columns) if (look !== undefined) for (let i = from; i <= Math.min(to, 1023); i++) this.columnLooks[i] = look;
-    this.grid = { x: this.columnsAt(Math.max(reach.columns, (this.used?.right ?? 0) + 2, 1)), y: [0] };
+    this.grid = { x: this.columnsAt(Math.max(reach.columns, (this.used?.right ?? 0) + 2 + SLACK.columns, 1)), y: [0] };
+    this.spill();
     this.grid.y = this.rowsAt(Math.max(reach.rows, (this.used?.bottom ?? 0) + 2, 1));
   }
 
@@ -94,11 +95,46 @@ class Paper {
     return used.bottom < 0 ? undefined : used;
   }
 
+  /** 쓰는 자리의 끝을 넘어 이어지는 글까지 넣는다. 아주 긴 글은 화면에 채워 읽을 수 있는 너비까지만 따라간다. */
+  private spill(): void {
+    const { used, grid: { x } } = this;
+    if (!used) return;
+    const ends = new Map<number, { first: Cell; last: Cell }>();
+    for (const cell of this.sheet.cells) {
+      if (this.empty(cell.row, cell.column)) continue;
+      const end = ends.get(cell.row);
+      if (!end) ends.set(cell.row, { first: cell, last: cell });
+      else if (cell.column > end.last.column) end.last = cell;
+      else if (cell.column < end.first.column) end.first = cell;
+    }
+    const wide = { ...used, left: 0, right: Math.max(used.right, x.findLastIndex((at) => at <= x[used.left] + WIDEST) - 1) };
+    let [from, to] = [x[used.left], x[used.right + 1]];
+    for (const { first, last } of ends.values()) {
+      if (!inside(used, first.row, first.column)) continue;
+      for (const cell of first === last ? [first] : [first, last]) {
+        const look = this.lookAt(cell.row, cell.column);
+        const { side, wraps } = flowOf(cell, look);
+        if (!this.spreads(cell, look, wraps) || look.horizontal === 'centerContinuous') continue;
+        const need = widest(String(cell.value), look.font) + PAD * 2 + look.indent * 9;
+        if (need <= x[cell.column + 1] - x[cell.column]) continue;
+        const [left, right] = this.reach(cell.row, cell.column, need, wide, side);
+        [from, to] = [Math.min(from, left), Math.max(to, right)];
+      }
+    }
+    used.left = Math.min(used.left, x.indexOf(from));
+    used.right = Math.max(used.right, x.indexOf(to) - 1);
+  }
+
+  /** 옆의 빈칸까지 이어 쓰는 글인가 */
+  private spreads(cell: Cell, look: Look, wraps: boolean): boolean {
+    return typeof cell.value === 'string' && !cell.error && !wraps && !this.merged.has(key(cell.row, cell.column)) && !look.shrink && !look.turn && look.horizontal !== 'fill';
+  }
+
   private columnsAt(count: number): number[] {
     const { sheet, book } = this;
     const normal = book.looks[0].font;
     // 너비는 기본 글꼴의 숫자 하나를 단위로 적혀 있다.
-    const digit = Math.max(1, Math.round(Math.max(...[...'0123456789'].map((letter) => widthOf(letter, normal)))));
+    const digit = Math.max(1, Math.round(digitOf(normal)));
     const px = (letters: number) => Math.trunc(((256 * letters + Math.trunc(128 / digit)) / 256) * digit);
     const basic = sheet.defaultWidth ? px(sheet.defaultWidth) : Math.ceil((sheet.baseWidth * digit + 5) / 8) * 8;
     const at = [0];
@@ -182,7 +218,10 @@ class Paper {
     if (cell.error) return { text: String(value) };
     const shown = show(value, look.format, this.book.date1904);
     if (typeof value !== 'number' || look.shrink || look.turn) return shown;
-    const fits = (text: string) => widthOf(text, look.font) + widthOf(shown.left ?? '', look.font) <= room + 1;
+    // 칸의 너비는 숫자 하나의 폭을 반올림해 정한 것이므로, 글의 폭도 그만큼 줄여 견준다.
+    const digit = digitOf(look.font);
+    const share = Math.min(1, Math.round(digit) / digit);
+    const fits = (text: string) => (widthOf(text, look.font) + widthOf(shown.left ?? '', look.font)) * share <= room + 1;
     if (fits(shown.text)) return shown;
     const short = /^general$/i.test(look.format) ? shorter(value, fits) : undefined;
     return short !== undefined ? { ...shown, text: short } : { text: '#'.repeat(Math.max(1, Math.floor(room / widthOf('#', look.font)))) };
@@ -260,7 +299,7 @@ class Paper {
           over.append(icon);
         }
         if (cell?.value === undefined || cell.value === '' || own.extra?.alone) continue;
-        over.append(this.textBox(cell, own, { x: box.x, width, height, top: box.y + dy }, range, dx, !!area));
+        over.append(this.textBox(cell, own, { x: box.x, width, height, top: box.y + dy }, range, dx));
       }
     }
     host.append(under);
@@ -268,21 +307,18 @@ class Paper {
     host.append(over);
   }
 
-  private textBox(cell: Cell, look: Dressed, box: { x: number; width: number; height: number; top: number }, range: Range, dx: number, merged: boolean): HTMLElement {
+  private textBox(cell: Cell, look: Dressed, box: { x: number; width: number; height: number; top: number }, range: Range, dx: number): HTMLElement {
     const { value } = cell;
     const indent = look.indent * 9;
-    const general = cell.error || typeof value === 'boolean' ? 'center' : typeof value === 'number' ? 'right' : 'left';
-    const side = { general, left: 'left', right: 'right', center: 'center', centerContinuous: 'center', distributed: 'center', justify: 'justify', fill: 'left' }[look.horizontal] ?? general;
-    const wraps = look.wrap || look.horizontal === 'justify' || look.horizontal === 'distributed';
+    const { side, wraps } = flowOf(cell, look);
     const room = box.width - PAD * 2 - indent;
     const shown = this.shownIn(cell, look, room);
     let font = look.font;
-    const natural = () => Math.max(...shown.text.split('\n').map((line) => widthOf(line, font)));
+    const natural = () => widest(shown.text, font);
     if (look.shrink && !wraps && natural() > room) font = { ...font, size: Math.max(1, ((font.size ?? 11) * room) / natural()) };
 
     let [from, to] = [box.x, box.x + box.width];
-    const text = typeof value === 'string' && !cell.error;
-    if (text && !wraps && !merged && !look.shrink && !look.turn && look.horizontal !== 'fill') {
+    if (this.spreads(cell, look, wraps)) {
       const need = natural() + PAD * 2 + indent;
       if (look.horizontal === 'centerContinuous') {
         // 뒤에 이어지는 같은 정렬의 빈칸까지가 한 칸이다.
@@ -307,6 +343,9 @@ class Paper {
       inner.style.alignSelf = 'center';
     }
     this.write(inner, cell, { ...look, font }, shown);
+    // 들어간다고 본 숫자가 조금 넘치면 글자 사이를 좁힌다.
+    const over = typeof value === 'number' && !look.turn && !wraps ? natural() + widthOf(shown.left ?? '', font) - room : 0;
+    if (over > 0) inner.style.letterSpacing = `${-over / (shown.text.length + (shown.left?.length ?? 0))}px`;
     if (shown.left) {
       const mark = document.createElement('span');
       mark.className = 'xl-left';
@@ -317,6 +356,18 @@ class Paper {
     made.append(inner);
     return made;
   }
+}
+
+/** 가장 넓은 숫자의 폭 */
+const digitOf = (font: Font): number => Math.max(...[...'0123456789'].map((letter) => widthOf(letter, font)));
+
+const widest = (text: string, font: Font): number => Math.max(...text.split('\n').map((line) => widthOf(line, font)));
+
+/** 글이 놓이는 쪽과, 칸 안에서 줄을 바꾸는지 */
+function flowOf({ value, error }: Cell, { horizontal, wrap }: Look): { side: string; wraps: boolean } {
+  const general = error || typeof value === 'boolean' ? 'center' : typeof value === 'number' ? 'right' : 'left';
+  const side = { general, left: 'left', right: 'right', center: 'center', centerContinuous: 'center', distributed: 'center', justify: 'justify', fill: 'left' }[horizontal] ?? general;
+  return { side, wraps: wrap || horizontal === 'justify' || horizontal === 'distributed' };
 }
 
 function dress(host: HTMLElement, { name, size, color, bold, italic, underline, strike, raised }: Font): void {
@@ -446,6 +497,7 @@ const LIMITS: Record<Missing, Omit<Limit, 'pages'>> = {
   sparklines: { text: '칸 안의 작은 차트(스파크라인)는 표시하지 않습니다' },
   comments: { text: '칸에 단 메모는 표시하지 않습니다' },
   rules: { text: '수식으로 정한 조건부 서식은 표시하지 않습니다' },
+  outside: { text: '인쇄 영역 밖의 내용은 보이지 않습니다', detail: '이 시트는 인쇄할 곳이 정해져 있어 그곳만 보여 줍니다. 엑셀에서 인쇄 영역을 해제하고 저장하면 모두 보입니다.' },
   charts: { text: '폭포, 트리맵 같은 새 차트는 표시하지 않습니다' },
 };
 
@@ -480,13 +532,16 @@ async function papersOf(book: Book): Promise<{ paper: Paper; pages: Page[] }[]> 
       (sum, each) => (sum ? { top: Math.min(sum.top, each.top), left: Math.min(sum.left, each.left), bottom: Math.max(sum.bottom, each.bottom), right: Math.max(sum.right, each.right) } : each),
       undefined,
     );
-    const last = { row: grid.y.length - 2, column: grid.x.length - 2 };
+    // 줄이나 칸 전체를 인쇄 영역으로 정했으면 쓰는 자리까지만 본다.
+    const last = { row: Math.min(grid.y.length - 2, (whole?.bottom ?? 0) + 2), column: Math.min(grid.x.length - 2, (whole?.right ?? 0) + 2) };
     const areas = (sheet.areas.length && whole ? sheet.areas : whole ? [whole] : []).map((area) => ({
       top: area.top,
       left: area.left,
       bottom: Math.min(area.bottom, Number.isFinite(area.bottom) ? last.row : whole!.bottom),
       right: Math.min(area.right, Number.isFinite(area.right) ? last.column : whole!.right),
     }));
+    const kept = (row: number, column: number) => areas.some((area) => inside(area, row, column));
+    if (sheet.areas.length && (sheet.cells.some(({ row, column, value }) => value !== undefined && value !== '' && !kept(row, column)) || covers.some(({ top, left }) => !kept(top, left)))) sheet.missing.add('outside');
     const keep = [...sheet.merges.filter(({ bottom, right }) => Number.isFinite(bottom + right)), ...covers];
     const parts = areas.filter(({ top, left, bottom, right }) => top <= bottom && left <= right).flatMap((area) => paginate(sheet, area, grid, keep));
     const pages = parts.map((part, number): Page => ({ paper, ...place(part, grid), number, count: parts.length }));

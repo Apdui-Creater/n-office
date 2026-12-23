@@ -26,6 +26,9 @@ const FILL = '\u0001';
 /** 표시 형식대로 적은 글. 형식이 잘못됐으면 값을 그대로 적는다. */
 export function show(value: Value, pattern: string, date1904: boolean): Shown {
   if (typeof value === 'boolean') return { text: value ? 'TRUE' : 'FALSE' };
+  // Windows 의 긴 날짜와 시각을 따르라는 형식은 한국어 Windows 의 것으로 적는다.
+  if (/^\[\$-F800\]/i.test(pattern)) pattern = 'yyyy"년" m"월" d"일" aaaa';
+  else if (/^\[\$-F400\]/i.test(pattern)) pattern = '[$-412]AM/PM h:mm:ss';
   // 요일(aaa)은 우리말로, 나머지 이름은 영어로 적는다. [$-412] 같은 표시가 있으면 그것을 따른다.
   const options = { locale: /a{3}/i.test(pattern) ? 'ko-KR' : 'en-US', epoch1904: date1904, skipChar: SKIP, fillChar: FILL };
   try {

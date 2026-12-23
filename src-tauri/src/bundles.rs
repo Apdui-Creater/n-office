@@ -17,6 +17,9 @@ struct Bundle {
     id: u64,
     name: String,
     files: Vec<Member>,
+    /// 마지막으로 저장한 때(1970년부터 센 밀리초). 0.19.0 전에 적은 것에는 없다.
+    #[serde(default)]
+    saved: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -61,13 +64,14 @@ impl Bundles {
 
     /// 새 묶음은 맨 앞에 넣는다. 그사이 지운 묶음이면 새로 만든다.
     fn save(&self, id: Option<u64>, name: String, files: Vec<Member>) -> io::Result<u64> {
+        let saved = Some(store::now());
         self.change(|all| {
             if let Some(bundle) = all.iter_mut().find(|bundle| Some(bundle.id) == id) {
-                (bundle.name, bundle.files) = (name, files);
+                (bundle.name, bundle.files, bundle.saved) = (name, files, saved);
                 return bundle.id;
             }
             let id = all.iter().map(|bundle| bundle.id).max().unwrap_or(0) + 1;
-            all.insert(0, Bundle { id, name, files });
+            all.insert(0, Bundle { id, name, files, saved });
             id
         })
     }
@@ -111,6 +115,7 @@ pub struct Listing {
     id: u64,
     name: String,
     files: Vec<String>,
+    saved: Option<u64>,
 }
 
 fn name_of(path: &Path) -> String {
@@ -120,7 +125,7 @@ fn name_of(path: &Path) -> String {
 #[tauri::command]
 pub fn bundles(bundles: State<Bundles>) -> Vec<Listing> {
     let all = bundles.all.lock().unwrap();
-    all.iter().map(|Bundle { id, name, files }| Listing { id: *id, name: name.clone(), files: files.iter().map(|each| name_of(&each.path)).collect() }).collect()
+    all.iter().map(|Bundle { id, name, files, saved }| Listing { id: *id, name: name.clone(), files: files.iter().map(|each| name_of(&each.path)).collect(), saved: *saved }).collect()
 }
 
 #[derive(Serialize)]
@@ -202,7 +207,9 @@ mod tests {
         assert_eq!(bundles.save(Some(first), "3월 회의".into(), vec![member("a.hwp", 1)]).unwrap(), first);
         let again = Bundles::load(file);
         assert_eq!(*again.all.lock().unwrap(), *bundles.all.lock().unwrap());
-        assert_eq!(again.all.lock().unwrap()[1], Bundle { id: first, name: "3월 회의".into(), files: vec![member("a.hwp", 1)] });
+        let kept = again.all.lock().unwrap()[1].clone();
+        assert!(kept.saved.is_some());
+        assert_eq!((kept.id, kept.name, kept.files), (first, "3월 회의".into(), vec![member("a.hwp", 1)]));
         again.remove(second).unwrap();
         assert_eq!(again.all.lock().unwrap().len(), 1);
         // 다른 창에서 지운 묶음을 저장하면 새로 생긴다.

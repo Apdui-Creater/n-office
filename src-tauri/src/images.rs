@@ -616,13 +616,13 @@ fn behind(app: &AppHandle, notes: io::Result<()>, recent: io::Result<()>, bundle
 
 /// 탐색기는 따옴표를 스스로 읽으므로, 경로를 규칙대로 감싸 넘긴다. 파일 이름에는 따옴표가 들 수 없다.
 #[cfg(windows)]
-fn reveal(path: &Path) -> io::Result<()> {
+pub fn reveal(path: &Path) -> io::Result<()> {
     use std::os::windows::process::CommandExt;
     std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", path.display())).spawn().map(drop)
 }
 
 #[cfg(not(windows))]
-fn reveal(_: &Path) -> io::Result<()> {
+pub fn reveal(_: &Path) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
 

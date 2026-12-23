@@ -116,7 +116,7 @@ export interface Sheet {
   /** 보여 줄 수 없는 것 */
   missing: Set<Missing>;
 }
-export type Missing = 'values' | 'rows' | 'sparklines' | 'comments' | 'rules' | 'charts';
+export type Missing = 'values' | 'rows' | 'sparklines' | 'comments' | 'rules' | 'charts' | 'outside';
 export interface Condition {
   ranges: Range[];
   priority: number;

@@ -11,7 +11,8 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::index::{Begin, Found, Index, Job, PageText, Status};
 use crate::recent::Recent;
-use crate::{new_window, open_paths, Documents, NO_DOCUMENT};
+use crate::windows::open_paths;
+use crate::{Documents, NO_DOCUMENT};
 
 /// 검색 결과에서 열 때, 그 문서의 창이 뜨면 갈 자리
 #[derive(Default)]
@@ -156,7 +157,7 @@ pub fn open_indexed(app: AppHandle, index: State<Index>, jumps: State<Jumps>, id
     let Some(path) = plain(index.path(id))?.filter(|path| path.is_file()) else { return Ok(false) };
     jumps.0.lock().unwrap().insert(path.clone(), jump);
     let shown = app.state::<Documents>().window_showing(&path);
-    open_paths(&app, vec![path], None);
+    open_paths(&app, vec![path], None, false);
     // 이미 열려 있던 창에는 자리가 정해졌다고 알린다.
     if let Some(label) = shown {
         let _ = app.emit_to(label, "jump", ());
@@ -170,19 +171,3 @@ pub fn take_jump(window: WebviewWindow, documents: State<Documents>, jumps: Stat
     jumps.0.lock().unwrap().remove(&path)
 }
 
-/// 문서가 없는 시작 창을 앞으로 가져오거나 새로 연다.
-#[tauri::command(async)]
-pub fn open_library(app: AppHandle) -> tauri::Result<()> {
-    let documents = app.state::<Documents>();
-    let empty = app
-        .webview_windows()
-        .into_iter()
-        .find(|(label, _)| crate::is_document(label) && documents.of(label).is_none());
-    match empty {
-        Some((_, window)) => {
-            let _ = window.unminimize();
-            window.set_focus()
-        }
-        None => new_window(&app, None),
-    }
-}

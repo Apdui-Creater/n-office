@@ -65,6 +65,8 @@ test('표시 형식대로 적는다', () => {
   assert.equal(text(46379, 'm"월" d"일"(aaa)'), '12월 23일(수)');
   assert.equal(text(1.5, '[h]:mm'), '36:00');
   assert.equal(text(1234567, '#,##0,"천원"'), '1,235천원');
+  assert.equal(text(46379, '[$-F800]dddd\\,\\ mmmm\\ dd\\,\\ yyyy'), '2026년 12월 23일 수요일');
+  assert.equal(text(46379.63, '[$-F400]h:mm:ss\\ AM/PM'), '오후 3:07:12');
   const money = show(1234567, BUILT_IN[42], false);
   assert.deepEqual([money.left?.trim(), money.text.trim()], ['₩', '1,234,567'], '통화 기호는 칸의 왼쪽 끝에 둔다');
   assert.equal(show('글', '0.0', false).text, '글');

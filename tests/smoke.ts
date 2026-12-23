@@ -324,7 +324,8 @@ async function bundle(start: Target, folder: string): Promise<void> {
   const originals = names.map((name) => readFileSync(join(folder, name)));
   const text = (selector: string) => evaluate<string>(start, `document.querySelector('${selector}').textContent`);
   const saved = (what: string) => until(what, async () => (await text('#pdf-tools .tool-result')).includes('저장했습니다') || undefined);
-  await evaluate(start, `document.querySelector('#bundle-cards .tool-card').click()`);
+  await shoot(start, 'home-lists');
+  await evaluate(start, `document.querySelector('#bundles [aria-label="고치기"]').click()`);
   await until('묶음 열기', async () => (await evaluate<number>(start, `document.querySelectorAll('.bundle-card').length`)) === names.length || undefined);
   await shoot(start, 'bundle');
 
@@ -379,44 +380,56 @@ async function bundle(start: Target, folder: string): Promise<void> {
   const other = await windowOf('발표.pptx ');
   await until('문서 열기', async () => (await evaluate<boolean>(other, `document.body.dataset.state === 'complete' && !document.querySelector('#notes textarea').disabled`)) || undefined);
   await press(start, '이어서 보기');
-  await until('이어서 보기', async () => (await evaluate<string>(start, 'document.body.dataset.state')) === 'complete' || undefined);
-  check((await text('#page-count')) === '26', '묶음을 이어서 보기', await text('#status b'));
-  const go = (page: number) => evaluate(start, `document.getElementById('page').value = '${page}'; document.getElementById('page').dispatchEvent(new Event('change'))`);
-  await evaluate(start, `document.getElementById('notes').hidden && document.getElementById('notes-toggle').click()`);
+  const view = await windowOf('회의 ');
+  await until('이어서 보기', async () => (await evaluate<string>(view, 'document.body.dataset.state')) === 'complete' || undefined);
+  const textIn = (selector: string) => evaluate<string>(view, `document.querySelector('${selector}').textContent`);
+  check(await evaluate<boolean>(start, `!document.getElementById('start').hidden`), '묶음은 새 창에 열리고 홈은 그대로임');
+  check((await textIn('#page-count')) === '26', '묶음을 이어서 보기', await textIn('#status b'));
+  const go = (page: number) => evaluate(view, `document.getElementById('page').value = '${page}'; document.getElementById('page').dispatchEvent(new Event('change'))`);
+  await evaluate(view, `document.getElementById('notes').hidden && document.getElementById('notes-toggle').click()`);
   await go(6);
-  await until('잠긴 노트', async () => (await evaluate<string>(start, `document.querySelector('#notes textarea').placeholder`)).includes('다른 창') || undefined);
+  await until('잠긴 노트', async () => (await evaluate<string>(view, `document.querySelector('#notes textarea').placeholder`)).includes('다른 창') || undefined);
   await go(5);
-  await until('노트 칸', async () => (await evaluate<boolean>(start, `!document.querySelector('#notes textarea').disabled`)) || undefined);
+  await until('노트 칸', async () => (await evaluate<boolean>(view, `!document.querySelector('#notes textarea').disabled`)) || undefined);
   check(true, '다른 창에 열린 문서의 노트만 잠금');
-  await shoot(start, 'bundle-view');
+  await shoot(view, 'bundle-view');
 
   await pretendTwoScreens(start);
-  await evaluate(start, `document.getElementById('show-start').click()`);
-  await until('발표 시작 창', async () => (await evaluate<boolean>(start, `!!document.querySelector('.screen-map .chosen')`)) || undefined);
-  await press(start, '지금 페이지부터 (5페이지)');
+  await evaluate(view, `document.getElementById('show-start').click()`);
+  await until('발표 시작 창', async () => (await evaluate<boolean>(view, `!!document.querySelector('.screen-map .chosen')`)) || undefined);
+  await press(view, '지금 페이지부터 (5페이지)');
   const audience = await windowOf('N-Vkit 청중 화면');
   const shown = () => evaluate<string>(audience, `[...document.querySelectorAll('.sheet')].filter((s) => s.style.visibility === 'visible').map((s) => s.textContent || 'canvas').join()`);
   await until('청중 화면의 한글', async () => (await shown()) === 'canvas' || undefined);
-  check((await text('.presenter h3')).includes('발표.pptx 2페이지'), '다음 문서를 시작 페이지부터 미리 보여 줌', await text('.presenter h3'));
-  await shoot(start, 'bundle-presenter');
+  check((await textIn('.presenter h3')).includes('발표.pptx 2페이지'), '다음 문서를 시작 페이지부터 미리 보여 줌', await textIn('.presenter h3'));
+  await shoot(view, 'bundle-presenter');
   await evaluate(audience, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', code: 'PageDown' }))`);
   await until('청중 화면의 다음 문서', async () => (await shown()).includes('표와 차트') || undefined);
   check(true, '발표가 다음 문서로 이어짐');
-  await press(start, '발표 끝내기');
+  await press(view, '발표 끝내기');
   await until('청중 화면 닫힘', async () => ((await targets()).some((t) => t.title.includes('청중')) ? undefined : true));
   check(names.every((name, i) => readFileSync(join(folder, name)).equals(originals[i])), '묶음의 원본은 그대로임');
 
-  await evaluate(start, `document.getElementById('bundle-edit').click()`);
-  await until('묶음 고치기', async () => (await evaluate<boolean>(start, `!document.getElementById('bundle').hidden && document.querySelectorAll('.bundle-card').length === ${names.length}`)) || undefined);
+  await evaluate(view, `document.getElementById('bundle-edit').click()`);
+  await until('묶음 고치기', async () => (await evaluate<boolean>(view, `!document.getElementById('bundle').hidden && document.querySelectorAll('.bundle-card').length === ${names.length}`)) || undefined);
   // 고친 뒤에는 창을 닫으려 해도 먼저 묻는다.
-  await evaluate(start, `const page = document.querySelector('.bundle-start input'); page.value = '2'; page.dispatchEvent(new Event('change'))`);
+  await evaluate(view, `const page = document.querySelector('.bundle-start input'); page.value = '2'; page.dispatchEvent(new Event('change'))`);
   await sleep(300);
-  askToClose(await evaluate<string>(start, 'document.title'));
-  await until('저장할지 물음', async () => (await evaluate<boolean>(start, `!!document.querySelector('.ask')`)) || undefined);
-  await press(start, '취소');
-  await evaluate(start, `document.querySelector('#bundle .tool-back').click()`);
-  await press(start, '저장 안 함');
-  await until('시작 화면', async () => (await evaluate<boolean>(start, `!document.getElementById('start').hidden`)) || undefined);
+  askToClose(await evaluate<string>(view, 'document.title'));
+  await until('저장할지 물음', async () => (await evaluate<boolean>(view, `!!document.querySelector('.ask')`)) || undefined);
+  await press(view, '취소');
+  await evaluate(view, `document.querySelector('#bundle .tool-back').click()`);
+  await press(view, '저장 안 함');
+  await until('묶음 창 닫힘', async () => ((await targets()).some(({ title }) => title.startsWith('회의')) ? undefined : true));
+  // 목록에서 바로 연다. 이미 열려 있으면 그 창을 앞으로 가져온다.
+  for (let i = 0; i < 2; i++) {
+    await evaluate(start, `document.querySelector('#bundles .recent-open').click()`);
+    await windowOf('회의 ');
+    await sleep(1500);
+  }
+  check((await targets()).filter(({ title }) => title.startsWith('회의')).length === 1, '묶음 목록에서 다시 열고, 창은 하나');
+  askToClose((await windowOf('회의 ')).title);
+  await until('묶음 창 닫힘', async () => ((await targets()).some(({ title }) => title.startsWith('회의')) ? undefined : true));
 }
 
 /** 파일을 고르는 창은 자동으로 누를 수 없어, 저장해 둔 묶음의 파일을 비교 화면에 넘긴다. */
@@ -652,8 +665,8 @@ try {
   await until('프로그램 종료', async () => ((await targets()).length ? undefined : true));
   await sleep(2000);
   app = run([]);
-  const start = await windowOf('N-Vkit');
-  const recent = await until('최근 문서', async () => (await evaluate<number>(start, `document.querySelectorAll('#recent li').length`)) || undefined);
+  let start = await windowOf('N-Vkit');
+  const recent = await until('최근 문서', async () => (await evaluate<number>(start, `document.querySelectorAll('#recent tbody tr').length`)) || undefined);
   check(recent === files.length, `껐다 켠 뒤 최근 문서 ${recent}개`);
   await shoot(start, 'start');
   // 색인을 켜면 열었던 문서를 뒤에서 읽고, 모두에서 찾아 그 페이지를 연다.
@@ -687,6 +700,19 @@ try {
     return at === '4' ? at : undefined;
   });
   check(true, `최근 문서에서 열면 보던 ${page}페이지부터 보임`);
+  check(await evaluate<boolean>(start, `!document.getElementById('start').hidden && document.getElementById('home').hidden`), '문서는 새 창에 열리고 홈은 그대로임');
+  // 홈을 닫아도 문서 창은 남고, 문서 창에서 홈을 다시 부를 수 있다.
+  const homes = async () => (await targets()).filter(({ title }) => title === 'N-Vkit');
+  askToClose('N-Vkit');
+  await until('홈 닫힘', async () => ((await homes()).length ? undefined : true));
+  const paper = await windowOf('elements.pdf ');
+  await evaluate(paper, `document.getElementById('home').click()`);
+  start = await windowOf('N-Vkit');
+  await until('다시 연 홈', async () => (await evaluate<number>(start, `document.querySelectorAll('#recent tbody tr').length`)) === files.length || undefined);
+  await evaluate(paper, `document.getElementById('home').click()`);
+  run([]);
+  await sleep(2000);
+  check((await homes()).length === 1, '홈은 하나만 열림');
 
   run([files[2]]);
   const slides = await windowOf('elements.pptx ');
@@ -807,7 +833,7 @@ try {
   app = run([]);
   const empty = await windowOf('N-Vkit');
   await until('시작 화면', async () => (await evaluate<boolean>(empty, `!!document.querySelector('.library-bar')`)) || undefined);
-  check((await evaluate<number>(empty, `document.querySelectorAll('#recent li').length`)) === 0, '모두 지운 뒤 최근 문서 없음');
+  check((await evaluate<number>(empty, `document.querySelectorAll('#recent tbody tr').length`)) === 0, '모두 지운 뒤 최근 문서 없음');
   await press(empty, '색인 관리');
   const left = await until('색인 관리', async () => /문서 (\d+)개 ·/.exec(await evaluate<string>(empty, `document.querySelector('#library').textContent`))?.[1]);
   check(left === '0', `모두 지운 뒤 색인한 문서 ${left}개`);

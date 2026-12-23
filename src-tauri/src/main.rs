@@ -13,18 +13,17 @@ mod rename;
 mod show;
 mod store;
 mod update;
+mod windows;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use serde::Serialize;
 use serde_json::Value;
 use tauri::ipc::Response;
 use tauri::{
-    AppHandle, DragDropEvent, Emitter, Manager, State, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, WindowEvent,
+    AppHandle, DragDropEvent, Emitter, Manager, State, WebviewWindow, WindowEvent,
 };
 use tauri_plugin_dialog::DialogExt;
 
@@ -35,6 +34,7 @@ use index::{Index, Stamp};
 use notes::{Loaded, Notes, Writers};
 use recent::{Listing, Recent, View};
 use show::Shows;
+use windows::{is_document, open_paths, Tasks};
 
 const EXTENSIONS: &[&str] = &["hwp", "hwpx", "show", "pptx", "pdf", "docx", "xlsx", "xlsm"];
 /// 열기 창에 보일 형식. 문서와 사진을 함께 고를 수 있다.
@@ -81,74 +81,6 @@ impl Documents {
     fn forget(&self, label: &str) {
         self.0.lock().unwrap().remove(label);
     }
-}
-
-/// 문서를 보는 창의 이름 앞에 붙는다. 청중 화면과 도움말 같은 창은 다른 이름을 쓴다.
-const DOCUMENT: &str = "doc-";
-
-pub fn is_document(label: &str) -> bool {
-    label.starts_with(DOCUMENT)
-}
-
-/// 새 창을 연다. 문서를 먼저 배정해야 화면이 뜨자마자 그 문서를 읽는다.
-fn new_window(app: &AppHandle, path: Option<PathBuf>) -> tauri::Result<()> {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let label = format!("{DOCUMENT}{}", NEXT.fetch_add(1, Ordering::Relaxed));
-    let first = !app.webview_windows().keys().any(|label| is_document(label));
-    if let Some(path) = path {
-        app.state::<Documents>().assign(&label, path);
-    }
-    let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::default())
-        .title("N-Vkit")
-        .inner_size(1100.0, 800.0)
-        .min_inner_size(480.0, 360.0)
-        // 자리와 크기를 맞춘 뒤에 보여야 창이 튀지 않는다.
-        .visible(false)
-        .build();
-    let window = match built {
-        Ok(window) => window,
-        Err(error) => {
-            app.state::<Documents>().forget(&label);
-            return Err(error);
-        }
-    };
-    if let Err(error) = app.state::<LastBounds>().restore(&window, first) {
-        eprintln!("창 자리를 되살리지 못함: {error}");
-    }
-    window.show()?;
-    window.set_focus()
-}
-
-/// 이미 열린 문서는 그 창을 앞으로 가져온다. 아니면 비어 있는 `from` 창에, 그것도 아니면 새 창에 연다. `from` 창에 열었으면 참
-fn open_paths(app: &AppHandle, paths: Vec<PathBuf>, from: Option<&str>) -> bool {
-    let mut here = false;
-    let documents = app.state::<Documents>();
-    let benches = app.state::<Benches>();
-    for path in images::one_per_folder(paths) {
-        let path = std::path::absolute(&path).unwrap_or(path);
-        if let Some(window) = documents
-            .window_showing(&path)
-            .and_then(|label| app.get_webview_window(&label))
-        {
-            let _ = window.unminimize();
-            let _ = window.set_focus();
-            continue;
-        }
-        // 사진 도구를 쓰는 창은 비어 있지 않다. 하던 저장이 끊기지 않게 새 창에 연다.
-        match from.filter(|label| documents.of(label).is_none() && !benches.is_open(label)) {
-            Some(label) => {
-                documents.assign(label, path);
-                let _ = app.emit_to(label, "document", ());
-                here = true;
-            }
-            None => {
-                if let Err(error) = new_window(app, Some(path)) {
-                    eprintln!("창을 열지 못함: {error}");
-                }
-            }
-        }
-    }
-    here
 }
 
 /// 실행할 때 넘어온 파일. 첫 항목은 프로그램 자신이다.
@@ -219,9 +151,18 @@ fn recent_documents(recent: State<Recent>) -> Vec<Listing> {
 fn open_recent(app: AppHandle, window: WebviewWindow, recent: State<Recent>, path: PathBuf) -> bool {
     let found = recent.contains(&path) && path.is_file();
     if found {
-        open_paths(&app, vec![path], Some(window.label()));
+        open_paths(&app, vec![path], Some(window.label()), false);
     }
     found
+}
+
+/// 목록에 있는 문서만 탐색기에서 보여 준다. 파일이 없으면 false.
+#[tauri::command(async)]
+fn reveal_recent(recent: State<Recent>, path: PathBuf) -> Result<bool, String> {
+    if !recent.contains(&path) || !path.is_file() {
+        return Ok(false);
+    }
+    images::reveal(&path).map(|()| true).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -240,7 +181,7 @@ fn relocate_recent(app: AppHandle, window: WebviewWindow, path: PathBuf) {
                 if let Err(error) = app.state::<Recent>().relocate(&path, &found) {
                     eprintln!("최근 문서를 고치지 못함: {error}");
                 }
-                open_paths(&app, vec![found], Some(&label));
+                open_paths(&app, vec![found], Some(&label), false);
             });
         });
 }
@@ -354,9 +295,9 @@ fn data_folder(app: AppHandle) -> Result<PathBuf, String> {
     app.path().app_local_data_dir().map_err(|e| e.to_string())
 }
 
-/// 고른 파일이 이 창에 열리면 참
+/// `present` 이면 고른 문서를 열고 발표를 시작한다.
 #[tauri::command]
-async fn pick_files(app: AppHandle, window: WebviewWindow) -> bool {
+async fn pick_files(app: AppHandle, window: WebviewWindow, present: bool) {
     let label = window.label().to_owned();
     let paths: Vec<_> = app
         .dialog()
@@ -370,7 +311,7 @@ async fn pick_files(app: AppHandle, window: WebviewWindow) -> bool {
         .filter_map(|file| file.into_path().ok())
         .collect();
     // 창 만들기는 다른 스레드에서 해야 Windows 에서 멈추지 않는다.
-    std::thread::spawn(move || open_paths(&app, paths, Some(&label))).join().unwrap_or(false)
+    std::thread::spawn(move || open_paths(&app, paths, Some(&label), present));
 }
 
 fn main() {
@@ -381,14 +322,15 @@ fn main() {
             let paths = files_in(args, Path::new(&cwd));
             std::thread::spawn(move || {
                 if paths.is_empty() {
-                    let _ = new_window(&app, None);
+                    let _ = windows::home(&app);
                 } else {
-                    open_paths(&app, paths, None);
+                    open_paths(&app, paths, None, false);
                 }
             });
         }))
         .plugin(tauri_plugin_dialog::init())
         .manage(Documents::default())
+        .manage(Tasks::default())
         .manage(Shows::default())
         .manage(Benches::default())
         .manage(Writers::default())
@@ -401,6 +343,7 @@ fn main() {
             save_view,
             recent_documents,
             open_recent,
+            reveal_recent,
             relocate_recent,
             remove_recent,
             clear_recent,
@@ -434,7 +377,6 @@ fn main() {
             library::search_index,
             library::open_indexed,
             library::take_jump,
-            library::open_library,
             images::image_place,
             images::go_to_image,
             images::fill_screen,
@@ -456,6 +398,9 @@ fn main() {
             update::latest_version,
             update::open_outside,
             print::print_page,
+            windows::show_home,
+            windows::view_bundle,
+            windows::take_task,
             show::screens,
             show::place_show,
             show::end_show,
@@ -483,10 +428,11 @@ fn main() {
                     return;
                 }
                 let files = paths.iter().filter(|p| p.is_file()).cloned().collect();
-                std::thread::spawn(move || open_paths(&app, files, Some(&label)));
+                std::thread::spawn(move || open_paths(&app, files, Some(&label), false));
             }
             WindowEvent::Destroyed => {
                 window.state::<Documents>().forget(window.label());
+                window.state::<Tasks>().forget(window.label());
                 window.state::<Benches>().forget(window.label());
                 window.state::<Writers>().release(window.label(), None);
                 window.state::<Index>().forget_window(window.label());
@@ -508,9 +454,9 @@ fn main() {
             let cwd = std::env::current_dir().unwrap_or_default();
             let paths = files_in(std::env::args(), &cwd);
             if paths.is_empty() {
-                new_window(app.handle(), None)?;
+                windows::home(app.handle())?;
             } else {
-                open_paths(app.handle(), paths, None);
+                open_paths(app.handle(), paths, None, false);
             }
             Ok(())
         })

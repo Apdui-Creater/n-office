@@ -29,8 +29,13 @@ import {
   onCleared,
   onCloseAsked,
   onImagesAdded,
+  isHome,
   onJump,
-  openLibrary,
+  onTask,
+  removeBundle,
+  showHome,
+  takeTask,
+  viewBundle,
   openPanel,
   latestVersion,
   takeJump,
@@ -49,7 +54,9 @@ import {
 import { tasksOf, type Task } from './tasks.ts';
 import { Organizer, PDF_TOOLS, type PdfTool } from './pdf/organizer.ts';
 import { applyListSize, prefs, savePrefs } from './prefs.ts';
+import { listing, listRow, rowButton } from './listing.ts';
 import { showRecent } from './recent.ts';
+import { when } from './when.ts';
 import { Renamer } from './rename/renamer.ts';
 import { Show, type Source } from './show.ts';
 import { Side } from './side.ts';
@@ -62,6 +69,7 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const scroller = $('view');
 const pageInput = $<HTMLInputElement>('page');
 const status = $('status');
+const home = isHome();
 
 let view: PageView | undefined;
 let side: Side | undefined;
@@ -357,11 +365,13 @@ function showTitle(name: string | null): void {
 }
 
 editor.onClose = () => {
+  // 이어서 보던 창에서 고쳤으면 그 창을 닫고 홈으로 간다.
+  if (!home) return void showHome().then(closeWindow).catch(console.error);
   showTitle(null);
   showPart('start');
 };
 editor.onUse = (use) => {
-  if (use !== 'pdf') return void openJoined(use === 'show').catch(console.error);
+  if (use !== 'pdf') return void (home ? viewStored(use === 'show') : openJoined(use === 'show')).catch(console.error);
   const lent = editor.current.files.filter(({ missing }) => !missing).map(({ file }) => file);
   showPart('pdf-tools');
   organizer.onClose = () => showPart('bundle');
@@ -376,17 +386,69 @@ function openEditor(open: () => void | Promise<void>): void {
     .catch(console.error);
 }
 
-/** 저장한 묶음과 새로 만드는 단추를 시작 화면에 보여 준다. */
+/** 만든 묶음을 저장하고 새 창에서 연다. 홈에는 목록이 남는다. */
+async function viewStored(present: boolean): Promise<void> {
+  const { changed } = editor.current;
+  const id = await editor.stored();
+  if (id === null) return;
+  await viewBundle(id, present, changed);
+  await editor.close();
+}
+
+/** 새 창에서 저장한 묶음을 연다. */
+async function openSaved(id: number, present: boolean): Promise<void> {
+  showPart('message');
+  await editor.show(id);
+  if (!editor.current.files.length) return showMessage('묶음을 찾을 수 없습니다', '그사이 지운 묶음입니다.', button('창 닫기', () => void closeWindow()));
+  await openJoined(present);
+}
+
+/** 지금 그려 둔 묶음 목록 */
+let listed = '';
+
+/** 저장한 묶음을 홈에 목록으로 보여 준다. */
 async function showBundles(): Promise<void> {
-  const card = (id: number | null, title: string, name: string, ...more: Node[]) => {
-    const made = button('', () => openEditor(() => editor.show(id)), { className: 'tool-card', title });
-    made.dataset.icon = id === null ? 'in' : 'bundle';
-    made.append(element('span', {}, name, ...more));
-    return made;
-  };
-  const saved = (await bundles()).map(({ id, name, files }) => card(id, files.join('\n'), name, element('small', {}, `파일 ${files.length}개`)));
-  $('bundle-cards').replaceChildren(...saved, card(null, '함께 볼 문서와 사진을 고릅니다', '새 묶음'));
-  drawIcons($('bundle-cards'));
+  const saved = await bundles();
+  const next = JSON.stringify(saved);
+  if (next === listed) return;
+  listed = next;
+  const edit = (id: number | null) => openEditor(() => editor.show(id));
+  const rows = saved.map(({ id, name, files, saved: at }) => {
+    const see = (present: boolean) => void viewBundle(id, present, false).catch(console.error);
+    const open = button('', () => see(false), { className: 'recent-open', title: '새 창에서 이어서 봅니다' });
+    const icon = element('span', { className: 'row-icon' });
+    icon.dataset.icon = 'bundle';
+    open.append(icon, element('span', { className: 'recent-name' }, name));
+    const remove = async () => {
+      const answer = await ask(`"${name}" 묶음을 지울까요?`, '묶음 이름과 파일 목록만 지웁니다. 원본 파일과 노트는 그대로 남습니다.', '취소', '지우기');
+      if (answer !== 1) return;
+      await removeBundle(id);
+      await showBundles();
+    };
+    return listRow(
+      open,
+      element('span', { className: 'recent-place', title: files.join('\n') }, files.join(', ')),
+      `${files.length}개`,
+      when(at),
+      element(
+        'span',
+        {},
+        rowButton('show', '발표', '새 창에서 이어서 발표합니다', () => see(true)),
+        rowButton('edit', '고치기', '파일과 순서, 발표를 시작할 페이지를 고칩니다', () => edit(id)),
+        rowButton('drop', '지우기', '묶음을 지웁니다 (파일은 지우지 않습니다)', () => void remove().catch(console.error)),
+      ),
+    );
+  });
+  const fresh = button('새 묶음', () => edit(null), { id: 'bundle-new' });
+  fresh.dataset.icon = 'in';
+  const host = $('bundles');
+  host.replaceChildren(
+    element('h2', {}, '문서 묶음', ...(saved.length ? [element('small', {}, `${saved.length}개`)] : []), fresh),
+    rows.length
+      ? listing('문서 묶음', [['이름', ''], ['담은 파일', 'wide'], ['파일', 'narrow extra'], ['저장한 날', 'narrow'], ['', 'actions']], rows)
+      : element('p', { className: 'list-empty' }, '회의에 쓸 한글, PPT, 엑셀, PDF, 사진을 묶어 한 문서처럼 이어서 보고, 찾고, 발표합니다. 만든 묶음은 여기에 목록으로 남습니다.'),
+  );
+  drawIcons(host);
 }
 
 /** 묶음의 문서를 모두 열어 하나로 잇는다. 열지 못한 것은 빼고 볼지 묻는다. */
@@ -471,14 +533,6 @@ onImagesAdded((files) => {
   editor.add(files);
   if (joined && files.length) void backToEditor();
 });
-
-/** 시작 화면에서 발표할 파일을 골랐으면, 그 문서가 열린 뒤 발표를 시작한다. */
-let presentNext = false;
-
-async function pickToPresent(): Promise<void> {
-  presentNext = true;
-  if (!(await pickFiles())) presentNext = false;
-}
 
 interface Opened {
   name: string;
@@ -577,16 +631,11 @@ function showDocument(engine: Engine, { name, words, saved, notes: notebook, boo
 }
 
 async function load(): Promise<void> {
-  if (tools.open) await tools.close();
-  if (organizer.open) await organizer.close();
-  if (renamer.open) await renamer.close();
-  if (comparer.open) await comparer.close();
   const draft = sessionStorage.getItem(DRAFT);
   sessionStorage.removeItem(DRAFT);
   if (draft) return openEditor(() => editor.restore(JSON.parse(draft) as Draft));
-  if (editor.open) await editor.close();
-  const present = presentNext;
-  presentNext = false;
+  const task = await takeTask();
+  if (typeof task?.bundle === 'number') return openSaved(task.bundle, task.present);
   const name = await documentName();
   if (!name) {
     showPart('start');
@@ -600,10 +649,7 @@ async function load(): Promise<void> {
   const { signal } = abort;
   const cancel = async () => {
     abort.abort();
-    await releaseDocument();
-    document.title = 'N-Vkit';
-    delete document.body.dataset.state;
-    showPart('start');
+    await closeWindow();
   };
   showOpening(name, () => void cancel());
   const started = performance.now();
@@ -640,7 +686,7 @@ async function load(): Promise<void> {
     const notebook = new Notebook(engine, words, name, hash);
     showDocument(engine, { name, words, saved, notes: notebook, books: [notebook], content: { file, password }, started, onLoaded: () => indexer.opened(words, hash, password !== '') });
     if (to) jump(to);
-    if (present) void startShow('dialog');
+    if (task?.present) void startShow('dialog');
   } catch (error) {
     if (signal.aborted) return;
     const known = error instanceof DocumentError;
@@ -651,6 +697,7 @@ async function load(): Promise<void> {
       known ? error.title : '문서를 읽을 수 없습니다',
       known ? error.message : '파일이 옮겨졌거나 읽을 권한이 없습니다. 위치를 확인한 뒤 다시 열어 주세요.',
       button('다른 문서 열기', () => void pickFiles()),
+      button('창 닫기', () => void closeWindow()),
     );
     document.body.dataset.state = 'failed';
   }
@@ -722,13 +769,15 @@ $('bundle-edit').onclick = () => void backToEditor();
 $('to-pdf').onclick = () => openPdfTools('document');
 $('to-word').onclick = () => openPdfTools('word');
 $('pdf-edit').onclick = () => openPdfTools('arrange');
-$('present-big').onclick = () => void pickToPresent().catch(console.error);
+$('present-big').onclick = () => void pickFiles(true).catch(console.error);
+$('home').hidden = home;
+$('home').onclick = () => void showHome().catch(console.error);
 $('photo-full').onclick = () => void fillWithPhoto(!filled);
 $('side-toggle').onclick = () => side?.toggle();
 $('search-open').onclick = () => side?.open('search');
 $('notes-toggle').onclick = () => notes?.toggle();
 $('show-start').onclick = () => void startShow('dialog');
-$('library-open').onclick = () => void openLibrary();
+$('library-open').onclick = () => void showHome().catch(console.error);
 $('settings').onclick = () => panel('settings');
 $('help').onclick = $('formats-all').onclick = () => panel('help');
 $('about').onclick = () => panel('about');
@@ -798,7 +847,7 @@ window.addEventListener('keydown', (event) => {
   }
   if (event.ctrlKey && event.shiftKey && event.code === 'KeyF') {
     event.preventDefault();
-    if (view) void openLibrary();
+    if (!home) void showHome().catch(console.error);
     else library.focus();
     return;
   }
@@ -839,6 +888,7 @@ window.addEventListener('keydown', (event) => {
 });
 
 onDocument(() => void load());
+onTask(() => void takeTask().then((task) => void (task?.present && startShow('dialog'))));
 onJump(() => void takeJump().then((to) => to && view && jump(to)));
 onCleared(() => {
   if (!$('start').hidden) showPart('start');
@@ -869,5 +919,7 @@ window.addEventListener('storage', applyListSize);
 // 다른 창에서 문서를 열면 목록이 바뀐다.
 window.addEventListener('focus', () => {
   updates();
-  if (!$('start').hidden && !$('recent').contains(document.activeElement)) void showRecent($('recent'));
+  if ($('start').hidden) return;
+  void showRecent($('recent'));
+  void showBundles().catch(console.error);
 });

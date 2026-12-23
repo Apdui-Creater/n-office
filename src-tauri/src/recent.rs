@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::store;
 
-const LIMIT: usize = 30;
+const LIMIT: usize = 100;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -41,6 +41,9 @@ struct Entry {
     path: PathBuf,
     /// 한 번도 저장하지 않았으면 없다.
     view: Option<View>,
+    /// 마지막으로 연 때(1970년부터 센 밀리초). 0.19.0 전에 적은 것에는 없다.
+    #[serde(default)]
+    opened: Option<u64>,
 }
 
 /// 화면에 보여 줄 한 줄
@@ -50,6 +53,7 @@ pub struct Listing {
     name: String,
     folder: String,
     page: u32,
+    opened: Option<u64>,
 }
 
 /// 가장 최근에 연 문서가 앞에 온다.
@@ -78,6 +82,7 @@ impl Recent {
                 name: text(entry.path.file_name()),
                 folder: text(entry.path.parent().map(Path::as_os_str)),
                 page: entry.view.map_or(0, |view| view.page),
+                opened: entry.opened,
             })
             .collect()
     }
@@ -94,7 +99,7 @@ impl Recent {
     pub fn open(&self, path: &Path) -> io::Result<Option<View>> {
         self.change(|entries| {
             let view = entries.iter().position(|e| e.path == path).and_then(|i| entries.remove(i).view);
-            entries.insert(0, Entry { path: path.to_owned(), view });
+            entries.insert(0, Entry { path: path.to_owned(), view, opened: Some(store::now()) });
             entries.truncate(LIMIT);
             view
         })
@@ -206,6 +211,17 @@ mod tests {
     }
 
     #[test]
+    fn records_of_older_versions_are_read_without_a_time() {
+        let recent = store("older");
+        fs::create_dir_all(recent.file.parent().unwrap()).unwrap();
+        fs::write(&recent.file, br#"[{"path":"a.hwp","view":null}]"#).unwrap();
+        let recent = Recent::load(recent.file);
+        assert_eq!(recent.list()[0].opened, None);
+        recent.open(Path::new("a.hwp")).unwrap();
+        assert!(Recent::load(recent.file).list()[0].opened.is_some());
+    }
+
+    #[test]
     fn list_stays_when_the_file_cannot_be_written() {
         let recent = store("unwritable");
         recent.open(Path::new("a.hwp")).unwrap();
@@ -227,7 +243,7 @@ mod tests {
             recent.open(Path::new(&format!("{i}.hwp"))).unwrap();
         }
         assert_eq!(paths(&recent).len(), LIMIT);
-        assert_eq!(paths(&recent)[0], Path::new("34.hwp"));
+        assert_eq!(paths(&recent)[0], Path::new(&format!("{}.hwp", LIMIT + 4)));
     }
 
     #[test]

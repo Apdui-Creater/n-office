@@ -24,7 +24,7 @@ export interface Tile {
 }
 
 /** 화면에 채웠을 때 글이 읽히는 가장 큰 너비. 이보다 넓으면 옆으로 나눈다. */
-const WIDEST = 1800;
+export const WIDEST = 1800;
 /** 페이지의 가장 작은 크기. 작은 표가 화면을 가득 채워 너무 커지지 않게 한다. */
 export const SMALLEST = { width: 960, height: 540 };
 export const MARGIN = 24;

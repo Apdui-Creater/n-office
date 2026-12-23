@@ -1,53 +1,63 @@
 import { button, element } from './dom.ts';
 import { fileIcon, isPhoto } from './icons.ts';
+import { listing, listRow, rowButton } from './listing.ts';
 import {
   clearRecent,
   openRecent,
   recentDocuments,
   relocateRecent,
   removeRecent,
+  revealRecent,
   type RecentDocument,
 } from './platform.ts';
+import { when } from './when.ts';
 
-/** 시작 화면의 최근 문서 목록 */
+const LOST = '파일을 찾을 수 없습니다';
+/** 지금 그려 둔 목록. 같으면 다시 그리지 않아, 스크롤한 자리와 누르던 단추가 남는다. */
+let drawn = '';
+
+/** 홈의 최근 문서 목록 */
 export async function showRecent(host: HTMLElement): Promise<void> {
   const documents = await recentDocuments();
   host.hidden = documents.length === 0;
+  const next = JSON.stringify(documents);
+  if (next === drawn && host.firstChild) return;
+  drawn = next;
+  const top = host.querySelector('.listing')?.scrollTop ?? 0;
   const redraw = () => void showRecent(host);
-  host.replaceChildren(
-    element('h2', {}, '최근 문서'),
-    element('ul', {}, ...documents.map((entry) => row(entry, redraw))),
-    clearing(redraw),
-  );
+  const table = listing('최근 문서', [['이름', ''], ['위치', 'wide'], ['보던 곳', 'narrow extra'], ['연 날', 'narrow'], ['', 'actions']], documents.map((entry) => row(entry, redraw)));
+  host.replaceChildren(element('h2', {}, '최근 문서', element('small', {}, `${documents.length}개`)), table, clearing(redraw));
+  table.scrollTop = top;
 }
 
-function row(entry: RecentDocument, redraw: () => void): HTMLLIElement {
+function row(entry: RecentDocument, redraw: () => void): HTMLTableRowElement {
   const open = button('', () => void tryOpen(), { className: 'recent-open', title: entry.path });
-  open.append(
-    fileIcon(entry.name),
+  open.append(fileIcon(entry.name), element('span', { className: 'recent-name' }, entry.name));
+  const place = element('span', { className: 'recent-place', title: entry.folder }, entry.folder);
+  const lost = () => {
+    if (open.disabled) return;
+    open.disabled = true;
+    place.textContent = LOST;
+    place.after(button('위치 다시 지정', () => void relocateRecent(entry.path), { title: '옮긴 파일을 찾아 주면 보던 페이지부터 이어집니다' }));
+  };
+  const tryOpen = async () => {
+    if (!(await openRecent(entry.path))) lost();
+  };
+  const reveal = async () => {
+    if (!(await revealRecent(entry.path))) lost();
+  };
+  return listRow(
+    open,
+    place,
+    isPhoto(entry.name) ? '' : `${entry.page + 1}페이지`,
+    when(entry.opened),
     element(
       'span',
-      { className: 'recent-text' },
-      element('span', { className: 'recent-name' }, entry.name),
-      element('span', { className: 'recent-place' }, isPhoto(entry.name) ? entry.folder : `${entry.page + 1}페이지까지 봄 · ${entry.folder}`),
+      {},
+      rowButton('open', '폴더 열기', '파일이 있는 폴더를 엽니다', () => void reveal().catch(console.error)),
+      rowButton('drop', '목록에서 제거', '목록에서 제거 (파일은 지우지 않습니다)', () => void removeRecent(entry.path).then(redraw).catch(console.error)),
     ),
   );
-  const remove = button('×', () => void removeRecent(entry.path).then(redraw), {
-    className: 'recent-remove',
-    ariaLabel: '목록에서 제거',
-    title: '목록에서 제거 (파일은 지우지 않습니다)',
-  });
-  const item = element('li', {}, open, remove);
-
-  const tryOpen = async () => {
-    if (await openRecent(entry.path)) return;
-    open.disabled = true;
-    open.querySelector('.recent-place')!.textContent = '파일을 찾을 수 없습니다. 옮겼다면 위치를 다시 지정해 주세요.';
-    if (item.children.length === 2) {
-      remove.before(button('위치 다시 지정', () => void relocateRecent(entry.path)));
-    }
-  };
-  return item;
 }
 
 function clearing(redraw: () => void): HTMLElement {

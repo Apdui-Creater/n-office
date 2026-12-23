@@ -58,7 +58,7 @@ export class BundleEditor {
       heading('노트'),
       note('노트는 문서마다 저장합니다. 문서를 따로 열어도 같은 노트가 나옵니다.'),
       heading('저장'),
-      note('파일의 위치만 적어 두고 원본은 옮기거나 바꾸지 않습니다. 저장한 묶음은 시작 화면에 나옵니다.'),
+      note('파일의 위치만 적어 두고 원본은 옮기거나 바꾸지 않습니다. 저장한 묶음은 홈의 목록에 나옵니다. 이어서 보거나 발표할 때에도 저장합니다.'),
       element('div', { className: 'buttons' }, this.save, this.erase),
       this.result,
     );
@@ -140,6 +140,13 @@ export class BundleEditor {
     return this.draft.changed && this.draft.files.length > 0;
   }
 
+  /** 새로 만들었거나 고친 것이 있으면 저장하고 묶음의 번호를 준다. 저장하지 못했으면 null */
+  async stored(): Promise<number | null> {
+    const { id, changed } = this.draft;
+    if (id !== null && !changed) return id;
+    return (await this.keep()) ? this.draft.id : null;
+  }
+
   private async keep(): Promise<boolean> {
     const { draft } = this;
     const name = this.title;
@@ -153,7 +160,7 @@ export class BundleEditor {
     }
     draft.name = this.name.value = name;
     draft.changed = false;
-    this.result.textContent = '저장했습니다. 시작 화면의 문서 묶음에서 다시 열 수 있습니다.';
+    this.result.textContent = '저장했습니다. 홈의 문서 묶음 목록에서 다시 열 수 있습니다.';
     this.enable();
     return true;
   }

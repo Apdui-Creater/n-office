@@ -57,7 +57,7 @@ fn place(made: &WebviewWindow, from: &WebviewWindow) -> tauri::Result<()> {
 /// 문서 창이 모두 닫히면 따로 뜬 창도 닫아 프로그램을 끝낸다.
 pub fn close_alone(app: &AppHandle, closed: &str) {
     let windows = app.webview_windows();
-    if windows.keys().any(|label| label != closed && crate::is_document(label)) {
+    if windows.keys().any(|label| label != closed && crate::windows::is_document(label)) {
         return;
     }
     for (label, window) in windows {
