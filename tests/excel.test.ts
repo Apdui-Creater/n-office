@@ -97,6 +97,18 @@ test('넓은 시트는 옆으로 나누되, 한 장에 맞추라고 정했으면
   assert.equal(paginate({ ...plain, fit: { wide: 1, tall: 0 } }, all(40, 10), at, []).length, 1);
 });
 
+test('마지막 칸에서 이어 쓴 글은 마지막 페이지만 넓히고 페이지를 늘리지 않는다', () => {
+  const [wide, narrow] = [grid(80, 10), grid(60, 100)];
+  const [plainly, spilled] = [paginate(plain, all(33, 10), wide, []), paginate(plain, all(33, 10), wide, [], 36)];
+  assert.ok(plainly.length > 1);
+  assert.equal(spilled.length, plainly.length);
+  assert.deepEqual(spilled.at(-1)!.columns.at(-1), [plainly.at(-1)!.columns.at(-1)![0], 37]);
+  const before = paginate(plain, all(7, 100), narrow, []);
+  const after = paginate(plain, all(7, 100), narrow, [], 59);
+  assert.ok(after.length <= before.length);
+  for (const part of after) assert.ok(part.columns.length === 1 && part.columns[0][0] === 0 && place(part, narrow).width <= 1900);
+});
+
 test('정한 자리에서 나누고, 병합한 칸과 그림은 자르지 않는다', () => {
   const at = grid(5, 100);
   const ends = (parts: ReturnType<typeof paginate>) => parts.map(({ rows }) => rows.at(-1)![1]);

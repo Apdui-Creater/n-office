@@ -43,9 +43,9 @@ function cut(at: number[], from: number, to: number, room: number, forced: numbe
     if (at[stop] - at[start] <= room * SPARE) end = stop;
     else {
       while (end < stop && at[end + 1] - at[start] <= room) end++;
-      // 걸친 것이 있으면 그 앞에서 자른다. 그러면 페이지가 반도 차지 않게 되는 것은 그대로 자른다.
-      const full = keep.filter(([a]) => at[a] - at[start] >= room / 2);
-      end = full.filter(([a, b]) => a < end && b > end).reduce((least, [a]) => Math.min(least, a), end);
+      // 걸친 것이 있으면 그 앞에서 자른다. 그러면 페이지가 반도 차지 않을 때는 그대로 자른다.
+      const before = keep.filter(([a, b]) => a < end && b > end).reduce((least, [a]) => Math.min(least, a), end);
+      if (at[before] - at[start] >= room / 2) end = before;
     }
     pieces.push([start, end]);
     start = end;
@@ -61,8 +61,8 @@ function repeated(title: [number, number] | undefined, at: number[], room: numbe
   return size > 0 && size <= room * 0.4 ? [title[0], title[1] + 1] : undefined;
 }
 
-/** 시트에서 보여 줄 범위를 페이지로 나눈다. 인쇄 영역과 나누기를 정해 두었으면 따른다. */
-export function paginate(sheet: Pick<Sheet, 'titleRows' | 'titleColumns' | 'rowBreaks' | 'columnBreaks' | 'fit'>, range: Range, { x, y }: Grid, keep: Range[]): Part[] {
+/** 시트에서 보여 줄 범위를 페이지로 나눈다. 인쇄 영역과 나누기를 정해 두었으면 따른다. `spilled` 는 마지막 칸의 글이 옆의 빈칸으로 이어져 닿는 칸이다. */
+export function paginate(sheet: Pick<Sheet, 'titleRows' | 'titleColumns' | 'rowBreaks' | 'columnBreaks' | 'fit'>, range: Range, { x, y }: Grid, keep: Range[], spilled = -1): Part[] {
   const [left, right, top, bottom] = [range.left, range.right + 1, range.top, range.bottom + 1];
   const wide = x[right] - x[left];
   const tall = y[bottom] - y[top];
@@ -71,6 +71,10 @@ export function paginate(sheet: Pick<Sheet, 'titleRows' | 'titleColumns' | 'rowB
   const titleColumns = whole ? undefined : repeated(sheet.titleColumns, x, WIDEST);
   const titleWidth = titleColumns ? x[titleColumns[1]] - x[titleColumns[0]] : 0;
   const columns = whole ? [[left, right] as [number, number]] : cut(x, left, right, WIDEST - titleWidth, sheet.columnBreaks, keep.map((each) => [each.left, each.right + 1]));
+  // 이어 쓴 글 때문에 페이지가 늘지는 않게, 마지막 페이지만 넓힌다.
+  const last = columns[columns.length - 1];
+  const limit = x[last[0]] + Math.max(WIDEST - titleWidth, (x[last[1]] - x[last[0]]) * 1.35);
+  while (last[1] <= spilled && x[last[1] + 1] <= limit) last[1]++;
   const widest = Math.max(...columns.map(([a, b]) => x[b] - x[a] + (titleColumns && a >= titleColumns[1] ? titleWidth : 0)));
   const room = (Math.max(SMALLEST.width, widest + MARGIN * 2) * 9) / 16 - MARGIN * 2;
 

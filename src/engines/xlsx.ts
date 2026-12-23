@@ -42,8 +42,8 @@ class Paper {
   /** 병합한 칸. 왼쪽 위 칸에는 범위를, 나머지 칸에는 왼쪽 위 칸의 자리를 둔다. */
   private merged = new Map<number, Range>();
   private extraOf: ReturnType<typeof resolve>;
-  /** 쓰는 자리 너머의 빈칸까지 이어 쓴 글. 페이지를 나눌 때 가운데를 자르지 않는다. */
-  readonly spilled: Range[] = [];
+  /** 쓰는 자리 너머의 빈칸까지 이어 쓴 글이 닿는 마지막 칸 */
+  spilled = -1;
   private columnLooks: (number | undefined)[] = [];
   private tables: { range: Range; at: (row: number, column: number) => TableLook }[];
 
@@ -109,10 +109,8 @@ class Paper {
       else if (cell.column > end.last.column) end.last = cell;
       else if (cell.column < end.first.column) end.first = cell;
     }
-    // 옆으로 나눠도 마지막 페이지에 들어갈 만큼만 넓힌다.
     const wide = { ...used, left: 0, right: Math.max(used.right, x.findLastIndex((at) => at <= x[used.right] + WIDEST) - 1) };
-    const end = x[used.right + 1];
-    let [from, to] = [x[used.left], end];
+    let [from, to] = [x[used.left], x[used.right + 1]];
     for (const { first, last } of ends.values()) {
       if (!inside(used, first.row, first.column)) continue;
       for (const cell of first === last ? [first] : [first, last]) {
@@ -122,12 +120,11 @@ class Paper {
         const need = widest(String(cell.value), look.font) + PAD * 2 + look.indent * 9;
         if (need <= x[cell.column + 1] - x[cell.column]) continue;
         const [left, right] = this.reach(cell.row, cell.column, need, wide, side);
-        if (right > end) this.spilled.push({ top: cell.row, bottom: cell.row, left: cell.column, right: x.indexOf(right) - 1 });
         [from, to] = [Math.min(from, left), Math.max(to, right)];
       }
     }
     used.left = Math.min(used.left, x.indexOf(from));
-    used.right = Math.max(used.right, x.indexOf(to) - 1);
+    this.spilled = x.indexOf(to) - 1;
   }
 
   /** 옆의 빈칸까지 이어 쓰는 글인가 */
@@ -547,8 +544,8 @@ async function papersOf(book: Book): Promise<{ paper: Paper; pages: Page[] }[]> 
     }));
     const kept = (row: number, column: number) => areas.some((area) => inside(area, row, column));
     if (sheet.areas.length && (sheet.cells.some(({ row, column, value }) => value !== undefined && value !== '' && !kept(row, column)) || covers.some(({ top, left }) => !kept(top, left)))) sheet.missing.add('outside');
-    const keep = [...sheet.merges.filter(({ bottom, right }) => Number.isFinite(bottom + right)), ...covers, ...paper.spilled];
-    const parts = areas.filter(({ top, left, bottom, right }) => top <= bottom && left <= right).flatMap((area) => paginate(sheet, area, grid, keep));
+    const keep = [...sheet.merges.filter(({ bottom, right }) => Number.isFinite(bottom + right)), ...covers];
+    const parts = areas.filter(({ top, left, bottom, right }) => top <= bottom && left <= right).flatMap((area) => paginate(sheet, area, grid, keep, sheet.areas.length ? -1 : paper.spilled));
     const pages = parts.map((part, number): Page => ({ paper, ...place(part, grid), number, count: parts.length }));
     // 빈 시트도 차례를 알 수 있게 한 페이지로 보여 준다.
     if (!pages.length) pages.push({ paper, tiles: [], ...SMALLEST, number: 0, count: 1 });
