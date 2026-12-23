@@ -17,7 +17,7 @@ export interface Turned {
 }
 
 type Step = (text: string) => void;
-type Made = { data: ArrayBuffer; notes: string[] };
+type Made = { data: ArrayBuffer; notes: string[]; count?: number };
 
 /** 고칠 수 있는 글로 만드는 형식 */
 export type Editable = 'docx' | 'md';
@@ -39,15 +39,23 @@ function work(job: WordJob, signal: AbortSignal, transfer: Transferable[] = []):
   return new Promise<Made>((resolve, reject) => {
     signal.throwIfAborted();
     signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-    const fail = () => reject(new DocumentError('바꾸지 못함', ''));
-    worker.onmessage = ({ data }: MessageEvent<WordReply>) => ('failed' in data ? fail() : resolve(data));
+    const fail = (why = '바꾸지 못함') => reject(new DocumentError(why, ''));
+    worker.onmessage = ({ data }: MessageEvent<WordReply>) => ('failed' in data ? fail(data.refused ? data.failed : undefined) : resolve(data));
     worker.onerror = (event) => (console.error(event.message), fail());
     worker.postMessage(job, transfer);
   }).finally(() => worker.terminate());
 }
 
 /** 한글 문서에 적힌 글, 표, 그림을 그대로 옮긴다. */
-export const hwpToWord = (data: ArrayBuffer, zipped: boolean, as: Editable, signal: AbortSignal): Promise<Made> => work({ data, zipped, as }, signal, [data]);
+export const hwpToWord = (data: ArrayBuffer, zipped: boolean, as: Editable, signal: AbortSignal, password?: string): Promise<Made> => work({ data, zipped, as, password }, signal, [data]);
+
+/** 뒤 Word 문서에, 앞 문서와 달라진 글을 변경 내용으로 적는다. */
+export function markUp(before: ArrayBuffer, after: ArrayBuffer, signal: AbortSignal): Promise<Made> {
+  // Word 는 표시한 때를 그 PC 의 시각으로 읽는다.
+  const now = new Date();
+  const date = `${new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 19)}Z`;
+  return work({ before, after, date }, signal, [before, after]);
+}
 
 /** PDF 는 글자의 자리만 알므로 문단과 표를 어림해 다시 짠다. scans 면 스캔한 페이지의 글자도 읽는다. doc 은 글꼴 이름을 남겨 연 것이어야 한다. */
 export async function pdfToWord(doc: PDFDocumentProxy, pages: Turned[], scans: boolean, as: Editable, signal: AbortSignal, step: Step): Promise<Made> {

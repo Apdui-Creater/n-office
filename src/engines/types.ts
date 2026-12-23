@@ -30,6 +30,8 @@ export interface OpenOptions {
   signal: AbortSignal;
   /** 암호를 묻는다. retry 는 앞서 넣은 암호가 틀렸다는 뜻이다. 거절하면 열기를 그만둔다. */
   askPassword(retry: boolean): Promise<string>;
+  /** Word 의 변경 내용 추적을 표시한 채로 그린다. 없으면 모두 적용한 모습으로 그린다. */
+  changes?: boolean;
 }
 
 /** 형식마다 다른 부분을 감추는 공통 규칙. 화면 쪽 코드는 이것만 쓴다. */

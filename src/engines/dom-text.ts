@@ -11,6 +11,8 @@ interface Part {
 }
 
 const BLOCK = 'p, li, td, th, div, text';
+/** 화면의 글이 아닌 것과, 변경 내용 추적으로 지운 글 */
+const UNREAD = 'style, script, title, desc, del';
 
 /**
  * 글만 남기고 그린 페이지는 버린다. 큰 문서의 모든 페이지를 붙잡아 두지 않으려는 것이다.
@@ -36,7 +38,7 @@ export class DomText {
     let block: Element | null = null;
     for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
       const parent = node.parentElement!;
-      if (!node.data || parent.closest('style, script, title, desc')) continue;
+      if (!node.data || parent.closest(UNREAD)) continue;
       const [from, to] = bounds && clip!.contains(node) ? visiblePart(node, bounds) : [0, node.length];
       if (from >= to) continue;
       const own = parent.closest(BLOCK);

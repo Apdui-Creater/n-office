@@ -15,7 +15,7 @@ let position: Position | undefined;
 const options = (password: string) => ({ signal: new AbortController().signal, askPassword: async () => password });
 
 async function engineOf(content: Shown) {
-  if ('file' in content) return openDocument(await content.file.arrayBuffer(), options(content.password));
+  if ('file' in content) return openDocument(await content.file.arrayBuffer(), { ...options(content.password), changes: true });
   const opened = [];
   for (const { name, file, password, start } of content.members) opened.push({ name, start, engine: await openMember(file, options(password)) });
   return new JoinedEngine(opened);

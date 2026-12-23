@@ -504,6 +504,8 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 .versus-cell { padding: 12px 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .versus-cell + .versus-cell { border-left: 1px solid var(--line); }
 .versus-cell.none { color: var(--muted); }
+.docx ins, .docx ins * { color: #0b57d0 !important; text-decoration: underline; }
+.docx del, .docx del * { color: #b3261e !important; text-decoration: line-through; }
 .versus-cell del { background: #fbdcdc; color: #8a1a1a; }
 .versus-cell ins { background: #cdeee5; color: #00513f; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .versus-more { display: flex; margin: 4px 0; padding: 2px 8px; border-style: dashed; color: var(--muted); font-size: 12px; }

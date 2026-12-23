@@ -17,7 +17,7 @@ export async function openDocument(data: ArrayBuffer, options: OpenOptions): Pro
       case 'xlsx':
         return await (await import('./xlsx.ts')).openXlsx(data);
       case 'docx':
-        return await (await import('./docx.ts')).openDocx(data);
+        return await (await import('./docx.ts')).openDocx(data, options.changes);
     }
   } catch (error) {
     if (error instanceof DocumentError || options.signal.aborted) throw error;

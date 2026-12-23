@@ -26,7 +26,7 @@ const NEARBY = 40;
 const MOST_EDITS = 3000;
 
 /** 띄어쓰기를 뺀 글. 줄이 바뀌는 자리는 형식마다 달라서 띄어쓰기는 견주지 않는다. */
-function squeeze(text: string): { text: string; at: number[] } {
+export function squeeze(text: string): { text: string; at: number[] } {
   const at: number[] = [];
   let made = '';
   for (let i = 0; i < text.length; i++) {
@@ -37,9 +37,9 @@ function squeeze(text: string): { text: string; at: number[] } {
   return { text: made, at };
 }
 
-type Pairs = Map<string, number>;
+export type Pairs = Map<string, number>;
 
-function pairsOf(text: string): Pairs {
+export function pairsOf(text: string): Pairs {
   const pairs: Pairs = new Map();
   const { text: tight } = squeeze(text);
   for (let i = 0; i + 1 < tight.length; i++) pairs.set(tight.slice(i, i + 2), (pairs.get(tight.slice(i, i + 2)) ?? 0) + 1);
@@ -49,7 +49,7 @@ function pairsOf(text: string): Pairs {
 const count = (pairs: Pairs) => [...pairs.values()].reduce((sum, n) => sum + n, 0);
 
 /** 두 글이 닮은 정도. 0~1 */
-function likeness(a: Pairs, b: Pairs): number {
+export function likeness(a: Pairs, b: Pairs): number {
   const total = count(a) + count(b);
   if (!total) return 1;
   let shared = 0;
@@ -58,7 +58,7 @@ function likeness(a: Pairs, b: Pairs): number {
 }
 
 /** 같은 글자의 토막 [앞 글의 자리, 뒤 글의 자리, 길이]. 차이가 너무 크면 undefined (Myers) */
-function matches(a: string, b: string): [number, number, number][] | undefined {
+export function matches(a: string, b: string): [number, number, number][] | undefined {
   let head = 0;
   while (head < a.length && head < b.length && a[head] === b[head]) head++;
   let tail = 0;
@@ -105,14 +105,13 @@ function matches(a: string, b: string): [number, number, number][] | undefined {
   return found;
 }
 
-/** 두 글에서 서로 다른 자리. 띄어쓰기와 줄바꿈만 다르면 없다. */
-export function changes(before: string, after: string): Changes {
-  const a = squeeze(before);
-  const b = squeeze(after);
-  if (a.text === b.text) return { removed: [], added: [], spots: [] };
+type Tight = ReturnType<typeof squeeze>;
+
+/** 띄어쓰기를 뺀 두 글에서 서로 다른 토막 [앞 글의 처음과 끝, 뒤 글의 처음과 끝]. 차이가 너무 크면 undefined */
+function hunksOf(a: Tight, b: Tight): [number, number, number, number][] | undefined {
+  if (a.text === b.text) return [];
   const same = matches(a.text, b.text);
-  if (!same) return { removed: [[0, before.length]], added: [[0, after.length]], spots: [[0, 0]] };
-  // 바뀐 토막 [앞 글의 처음과 끝, 뒤 글의 처음과 끝]
+  if (!same) return undefined;
   const hunks: [number, number, number, number][] = [];
   const starts = (at: number[], i: number) => i === 0 || i >= at.length || at[i] > at[i - 1] + 1;
   let x = 0;
@@ -121,7 +120,14 @@ export function changes(before: string, after: string): Changes {
     if (i > x || j > y) {
       // 낱말의 가운데에서 끊지 않는다. 두 글을 함께 넓혀야 남은 글이 서로 같다.
       let [from, to, start, end] = [x, i, y, j];
-      const floor = hunks.at(-1);
+      let floor = hunks.at(-1);
+      // 앞 토막이 낱말 끝까지 넓어지면서 이 토막을 덮었으면 하나로 합친다. 두 글을 같은 만큼 넘겨야 남은 글이 서로 같다.
+      if (floor && (from < floor[1] || start < floor[3])) {
+        const past = Math.max(0, floor[1] - to, floor[3] - end);
+        [from, to, start, end] = [floor[0], to + past, floor[2], end + past];
+        hunks.pop();
+        floor = hunks.at(-1);
+      }
       // "…한다."와 "…한다. …이다."처럼 끝이 같으면 "한다. …이"를 넣은 것으로 나온다. 낱말이 시작하는 자리까지 앞으로 민다.
       const [long, first, last] = from === to ? [b.text, start, end] : [a.text, from, to];
       const room = from === to || start === end ? Math.min(from - (floor?.[1] ?? 0), start - (floor?.[3] ?? 0)) : 0;
@@ -139,12 +145,41 @@ export function changes(before: string, after: string): Changes {
     }
     [x, y] = [i + length, j + length];
   }
+  return hunks;
+}
+
+/** 두 글에서 서로 다른 자리. 띄어쓰기와 줄바꿈만 다르면 없다. */
+export function changes(before: string, after: string): Changes {
+  const a = squeeze(before);
+  const b = squeeze(after);
+  const hunks = hunksOf(a, b);
+  if (!hunks) return { removed: [[0, before.length]], added: [[0, after.length]], spots: [[0, 0]] };
   const range = (at: number[], from: number, to: number): Range[] => (from < to ? [[at[from], at[to - 1] + 1]] : []);
   return {
     removed: hunks.flatMap(([from, to]) => range(a.at, from, to)),
     added: hunks.flatMap(([, , from, to]) => range(b.at, from, to)),
     spots: hunks.map(([from, , start]) => [a.at[from] ?? before.length, b.at[start] ?? after.length]),
   };
+}
+
+/** 앞 글을 뒤 글로 고치는 차례. 한쪽만 있는 토막은 옆의 띄어쓰기까지 넣어, 빼거나 넣은 뒤에도 낱말 사이가 맞는다. */
+export function edits(before: string, after: string): { removed: Range; added: Range }[] {
+  const a = squeeze(before);
+  const b = squeeze(after);
+  const hunks = hunksOf(a, b);
+  if (!hunks) return [{ removed: [0, before.length], added: [0, after.length] }];
+  const tight = ({ at }: Tight, from: number, to: number): Range => [at[from], at[to - 1] + 1];
+  const wide = ({ at }: Tight, from: number, to: number, length: number): Range => (to < at.length ? [at[from], at[to]] : [from ? at[from - 1] + 1 : 0, length]);
+  const point = ({ at }: Tight, i: number, length: number): Range => {
+    const place = i < at.length ? at[i] : i ? at[i - 1] + 1 : length;
+    return [place, place];
+  };
+  return hunks.map(([from, to, start, end]) => {
+    if (from < to && start < end) return { removed: tight(a, from, to), added: tight(b, start, end) };
+    return from < to
+      ? { removed: wide(a, from, to, before.length), added: point(b, start, after.length) }
+      : { removed: point(a, from, before.length), added: wide(b, start, end, after.length) };
+  });
 }
 
 const plain = (text: string) => text.replace(/\s+/g, '');

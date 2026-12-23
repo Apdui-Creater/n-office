@@ -1,14 +1,16 @@
 import { openMember } from '../bundle/joined.ts';
 import { Content, pageList } from '../content.ts';
+import { detectFormat } from '../detect.ts';
 import { askSecret } from '../dialog.ts';
 import { button, element } from '../dom.ts';
 import type { Engine } from '../engines/types.ts';
 import { DocumentError } from '../errors.ts';
 import { heading, note, pills } from '../fields.ts';
 import { drawIcons, fileIcon, isPhoto } from '../icons.ts';
-import { closeBench, fileDates, openBench, pickImages, readImage, removeImage, type ImageFile } from '../platform.ts';
+import { CHANGED, closeBench, fileDates, openBench, pickImages, readImage, removeImage, saveImage, showSaved, type ImageFile } from '../platform.ts';
 import { splitClauses, splitParagraphs, type Clause } from './clauses.ts';
 import { compare, type Range, type Row } from './diff.ts';
+import { asWord, canMarkUp } from './markup.ts';
 import { showPages } from './pages.ts';
 
 const SIDES = ['개정 전', '개정 후'] as const;
@@ -20,6 +22,7 @@ const AROUND = 2;
 
 interface Version {
   file: ImageFile;
+  password: string;
   abort: AbortController;
   engine?: Engine;
   content?: Content;
@@ -76,7 +79,9 @@ export class Comparer {
   private panel = element('div', { className: 'tool-options' });
   private index = element('ol', { className: 'versus-index' });
   private status = element('p', { className: 'tool-result', role: 'status' });
+  private markupStatus = element('p', { className: 'tool-result', role: 'status' });
   private current = -1;
+  private marking?: AbortController;
 
   constructor(host: HTMLElement) {
     this.host = host;
@@ -104,7 +109,7 @@ export class Comparer {
     this.host.hidden = true;
     for (const i of [0, 1]) this.drop(i);
     this.versions = [undefined, undefined];
-    this.rows = [];
+    this.compare();
     this.list.replaceChildren();
     this.onClose?.();
     await closeBench();
@@ -123,7 +128,7 @@ export class Comparer {
     }
     if (!this.open) return;
     const added = taken.map((file, i) => {
-      const version: Version = { file, abort: new AbortController(), state: '여는 중…', failed: false };
+      const version: Version = { file, password: '', abort: new AbortController(), state: '여는 중…', failed: false };
       this.versions[free[i]] = version;
       return version;
     });
@@ -149,7 +154,7 @@ export class Comparer {
           const answer = await askSecret(file.name, retry ? '암호가 맞지 않습니다. 다시 입력해 주세요.' : '암호가 걸린 문서입니다. 암호를 입력해 주세요.');
           refused = answer === undefined;
           if (answer === undefined) throw new DocumentError('암호를 넣지 않아 열지 않음', '');
-          return answer;
+          return (version.password = answer);
         },
       });
       if (signal.aborted) return engine.close();
@@ -177,6 +182,7 @@ export class Comparer {
   }
 
   private compare(): void {
+    this.marking?.abort();
     this.rows = [];
     this.opened.clear();
     this.current = -1;
@@ -346,6 +352,7 @@ export class Comparer {
   private drawPanel(): void {
     this.status.textContent = '';
     this.status.classList.remove('failed');
+    this.markupStatus.replaceChildren();
     this.index.replaceChildren();
     if (!this.ready) {
       return this.panel.replaceChildren(
@@ -385,10 +392,75 @@ export class Comparer {
         button('대비표 복사', () => void this.copy(), { title: '바뀐 곳을 표로 복사합니다. 한글이나 Word에 붙여 넣으세요', disabled: !changed.length }),
       ),
       this.status,
+      ...this.markupPart(),
       heading('바뀐 곳'),
       this.index,
       note('띄어쓰기와 줄바꿈, 그림, 모양은 비교하지 않습니다. 표 안의 글은 형식이 다르면 순서 때문에 바뀐 것으로 나올 수 있습니다.'),
     );
+  }
+
+  private markupPart(): Node[] {
+    const usable = this.versions.every((version) => canMarkUp(version!.file.name));
+    const save = (text: string, kind: 'docx' | 'pdf', className = '') => button(text, () => void this.markUp(kind), { className, disabled: !usable || !this.changed.length });
+    return [
+      heading('마크업 버전 만들기'),
+      note(
+        usable
+          ? '개정 후 문서에 지운 글은 취소선, 넣은 글은 밑줄로 표시한 새 파일을 만듭니다. Word 파일은 변경 내용 추적으로 표시해 하나씩 적용하거나 되돌릴 수 있습니다.'
+          : '한글, Word, PDF끼리 비교할 때 만들 수 있습니다.',
+      ),
+      element('div', { className: 'buttons' }, save('Word로 저장', 'docx', 'primary'), save('PDF로 저장', 'pdf')),
+      this.markupStatus,
+    ];
+  }
+
+  /** 두 문서를 Word 로 맞춘 뒤, 달라진 글을 변경 내용으로 적은 새 파일을 만든다. */
+  private async markUp(kind: 'docx' | 'pdf'): Promise<void> {
+    if (this.marking) return;
+    const { signal } = (this.marking = new AbortController());
+    const [before, after] = this.versions as Version[];
+    const buttons = this.panel.querySelectorAll('button');
+    const say = (text: string, failed = false, ...more: Node[]) => {
+      this.markupStatus.replaceChildren(text, ...more);
+      this.markupStatus.classList.toggle('failed', failed);
+    };
+    const wasOff = [...buttons].map((each) => each.disabled);
+    buttons.forEach((each) => (each.disabled = true));
+    try {
+      const { markUp } = await import('../word/convert.ts');
+      const word: ArrayBuffer[] = [];
+      const notes: string[] = [];
+      for (const { file, password } of [before, after]) {
+        say(`${file.name}을(를) 읽는 중…`);
+        const data = await readImage(file.id, true);
+        signal.throwIfAborted();
+        const moved = file === after.file && detectFormat(new Uint8Array(data)) !== 'docx';
+        word.push(await asWord(data, password, signal, (text) => say(text)));
+        if (moved) notes.push('개정 후 문서를 Word로 옮겨 만들어 모양이 원본과 다를 수 있음');
+      }
+      say('달라진 글을 표시하는 중…');
+      const made = await markUp(word[0], word[1], signal);
+      notes.push(...made.notes);
+      let { data } = made;
+      if (kind === 'pdf') {
+        const { convert } = await import('../pdf/convert.ts');
+        ({ data } = await convert(data, signal, (text) => say(text), true));
+      }
+      signal.throwIfAborted();
+      const name = await saveImage(after.file.id, 'markup', kind, data).catch((error) => {
+        console.error(error);
+        throw new DocumentError('이 폴더에 저장할 수 없음', '');
+      });
+      say([`${name}로 저장했습니다. 바뀐 곳 ${made.count}군데를 표시했습니다.`, ...notes.map((each) => `${each}.`), ''].join(' '), false, button('폴더 열기', () => void showSaved().catch(console.error), { className: 'link' }));
+    } catch (error) {
+      if (signal.aborted) return say('');
+      const known = error instanceof DocumentError;
+      if (!known) console.error(error);
+      say(known ? `${error.title}.` : String(error).includes(CHANGED) ? '비교한 뒤에 파일이 바뀌었습니다. 뺐다가 다시 추가해 주세요.' : '마크업 버전을 만들지 못했습니다.', true);
+    } finally {
+      this.marking = undefined;
+      buttons.forEach((each, i) => (each.disabled = wasOff[i]));
+    }
   }
 
   private step(by: number): void {

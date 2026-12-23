@@ -442,6 +442,7 @@ fn suffix(tool: &str) -> Option<&'static str> {
         "replace" => "바꾸기",
         "fill" => "채움",
         "clean" => "정보삭제",
+        "markup" => "마크업",
         _ => return None,
     })
 }

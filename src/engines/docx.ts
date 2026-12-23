@@ -148,6 +148,14 @@ interface Style {
   paragraphProps?: { outlineLevel?: number };
 }
 
+/** 변경 내용 추적으로 지운 글을 뺀 사본 */
+function withoutGone(element: HTMLElement): HTMLElement {
+  if (!element.querySelector('del')) return element;
+  const copy = element.cloneNode(true) as HTMLElement;
+  for (const gone of copy.querySelectorAll('del')) gone.remove();
+  return copy;
+}
+
 /** 개요 수준이 정해진 스타일을 쓴 문단을 목차로 삼는다. */
 function outlineOf(pages: readonly Page[], styles: readonly Style[]): Heading[] {
   const levels = new Map(
@@ -160,7 +168,7 @@ function outlineOf(pages: readonly Page[], styles: readonly Style[]): Heading[] 
   pages.forEach(({ blocks }, page) => {
     for (const { element } of blocks) {
       const name = [...element.classList].find((c) => levels.has(c));
-      const title = element.textContent!.replace(/\s+/g, ' ').trim();
+      const title = withoutGone(element).textContent!.replace(/\s+/g, ' ').trim();
       if (!name || !title || seen.has(element)) continue;
       seen.add(element);
       headings.push({ title, level: levels.get(name)!, page });
@@ -170,7 +178,7 @@ function outlineOf(pages: readonly Page[], styles: readonly Style[]): Heading[] 
   return headings.map((h) => ({ ...h, level: h.level - top }));
 }
 
-export async function openDocx(data: ArrayBuffer): Promise<Engine> {
+export async function openDocx(data: ArrayBuffer, changes = false): Promise<Engine> {
   // 크기를 재려면 화면에 붙어 있어야 하므로 보이지 않는 자리에 전체를 한 번 그린다.
   const styles = document.createElement('div');
   document.body.append(styles);
@@ -184,7 +192,12 @@ export async function openDocx(data: ArrayBuffer): Promise<Engine> {
 
   try {
     // 문서에 든 HTML 조각(altChunk)은 외부 내용을 불러올 수 있어 그리지 않는다.
-    const doc = await renderAsync(data, stage, styles, { inWrapper: false, renderAltChunks: false });
+    const doc = await renderAsync(data, stage, styles, { inWrapper: false, renderAltChunks: false, renderChanges: true });
+    const tracked = stage.querySelector('ins, del') !== null;
+    if (!changes) {
+      for (const gone of stage.querySelectorAll('del')) gone.remove();
+      for (const added of stage.querySelectorAll('ins')) added.replaceWith(...added.childNodes);
+    }
     await document.fonts.ready;
     const counters = new Counters();
     const sections = [...stage.querySelectorAll<HTMLElement>('section.docx')];
@@ -195,7 +208,10 @@ export async function openDocx(data: ArrayBuffer): Promise<Engine> {
     return {
       pages,
       complete: true,
-      limits: [{ text: '페이지 나눔이 Word와 다를 수 있습니다' }],
+      limits: [
+        { text: '페이지 나눔이 Word와 다를 수 있습니다' },
+        ...(tracked ? [{ text: changes ? '변경 내용 추적: 넣은 글은 밑줄, 지운 글은 취소선' : '변경 내용 추적은 모두 적용한 모습입니다' }] : []),
+      ],
       async render(index, host, scale) {
         const { section } = build(pages[index]);
         section.style.transform = `scale(${scale})`;

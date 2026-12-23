@@ -685,6 +685,7 @@ async function load(): Promise<void> {
     password = '';
     const engine = await openDocument(data, {
       signal,
+      changes: true,
       askPassword: async (retry) => (password = await askPassword(name, retry, () => void cancel())),
     });
     if (signal.aborted) return engine.close();
