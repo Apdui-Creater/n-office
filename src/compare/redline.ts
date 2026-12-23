@@ -393,6 +393,8 @@ class Marker {
     const fields = fieldsIn(after);
     changes = aroundFields(changes, fields.ranges);
     this.count += changes.length;
+    /** 통째로 새로 넣은 필드. 되돌리면 글뿐 아니라 필드도 사라져야 한다. */
+    const fresh = new Set(fields.runs.filter(({ range: [from, to] }) => from < to && changes.some(({ added }) => added[0] <= from && to <= added[1])).map(({ run }) => run));
     const cuts = [...new Set(changes.flatMap(({ added }) => added))].sort((a, b) => a - b);
     const waiting = changes.filter(({ removed: [from, to] }) => from < to).map(({ removed: [from, to], added: [at] }) => ({ at, text: old.slice(from, to) }));
     let at = 0;
@@ -419,7 +421,7 @@ class Marker {
         for (const part of splitRun(each, cuts.map((cut) => cut - at))) {
           removed(made, own);
           const { length } = runText(part);
-          const isNew = length > 0 && changes.some(({ added: [from, to] }) => at >= from && at < to);
+          const isNew = length ? changes.some(({ added: [from, to] }) => at >= from && at < to) : fresh.has(each);
           if (isNew) this.push(made, 'ins', part);
           else made.push(part);
           at += length;
@@ -549,25 +551,28 @@ interface Change {
 }
 
 /** 문단 안에서 시작하고 끝나는 필드의 글 자리. 목차처럼 여러 문단에 걸친 필드의 끝은 세지 않는다. */
-function fieldsIn(para: Tag): { ranges: Range[]; steps: Map<Tag, number> } {
+function fieldsIn(para: Tag): { ranges: Range[]; steps: Map<Tag, number>; runs: { range: Range; run: Tag }[] } {
   const ranges: Range[] = [];
+  const runs: { range: Range; run: Tag }[] = [];
   const steps = new Map<Tag, number>();
-  const open: { mark: Tag; at: number }[] = [];
+  const open: { mark: Tag; at: number; nth: number }[] = [];
   let at = 0;
-  for (const run of runsOf(para)) {
+  const all = runsOf(para);
+  for (const [nth, run] of all.entries()) {
     for (const part of run.inside) {
       if (!isTag(part)) continue;
       at += written(part).length;
       if (part.name !== 'w:fldChar') continue;
       const kind = attr(part, 'w:fldCharType');
-      if (kind === 'begin') open.push({ mark: part, at });
+      if (kind === 'begin') open.push({ mark: part, at, nth });
       if (kind !== 'end' || !open.length) continue;
       const begun = open.pop()!;
       steps.set(begun.mark, 1).set(part, -1);
       ranges.push([begun.at, at]);
+      for (const each of all.slice(begun.nth, nth + 1)) runs.push({ range: [begun.at, at], run: each });
     }
   }
-  return { ranges, steps };
+  return { ranges, steps, runs };
 }
 
 /** 필드 가운데에서 글을 지웠으면, 지운 글을 놓을 자리가 없으므로 그 필드의 글을 통째로 바꾼 것으로 넓힌다. */
