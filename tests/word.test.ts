@@ -260,6 +260,27 @@ test('Markdown 의 번호는 한글에서 보이는 대로 세고, 안쪽 목록
   assert.equal(markdown([para('목적', at(1, 0)), para('안', at(1, 1)), para('범위', at(1, 0)), para('안', at(1, 1))], lists), '가. 목적\n\n가-3) 안\n\n나. 범위\n\n나-3) 안');
 });
 
+test('수식이나 그림만 있는 항목도 번호를 차지한다', () => {
+  const lists = [[{ format: 'decimal', text: '%1.', start: 1 }]];
+  const own = { list: { id: 0, level: 0 } };
+  const only = (each: Inline): Para => ({ ...para('', own), inside: [each] });
+  const math = only({ kind: 'math', xml: equation('sum _{i=1} ^{n} x_i') });
+  const picture = only({ kind: 'drawing', drawing: { kind: 'picture', data: new Uint8Array(), type: 'png', width: 50, height: 50 } } as Inline);
+  assert.equal(markdown([math, para('둘', own), picture, para('넷', own)], lists), '1. $\\sum_{i=1}^{n} {x}_{i}$\n2. 둘\n3. (그림)\n4. 넷');
+  assert.equal(markdown([para('하나', own), para('', own), para('셋', own)], lists), '1. 하나\n\n3\\. 셋');
+  assert.equal(markdown([grid([{ ...cell(''), blocks: [math, para('둘', own)] }, cell('값')])], lists).split('\n')[0], '| 1. $\\sum_{i=1}^{n} {x}_{i}$<br>2. 둘 | 값 |');
+});
+
+test('합계, 적분, 곱셈의 본문을 빠뜨리지 않는다', () => {
+  for (const [script, tex] of [
+    ['sum _{i=1} ^{n} x_i', '\\sum_{i=1}^{n} {x}_{i}'],
+    ['sum from {i=1} to n {x_i ^2} + 1', '\\sum_{i=1}^{n} {x}_{i}^{2}+1'],
+    ['int _0 ^1 {f(x)} dx', '\\int_{0}^{1} f(x)dx'],
+    ['prod _{k=1} ^n {1 over k}', '\\prod_{k=1}^{n} \\frac{1}{k}'],
+    ['matrix{sum & b # c & d}', '\\begin{matrix}\\sum  & b \\\\ c & d\\end{matrix}'],
+  ]) assert.equal(texOf(equation(script)), tex);
+});
+
 test('글에 든 기호가 Markdown 표시가 되지 않는다', () => {
   assert.equal(markdown([para('1~3, 5~7 *별표* a_b _밑줄_ <b> <개정 2020> $5')]), '1\\~3, 5\\~7 \\*별표\\* a_b \\_밑줄\\_ \\<b> <개정 2020> \\$5');
   assert.equal(markdown([para('# 번호'), para('> 화살표'), para('2026. 12. 23.'), para('1. 2. 두 번'), para('• 점')]), '\\# 번호\n\n\\> 화살표\n\n2026\\. 12. 23.\n\n1\\. 2. 두 번\n\n- 점');

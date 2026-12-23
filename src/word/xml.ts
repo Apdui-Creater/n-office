@@ -8,7 +8,7 @@ export interface Node {
 const local = (name: string) => name.slice(name.indexOf(':') + 1);
 
 const NAMED: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
-const plain = (text: string) =>
+export const plain = (text: string) =>
   text.includes('&')
     ? text.replace(/&(#x[\da-f]+|#\d+|\w+);/gi, (all, code: string) => {
         if (code[0] !== '#') return NAMED[code] ?? all;

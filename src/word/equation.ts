@@ -34,6 +34,11 @@ class Reader {
     return this.words[this.at];
   }
 
+  /** 묶음이나 표의 칸이 끝나, 뒤에 이어질 것이 없다. */
+  private get ended(): boolean {
+    return this.word === undefined || ['}', '&', '#', 'right', 'over', 'atop'].includes(this.word.toLowerCase());
+  }
+
   private takes(...words: string[]): boolean {
     if (!words.includes(this.word?.toLowerCase() ?? '')) return false;
     this.at++;
@@ -64,7 +69,7 @@ class Reader {
       else if (this.takes('^', 'sup', 'to')) sup += this.one();
       else break;
     }
-    if (big) return `<m:nary><m:naryPr><m:chr m:val="${big}"/>${sub ? '' : '<m:subHide m:val="1"/>'}${sup ? '' : '<m:supHide m:val="1"/>'}</m:naryPr>${box('sub', sub)}${box('sup', sup)}${box('e', this.word === undefined || this.word === '}' ? '' : this.scripted())}</m:nary>`;
+    if (big) return `<m:nary><m:naryPr><m:chr m:val="${big}"/>${sub ? '' : '<m:subHide m:val="1"/>'}${sup ? '' : '<m:supHide m:val="1"/>'}</m:naryPr>${box('sub', sub)}${box('sup', sup)}${box('e', this.ended ? '' : this.scripted())}</m:nary>`;
     if (lim) return box('limLow', box('e', run('lim', true)) + box('lim', sub));
     if (sub && sup) return box('sSubSup', box('e', base) + box('sub', sub) + box('sup', sup));
     if (sub) return box('sSub', box('e', base) + box('sub', sub));

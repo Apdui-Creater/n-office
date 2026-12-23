@@ -18,11 +18,13 @@ export class Pool<Job, Reply> {
   async ask(job: Job, transfer: Transferable[], wanted = () => true): Promise<Reply> {
     const worker = await this.take();
     let dead = false;
+    let stop: (() => void) | undefined;
     try {
       return await new Promise<Reply>((resolve, reject) => {
         this.signal.throwIfAborted();
         if (!wanted()) throw new DOMException('', 'AbortError');
-        this.signal.addEventListener('abort', () => reject(this.signal.reason), { once: true });
+        stop = () => reject(this.signal.reason);
+        this.signal.addEventListener('abort', stop, { once: true });
         worker.onmessage = ({ data }: MessageEvent<Reply>) => resolve(data);
         worker.onerror = (event) => {
           console.error(event.message);
@@ -32,6 +34,8 @@ export class Pool<Job, Reply> {
         worker.postMessage(job, transfer);
       });
     } finally {
+      // 긴 문서에서는 일이 수천 번이라, 끝난 일이 신호에 매달려 있으면 안 된다.
+      if (stop) this.signal.removeEventListener('abort', stop);
       this.busy.delete(worker);
       if (this.signal.aborted || dead) worker.terminate();
       const next = this.waiting.shift();

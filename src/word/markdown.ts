@@ -89,7 +89,8 @@ class Writer {
   private para(para: Para): { text: string; tight?: boolean } {
     const { inside, para: look } = para;
     const words = plain([para]);
-    const label = look.list && words ? this.number(look.list) : undefined;
+    // 수식이나 그림만 있는 항목도, 빈 항목도 번호를 차지한다.
+    const label = look.list && this.number(look.list);
     const rank = words ? this.rank(para, words) : 0;
     if (rank) {
       this.nest = [];
@@ -226,7 +227,7 @@ class Writer {
     return blocks
       .flatMap((block): string[] => {
         if (block.kind === 'table') return block.rows.map(({ cells }) => cells.filter(({ merge }) => merge !== 'more').map((cell) => this.flat(cell.blocks, ' ')).filter(Boolean).join(' / '));
-        const label = block.para.list && plain([block]) ? this.number(block.para.list) : undefined;
+        const label = block.para.list && this.number(block.para.list);
         const text = this.inline(block.inside).trim().replace(/\s*\n\s*/g, between);
         return [`${label && text ? `${escape(label.text)} ` : ''}${text}`, ...boxesIn(block.inside).map((inner) => this.flat(inner, between))];
       })

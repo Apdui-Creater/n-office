@@ -5,7 +5,8 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { decode, findLines, inkOutside, isBlank, readLine, spaced } from '../src/ocr/read.ts';
 import type { Photo } from '../src/ai/photo.ts';
 import { findRules } from '../src/ocr/rules.ts';
-import { sizesOf } from '../src/ocr/scan.ts';
+import { Pool } from '../src/ai/pool.ts';
+import { sizesOf, toRead } from '../src/ocr/scan.ts';
 import { drawHidden } from '../src/pdf/hidden.ts';
 
 /** 흰 바탕에 검은 네모들 */
@@ -74,4 +75,34 @@ test('읽은 글을 보이지 않게, 제자리에 얹는다', async () => {
   assert.ok('str' in item);
   assert.equal(item.str, 'Scanned line');
   assert.ok(Math.abs(item.transform[4] - 50) < 0.1 && Math.abs(item.transform[5] - 300) < 0.1 && Math.abs(item.width - 120) < 0.5);
+});
+
+test('글과 스캔한 그림이 섞인 페이지에서는 아직 글이 없는 큰 그림만 읽는다', async () => {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const picture = await doc.embedPng(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
+  const words = 'This paragraph is ordinary text that can already be found and copied. '.repeat(2);
+  const page = (draw: (page: ReturnType<typeof doc.addPage>) => void) => draw(doc.addPage([400, 600]));
+  const body = (on: ReturnType<typeof doc.addPage>) => on.drawText(words, { x: 20, y: 560, size: 5, font });
+  // 스캔뿐인 페이지, 섞인 페이지, 띠로 나눈 그림, 이미 읽어 둔 그림, 작은 로고
+  page((on) => on.drawImage(picture, { x: 0, y: 0, width: 400, height: 600 }));
+  page((on) => (body(on), on.drawImage(picture, { x: 50, y: 100, width: 300, height: 200 })));
+  page((on) => (body(on), [0, 1, 2, 3].forEach((i) => on.drawImage(picture, { x: 50, y: 100 + i * 30, width: 300, height: 30 }))));
+  page((on) => (body(on), on.drawImage(picture, { x: 50, y: 100, width: 300, height: 200 }), on.drawText(words, { x: 60, y: 200, size: 4, font })));
+  page((on) => (body(on), on.drawImage(picture, { x: 20, y: 20, width: 60, height: 60 })));
+  const made = await getDocument({ data: await doc.save(), verbosity: 0, standardFontDataUrl: 'node_modules/pdfjs-dist/standard_fonts/' }).promise;
+  const found = await Promise.all([1, 2, 3, 4, 5].map(async (n) => toRead(await made.getPage(n))));
+  assert.deepEqual(found, ['whole', [{ x: 50, y: 100, w: 300, h: 200 }], [{ x: 50, y: 100, w: 300, h: 120 }], [], []]);
+});
+
+test('끝난 일은 그만두기 신호에 매달려 있지 않는다', async () => {
+  const stop = new AbortController();
+  let held = 0;
+  const { addEventListener, removeEventListener } = stop.signal;
+  stop.signal.addEventListener = (...args: Parameters<typeof addEventListener>) => (held++, addEventListener.apply(stop.signal, args));
+  stop.signal.removeEventListener = (...args: Parameters<typeof removeEventListener>) => (held--, removeEventListener.apply(stop.signal, args));
+  const worker = { postMessage: (job: number) => queueMicrotask(() => worker.onmessage({ data: job * 2 })), terminate() {} } as unknown as Worker & { onmessage(event: { data: number }): void };
+  const pool = new Pool<number, number>(() => worker, stop.signal, 1);
+  assert.deepEqual(await Promise.all([1, 2, 3].map((job) => pool.ask(job, []))), [2, 4, 6]);
+  assert.equal(held, 1); // 모두 닫으려고 만들 때 단 것 하나
 });

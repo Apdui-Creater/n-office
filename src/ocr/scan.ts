@@ -28,6 +28,8 @@ export interface Layer {
   /** 읽은 방향에서 본 페이지의 크기 */
   width: number;
   height: number;
+  /** 글과 섞인 페이지에서 읽은 그림의 자리. 페이지 전체를 읽었으면 없다. */
+  areas?: Area[];
 }
 
 /** 읽을 때의 선명도. 이보다 높여도 더 잘 읽지는 못한다. */
@@ -35,15 +37,19 @@ const DPI = 200;
 /** 이보다 글자가 많으면 이미 글이 있는 페이지다. */
 const FEW = 100;
 
-/** 글은 거의 없고 큰 그림이 있는 페이지인지 */
-export async function isScan(page: PDFPageProxy): Promise<boolean> {
-  const { items } = await page.getTextContent();
-  if (items.reduce((sum, item) => sum + ('str' in item ? item.str.replace(/\s/g, '').length : 0), 0) >= FEW) return false;
-  const { width, height } = page.getViewport({ scale: 1, rotation: 0 });
+/** 글이 있는 페이지에서, 이만큼은 차지하는 그림만 읽는다. 로고나 도장은 읽지 않는다. */
+const SHARE = 0.06;
+/** 그림 위에 이만큼 글이 있으면 이미 읽어 둔 것이다. */
+const COVERED = 30;
+
+type Area = Pick<Spot, 'x' | 'y' | 'w' | 'h'>;
+
+/** 그림이 놓인 자리. 단위는 돌리지 않은 페이지의 pt 이고, y 는 아래에서부터 잰다. */
+async function picturesOn(page: PDFPageProxy): Promise<Area[]> {
   const { fnArray, argsArray } = await page.getOperatorList();
   let now = [1, 0, 0, 1, 0, 0];
   const saved: number[][] = [];
-  let area = 0;
+  const found: Area[] = [];
   for (const [i, fn] of fnArray.entries()) {
     if (fn === OPS.save) saved.push(now);
     else if (fn === OPS.restore || fn === OPS.paintFormXObjectEnd) now = saved.pop() ?? now;
@@ -51,18 +57,52 @@ export async function isScan(page: PDFPageProxy): Promise<boolean> {
     else if (fn === OPS.paintFormXObjectBegin) {
       saved.push(now);
       if (argsArray[i][0]) now = Util.transform(now, argsArray[i][0]);
-    } else if (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject || fn === OPS.paintImageMaskXObject) area += Math.abs(now[0] * now[3] - now[1] * now[2]);
+    } else if (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject || fn === OPS.paintImageMaskXObject) {
+      const [a, b, c, d, e, f] = now;
+      found.push({ x: e + Math.min(0, a) + Math.min(0, c), y: f + Math.min(0, b) + Math.min(0, d), w: Math.abs(a) + Math.abs(c), h: Math.abs(b) + Math.abs(d) });
+    }
   }
-  return area > width * height * 0.3;
+  return found;
 }
 
-/** 스캔한 페이지면 글자를 읽는다. 이미 글이 있는 페이지면 비운다. keep 이면 읽지 못한 자리를 그림으로 떠 둔다. */
+/** 스캔한 그림 하나를 띠 여러 장으로 나눠 넣기도 한다. 위아래로 맞닿은 것은 잇는다. */
+function stacked(areas: Area[]): Area[] {
+  const made: Area[] = [];
+  for (const area of [...areas].sort((a, b) => a.x - b.x || a.y - b.y)) {
+    const last = made.at(-1);
+    if (last && Math.abs(last.x - area.x) < 2 && Math.abs(last.w - area.w) < 4 && area.y < last.y + last.h + 2) last.h = Math.max(last.h, area.y + area.h - last.y);
+    else made.push({ ...area });
+  }
+  return made;
+}
+
+/** 읽어야 할 자리. 글이 거의 없는 스캔이면 'whole', 글과 스캔이 섞였으면 아직 글이 없는 큰 그림들, 읽을 것이 없으면 빈 목록 */
+export async function toRead(page: PDFPageProxy): Promise<'whole' | Area[]> {
+  const { items } = await page.getTextContent();
+  const texts = items.flatMap((item) => ('str' in item && item.str.trim() ? [{ x: item.transform[4] + item.width / 2, y: item.transform[5], count: item.str.replace(/\s/g, '').length }] : []));
+  const { width, height } = page.getViewport({ scale: 1, rotation: 0 });
+  const pictures = await picturesOn(page);
+  const count = (list: typeof texts) => list.reduce((sum, each) => sum + each.count, 0);
+  if (count(texts) < FEW && pictures.reduce((sum, { w, h }) => sum + w * h, 0) > width * height * 0.3) return 'whole';
+  return stacked(pictures).filter((area) => area.w * area.h > width * height * SHARE && Math.min(area.w, area.h) > 40 && count(texts.filter(({ x, y }) => x > area.x && x < area.x + area.w && y > area.y && y < area.y + area.h)) < COVERED);
+}
+
+/** 스캔한 자리의 글자를 읽는다. 읽을 자리가 없으면 비운다. keep 이면 읽지 못한 자리를 그림으로 떠 둔다. */
 export async function readScan(doc: PDFDocumentProxy, index: number, turns: number, reader: Reader, signal: AbortSignal, keep = false): Promise<Layer | undefined> {
   const page = await doc.getPage(index + 1);
-  if (!(await isScan(page))) return undefined;
+  const wanted = await toRead(page);
+  if (!wanted.length) return undefined;
   const view = page.getViewport({ scale: 1, rotation: (page.rotate + turns * 90) % 360 });
+  const areas =
+    wanted === 'whole'
+      ? undefined
+      : wanted.map(({ x, y, w, h }) => {
+          const [a, b, c, d, e, f] = Util.transform(view.transform, [w, 0, 0, h, x, y]);
+          return { x: e + Math.min(0, a) + Math.min(0, c), y: f + Math.min(0, b) + Math.min(0, d), w: Math.abs(a) + Math.abs(c), h: Math.abs(b) + Math.abs(d) };
+        });
   const canvas = await canvasOf(doc, index, turns, DPI, signal);
   try {
+    if (areas) only(canvas, areas, canvas.width / view.width);
     const scale = canvas.width / view.width;
     const { texts, missed, rules, tilt, poor, bare } = await reader.read(canvas, scale * 72, keep);
     // 페이지 번호처럼 이미 글로 적힌 것은 두 번 넣지 않는다.
@@ -87,10 +127,24 @@ export async function readScan(doc: PDFDocumentProxy, index: number, turns: numb
       bare,
       width: view.width,
       height: view.height,
+      ...(areas && { areas }),
     };
   } finally {
     canvas.width = canvas.height = 0;
   }
+}
+
+/** 읽을 자리만 남기고 하얗게 지운다. 이미 글로 적힌 것을 또 읽느라 기다리지 않게 한다. */
+function only(canvas: HTMLCanvasElement, areas: Area[], scale: number): void {
+  const pen = canvas.getContext('2d')!;
+  const outside = new Path2D();
+  outside.rect(0, 0, canvas.width, canvas.height);
+  for (const { x, y, w, h } of areas) outside.rect(x * scale, y * scale, w * scale, h * scale);
+  pen.save();
+  pen.resetTransform();
+  pen.fillStyle = '#fff';
+  pen.fill(outside, 'evenodd');
+  pen.restore();
 }
 
 /** 글줄마다 글자 크기를 어림한다. 비슷한 것은 같은 크기로 맞춘다. */
