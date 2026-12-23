@@ -137,7 +137,7 @@ const cursorTo = (title: string, x: number, y: number) =>
 const tabOf = (name: string) =>
   until(`${name} 탭`, async () => {
     for (const strip of await strips()) {
-      const box = await evaluate<{ x: number; y: number } | undefined>(strip, `[...document.querySelectorAll('.tab-face')].find((face) => face.textContent.startsWith(${JSON.stringify(name)}))?.getBoundingClientRect().toJSON()`);
+      const box = await evaluate<{ x: number; y: number } | undefined>(strip, `[...document.querySelectorAll('.tab-face')].find((face) => face.title.startsWith(${JSON.stringify(name)}))?.getBoundingClientRect().toJSON()`);
       if (box) return { strip, ...box };
     }
     return undefined;
@@ -145,7 +145,7 @@ const tabOf = (name: string) =>
 
 const closeTab = async (name: string) => {
   const { strip } = await tabOf(name);
-  await evaluate(strip, `[...document.querySelectorAll('.tab')].find((tab) => tab.textContent.startsWith(${JSON.stringify(name)})).querySelector('.tab-close').click()`);
+  await evaluate(strip, `[...document.querySelectorAll('.tab')].find((tab) => tab.querySelector('.tab-face').title.startsWith(${JSON.stringify(name)})).querySelector('.tab-close').click()`);
 };
 
 /** 탭을 끌어 탭 줄 아래에 놓는다. 놓은 자리는 프로그램이 마우스 자리로 안다. */
@@ -848,9 +848,9 @@ try {
   await sleep(2000);
   check((await homes()).length === 1 && (await strips()).length === 1, '홈은 하나만 열리고, 부른 창의 첫 탭임');
   const { strip } = await tabOf('elements.pdf');
-  check((await evaluate<string>(strip, `document.querySelector('.tab').textContent + document.querySelector('.tab.active').textContent`)) === '홈홈', '홈이 첫 탭이고 지금 보임');
+  check((await evaluate<string>(strip, `document.querySelector('.tab-face').title + document.querySelector('.tab.active .tab-face').title`)) === '홈홈', '홈이 첫 탭이고 지금 보임');
   await evaluate(start, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', ctrlKey: true }))`);
-  await until('다음 탭', async () => (await evaluate<string>(strip, `document.querySelector('.tab.active').textContent`)).startsWith('elements.pdf') || undefined);
+  await until('다음 탭', async () => (await evaluate<string>(strip, `document.querySelector('.tab.active .tab-face').title`)).startsWith('elements.pdf') || undefined);
   check(true, 'Ctrl+Tab 으로 다음 탭');
   run([files[3]]);
   opened = await windowOf('elements.docx ');
