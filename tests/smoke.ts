@@ -396,7 +396,7 @@ async function bundle(start: Target, folder: string): Promise<void> {
   check(true, '다른 창에 열린 문서의 노트만 잠금');
   await shoot(view, 'bundle-view');
 
-  await pretendTwoScreens(start);
+  await pretendTwoScreens(view);
   await evaluate(view, `document.getElementById('show-start').click()`);
   await until('발표 시작 창', async () => (await evaluate<boolean>(view, `!!document.querySelector('.screen-map .chosen')`)) || undefined);
   await press(view, '지금 페이지부터 (5페이지)');
