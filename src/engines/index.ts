@@ -14,6 +14,8 @@ export async function openDocument(data: ArrayBuffer, options: OpenOptions): Pro
         return await (await import('./pptx.ts')).openPptx(data);
       case 'pdf':
         return await (await import('./pdf.ts')).openPdf(data, options);
+      case 'xlsx':
+        return await (await import('./xlsx.ts')).openXlsx(data);
       case 'docx':
         return await (await import('./docx.ts')).openDocx(data);
     }

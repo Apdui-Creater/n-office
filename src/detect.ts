@@ -1,6 +1,6 @@
 import { DocumentError, locked } from './errors.ts';
 
-export type Format = 'hwp' | 'hwpx' | 'pptx' | 'pdf' | 'docx';
+export type Format = 'hwp' | 'hwpx' | 'pptx' | 'pdf' | 'docx' | 'xlsx';
 
 const ascii = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
 /** OLE 파일 안의 이름은 UTF-16LE 로 적혀 있다. */
@@ -106,9 +106,6 @@ function gifScenes(data: Uint8Array): number {
   return scenes;
 }
 
-const isExcel = () =>
-  new DocumentError('지원하지 않는 형식입니다', '엑셀 문서는 N-Vkit에서 열지 않습니다. 엑셀에서 열어 주세요.');
-
 /** 확장자가 아니라 내용으로 형식을 가린다. */
 export function detectFormat(data: Uint8Array): Format {
   if (data.length === 0) throw new DocumentError('빈 파일입니다', '파일에 내용이 없습니다. 원본을 다시 받아 열어 주세요.');
@@ -129,13 +126,12 @@ export function detectFormat(data: Uint8Array): Format {
   if (startsWith(data, Uint8Array.of(0xd0, 0xcf, 0x11, 0xe0))) {
     if (hasOleEntry(data, 'EncryptedPackage')) throw locked();
     if (hasOleEntry(data, 'FileHeader')) return 'hwp';
-    if (hasOleEntry(data, 'PowerPoint Document') || hasOleEntry(data, 'WordDocument')) {
+    if (hasOleEntry(data, 'PowerPoint Document') || hasOleEntry(data, 'WordDocument') || hasOleEntry(data, 'Workbook')) {
       throw new DocumentError(
         '옛 형식의 문서입니다',
-        '이 문서는 현재 지원하지 않는 형식입니다. 원래 프로그램에서 PPTX나 DOCX로 저장한 뒤 열어 주세요.',
+        '이 문서는 현재 지원하지 않는 형식입니다. 원래 프로그램에서 PPTX, DOCX, XLSX로 저장한 뒤 열어 주세요.',
       );
     }
-    if (hasOleEntry(data, 'Workbook')) throw isExcel();
   }
 
   if (startsWith(data, ascii('PK'))) {
@@ -143,11 +139,14 @@ export function detectFormat(data: Uint8Array): Format {
     if (names.has('Contents/content.hpf')) return 'hwpx';
     if (names.has('ppt/presentation.xml')) return 'pptx'; // 한쇼도 이 구조면 같은 엔진으로 연다
     if (names.has('word/document.xml')) return 'docx';
-    if (names.has('xl/workbook.xml')) throw isExcel();
+    if (names.has('xl/workbook.xml')) return 'xlsx';
+    if (names.has('xl/workbook.bin')) {
+      throw new DocumentError('지원하지 않는 형식입니다', '엑셀의 이진 통합 문서(XLSB)는 열 수 없습니다. 엑셀에서 XLSX로 저장한 뒤 열어 주세요.');
+    }
     if (names.size === 0) {
       throw new DocumentError('문서를 열 수 없습니다', '파일이 중간에 잘렸거나 손상됐습니다. 원본을 다시 받아 열어 주세요.');
     }
   }
 
-  throw new DocumentError('지원하지 않는 형식입니다', 'HWP, HWPX, PPTX, PDF, DOCX 문서와 JPG, PNG 같은 사진을 열 수 있습니다.');
+  throw new DocumentError('지원하지 않는 형식입니다', 'HWP, HWPX, PPTX, XLSX, PDF, DOCX 문서와 JPG, PNG 같은 사진을 열 수 있습니다.');
 }

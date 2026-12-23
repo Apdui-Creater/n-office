@@ -1,20 +1,23 @@
 # N-Vkit
 
-한글(HWP·HWPX), 발표(PPTX), PDF, Word(DOCX) 문서와 사진을 한곳에서 여는 Windows 프로그램입니다.
+한글(HWP·HWPX), 발표(PPTX), 엑셀(XLSX), PDF, Word(DOCX) 문서와 사진을 한곳에서 여는 Windows 프로그램입니다.
 사진은 여러 장을 한꺼번에 크기 조절, 압축, 변환, 자르기, 돌리기, 워터마크, 보정, 가리기, 여백 넣기, 배경 제거, 확대, 이어 붙이기를 할 수 있고, 원본은 그대로 두고 새 파일을 만듭니다. 가릴 얼굴을 찾아 주기도 합니다. 배경과 얼굴을 찾고 사진을 늘리는 일도 이 컴퓨터 안에서 합니다.
-PDF는 합치고, 페이지를 옮기거나 돌리거나 지우고, 여러 파일로 나누고, JPG·PNG로 바꿀 수 있습니다. 용량을 줄이고, 페이지 번호와 워터마크를 넣고, 여백을 자를 수도 있습니다. 사진은 PDF로 묶고, 한글·Word·PPT는 PDF로 바꿀 수 있습니다. 한글과 PDF는 글과 표를 고칠 수 있는 Word나, 페이지마다 그림 한 장인 PPT, 글과 표만 담은 Markdown으로 바꿀 수도 있습니다. 스캔한 PDF는 글자를 읽어 찾고 복사할 수 있는 PDF나 고칠 수 있는 Word로 만듭니다. 글자를 읽는 일도 모두 이 컴퓨터 안에서 합니다. 여러 문서와 사진을 묶어 한 문서처럼 이어서 보고 발표할 수도 있습니다. 이때도 원본은 그대로 둡니다.
+PDF는 합치고, 페이지를 옮기거나 돌리거나 지우고, 여러 파일로 나누고, JPG·PNG로 바꿀 수 있습니다. 용량을 줄이고, 페이지 번호와 워터마크를 넣고, 여백을 자를 수도 있습니다. 사진은 PDF로 묶고, 한글·Word·PPT·엑셀은 PDF로 바꿀 수 있습니다. 한글과 PDF는 글과 표를 고칠 수 있는 Word나, 페이지마다 그림 한 장인 PPT, 글과 표만 담은 Markdown으로 바꿀 수도 있습니다. 스캔한 PDF는 글자를 읽어 찾고 복사할 수 있는 PDF나 고칠 수 있는 Word로 만듭니다. 글자를 읽는 일도 모두 이 컴퓨터 안에서 합니다. 여러 문서와 사진을 묶어 한 문서처럼 이어서 보고 발표할 수도 있습니다. 이때도 원본은 그대로 둡니다.
 PDF에 형광펜, 글, 메모, 도장 그림을 얹고, 양식을 채우고, 보이면 안 되는 곳을 밑의 글까지 지우며 가리고, 여는 암호를 걸거나 풀 수도 있습니다.
 
 개정 전후의 규정이나 계약서를 나란히 놓고 바뀐 조문과 문장을 찾아, 두 칸 대비표로 복사할 수 있습니다.
 여러 단계를 이어서 한 번에 하고, 그 단계를 이름 붙여 저장해 시작 화면에서 다시 쓸 수 있습니다.
 여러 파일의 이름을 한꺼번에 바꾸고 되돌릴 수 있습니다. 원본을 건드리는 것은 이 도구뿐이고, 바꾸는 것도 이름뿐입니다.
-문서는 PC 안에서만 처리하고 외부로 보내지 않습니다.
+엑셀은 보고 발표하는 데에만 씁니다. 값을 고치거나 셈하지 않고, 파일에 저장된 값을 보여 줍니다.
+문서는 PC 안에서만 처리하고 외부로 보내지 않습니다. 인터넷에는 새 정식판이 나왔는지 물을 때만 연결합니다.
 
 ## 구조
 
 - `src-tauri/` 창과 파일을 다루는 Rust 코드. 창마다 문서 하나를 배정하고, 화면은 자기 창의 문서만 읽습니다.
 - `src/detect.ts` 확장자가 아니라 내용으로 형식을 가립니다.
 - `src/engines/` 형식별 엔진. 모두 `types.ts` 의 공통 규칙을 따릅니다.
+- `src/excel/` 엑셀을 읽고 페이지로 나누는 곳. `book.ts` 가 파일을 읽고, `value.ts` 가 표시 형식대로 적고, `conditions.ts` 와 `table-style.ts` 가 조건부 서식과 표 모양을 정하고, `pages.ts` 가 페이지를 나눕니다. 차트와 그림은 `drawing.ts` 가 PPT 모양으로 바꿔 PPT 엔진이 그립니다.
+- `src/panel.ts`, `src-tauri/src/panels.rs` 따로 뜨는 도움말·설정·정보 창. 새 정식판은 `update.rs` 가 찾습니다.
 - `src/engines/hwp-check.ts` 한글 엔진이 글을 겹치거나 빠뜨린 페이지를 찾습니다.
 - `src-tauri/src/recent.rs` 최근 문서와 보던 페이지, 확대율을 저장합니다. 문서 내용은 저장하지 않습니다.
 - `src/side.ts` 왼쪽 칸(목차, 페이지 미리보기, 검색). `content.ts` 가 읽은 글을 `search.ts` 와 `outline.ts` 가 씁니다.
@@ -59,6 +62,7 @@ npx tauri build         # 설치 파일
 | --- | --- | --- |
 | HWP·HWPX | [@rhwp/core](https://www.npmjs.com/package/@rhwp/core) | MIT |
 | PPTX | [@aiden0z/pptx-renderer](https://www.npmjs.com/package/@aiden0z/pptx-renderer) | Apache-2.0 |
+| XLSX | 직접 만듦, 표시 형식은 [numfmt](https://www.npmjs.com/package/numfmt), 차트는 PPTX 엔진 | MIT |
 | PDF | [pdfjs-dist](https://www.npmjs.com/package/pdfjs-dist) | Apache-2.0 |
 | DOCX | [docx-preview](https://www.npmjs.com/package/docx-preview) | Apache-2.0 |
 | PDF 글꼴 | [@cantoo/fontkit](https://www.npmjs.com/package/@cantoo/fontkit), [Noto Sans KR](https://www.npmjs.com/package/@expo-google-fonts/noto-sans-kr) | MIT, OFL-1.1 |

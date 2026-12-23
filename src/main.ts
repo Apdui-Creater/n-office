@@ -635,7 +635,7 @@ async function load(): Promise<void> {
     if (to && saved) saved.page = 0;
     $('pdf-edit').hidden = format !== 'pdf';
     $('to-pdf').hidden = format === 'pdf';
-    $('to-word').hidden = format === 'docx' || format === 'pptx';
+    $('to-word').hidden = format === 'docx' || format === 'pptx' || format === 'xlsx';
     const words = new Content(engine);
     const notebook = new Notebook(engine, words, name, hash);
     showDocument(engine, { name, words, saved, notes: notebook, books: [notebook], content: { file, password }, started, onLoaded: () => indexer.opened(words, hash, password !== '') });

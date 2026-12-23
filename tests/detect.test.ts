@@ -47,6 +47,7 @@ test('내용으로 형식을 가린다', () => {
   assert.equal(titleOf(zip('mimetype', 'Contents/content.hpf')), 'hwpx');
   assert.equal(titleOf(zip('[Content_Types].xml', 'ppt/presentation.xml')), 'pptx');
   assert.equal(titleOf(zip('[Content_Types].xml', 'word/document.xml')), 'docx');
+  assert.equal(titleOf(zip('[Content_Types].xml', 'xl/workbook.xml')), 'xlsx');
   assert.equal(titleOf(bytes('\n%PDF-1.7\n')), 'pdf');
 });
 
@@ -55,7 +56,6 @@ test('열 수 없는 파일은 이유를 알려 준다', () => {
   assert.equal(titleOf(bytes('\x9b DRMONE  This Document is encrypted')), '회사 보안(DRM)으로 보호된 문서입니다');
   assert.equal(titleOf(ole('Root Entry', 'EncryptedPackage')), '암호가 걸린 문서입니다');
   assert.equal(titleOf(ole('Root Entry', 'PowerPoint Document')), '옛 형식의 문서입니다');
-  assert.equal(titleOf(zip('xl/workbook.xml')), '지원하지 않는 형식입니다');
   assert.equal(titleOf(bytes('PK\x03\x04cut')), '문서를 열 수 없습니다');
   assert.equal(titleOf(bytes('hello')), '지원하지 않는 형식입니다');
 });

@@ -230,6 +230,18 @@ dialog .buttons { justify-content: flex-end; margin-top: 18px; }
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; }
 .setting.check { justify-content: flex-start; gap: 8px; }
 .setting select { font: inherit; padding: 4px 6px; min-width: 150px; }
+/* 엑셀 페이지. 칸마다 자리를 정해 놓는다. */
+.xl-page { position: relative; overflow: hidden; transform-origin: 0 0; background: #fff; color: #000; line-height: normal; print-color-adjust: exact; }
+.xl-back, .xl-line, .xl-cell, .xl-icon, .xl-over { position: absolute; }
+.xl-back { overflow: hidden; }
+.xl-back > i { position: absolute; top: 2px; bottom: 2px; opacity: 0.75; }
+.xl-back > svg { position: absolute; inset: 0; }
+.xl-cell { display: flex; flex-direction: column; overflow: hidden; }
+.xl-cell > div { flex: none; }
+.xl-left { float: left; }
+.xl-icon { display: flex; align-items: center; padding-left: 3px; }
+.xl-icon::before { content: attr(data-mark); }
+.xl-over { inset: 0; }
 /* 도움말, 설정, 정보 창 */
 .panel-window { background: #fff; }
 #panel { flex: 1; overflow: auto; padding: 22px 28px 28px; outline: none; line-height: 1.6; }

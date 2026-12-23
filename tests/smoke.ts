@@ -16,6 +16,7 @@ const EXPECTED: Record<string, number> = {
   'elements.pptx': 2,
   'elements.docx': 6,
   'elements.pdf': 6,
+  'elements.xlsx': 6,
 };
 
 /** 묶음에 담을 파일과 발표를 시작할 페이지(0부터) */
@@ -25,6 +26,7 @@ const BUNDLE: Record<string, { from: string; start: number }> = {
   '사진.jpg': { from: 'photos/1.jpg', start: 0 },
   '워드.docx': { from: 'elements.docx', start: 0 },
   '별첨.pdf': { from: 'elements.pdf', start: 0 },
+  '엑셀.xlsx': { from: 'elements.xlsx', start: 0 },
 };
 
 const exe = join(process.env.LOCALAPPDATA!, 'N-Vkit', 'n-vkit.exe');
@@ -327,16 +329,16 @@ async function bundle(start: Target, folder: string): Promise<void> {
   await shoot(start, 'bundle');
 
   await press(start, '한 PDF로 묶기');
-  await until('PDF로 바꾸기', async () => (await text('#pdf-tools .tool-caption')) === '20페이지를 저장합니다.' || undefined);
+  await until('PDF로 바꾸기', async () => (await text('#pdf-tools .tool-caption')) === '26페이지를 저장합니다.' || undefined);
   await evaluate(start, `document.querySelector('#pdf-tools .tool-save').click()`);
   await saved('묶은 PDF 저장');
   const merged = await textOf(join(folder, '한글_합치기.pdf'));
-  check(merged.length === 20 && merged[5].includes('발표 자료 시험'), '한글, PPT, 사진, Word, PDF를 한 PDF로', merged.length);
+  check(merged.length === 26 && merged[25].includes('색조') && merged[5].includes('발표 자료 시험'), '한글, PPT, 사진, Word, PDF, 엑셀을 한 PDF로', merged.length);
   await press(start, '문서를 PDF로');
   await shoot(start, 'to-pdf');
   await evaluate(start, `document.querySelector('#pdf-tools .tool-result').textContent = ''; document.querySelector('#pdf-tools .tool-save').click()`);
   await saved('문서마다 PDF 저장');
-  for (const [name, count] of Object.entries({ 한글: 5, 발표: 2, 워드: 6 })) {
+  for (const [name, count] of Object.entries({ 한글: 5, 발표: 2, 워드: 6, 엑셀: 6 })) {
     const file = join(folder, `${name}.pdf`);
     const pages = await textOf(file);
     check(pages.length === count && pages.join('').includes('시험'), '문서를 PDF로', name, pages.length, `${statSync(file).size}바이트`);
@@ -378,7 +380,7 @@ async function bundle(start: Target, folder: string): Promise<void> {
   await until('문서 열기', async () => (await evaluate<boolean>(other, `document.body.dataset.state === 'complete' && !document.querySelector('#notes textarea').disabled`)) || undefined);
   await press(start, '이어서 보기');
   await until('이어서 보기', async () => (await evaluate<string>(start, 'document.body.dataset.state')) === 'complete' || undefined);
-  check((await text('#page-count')) === '20', '묶음을 이어서 보기', await text('#status b'));
+  check((await text('#page-count')) === '26', '묶음을 이어서 보기', await text('#status b'));
   const go = (page: number) => evaluate(start, `document.getElementById('page').value = '${page}'; document.getElementById('page').dispatchEvent(new Event('change'))`);
   await evaluate(start, `document.getElementById('notes').hidden && document.getElementById('notes-toggle').click()`);
   await go(6);

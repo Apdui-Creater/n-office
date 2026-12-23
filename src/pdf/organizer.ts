@@ -51,7 +51,7 @@ export const PDF_TOOLS: { tool: PdfTool; name: string; what: string }[] = [
   { tool: 'merge', name: '합치기', what: '여러 PDF를 하나로 만듭니다' },
   { tool: 'arrange', name: '페이지 정리', what: '페이지를 옮기고, 돌리고, 지웁니다' },
   { tool: 'split', name: '나누기', what: '여러 파일로 나눕니다' },
-  { tool: 'document', name: '문서를 PDF로', what: '한글, Word, PPT를 PDF로 바꿉니다' },
+  { tool: 'document', name: '문서를 PDF로', what: '한글, Word, PPT, 엑셀을 PDF로 바꿉니다' },
   { tool: 'word', name: 'Word·PPT로', what: 'PDF와 한글을 Word, PPT, Markdown 파일로 바꿉니다' },
   { tool: 'album', name: '사진을 PDF로', what: '사진 여러 장을 한 PDF로 묶습니다' },
   { tool: 'image', name: '그림으로 저장', what: '페이지마다 JPG나 PNG로 저장합니다' },
@@ -168,7 +168,7 @@ export class Organizer {
   private notice = element('p', { className: 'side-note' });
   private save = button('', () => void this.saveAll(), { className: 'primary tool-save' });
   private result = element('p', { className: 'tool-result', role: 'status' });
-  private empty = element('div', { className: 'tool-empty' }, element('p', {}, 'PDF, 한글, Word, PPT, 사진을 추가하거나 이 창에 끌어다 놓으세요. 폴더도 됩니다.'));
+  private empty = element('div', { className: 'tool-empty' }, element('p', {}, 'PDF, 한글, Word, PPT, 엑셀, 사진을 추가하거나 이 창에 끌어다 놓으세요. 폴더도 됩니다.'));
   private files: Grid<Entry>;
   private sheets: Grid<Page>;
   private fileThumbs: Thumbs;
@@ -644,9 +644,9 @@ export class Organizer {
     return this.pages.some((page) => page.entry === entry && this.marksOn(page).length > 0);
   }
 
-  /** Word 를 다시 Word 로, PPT 를 다시 PPT 로 바꾸지는 않는다. */
+  /** Word 를 다시 Word 로, PPT 를 다시 PPT 로 바꾸지는 않는다. 엑셀의 표는 칸을 짐작하면 어긋나므로 그림으로만 옮긴다. */
   private changes(entry: Entry): boolean {
-    return !!entry.doc && entry.made?.format !== this.office.kind;
+    return !!entry.doc && entry.made?.format !== this.office.kind && (entry.made?.format !== 'xlsx' || this.office.kind === 'pptx');
   }
 
   /** 파일마다 새 파일을 하나씩 만드는 도구인가 */
@@ -756,6 +756,7 @@ export class Organizer {
       const made = this.entries.filter((entry) => (changing ? entry.made : this.tool === 'word' ? this.changes(entry) : this.wide || this.tool === 'secret' ? this.touched(entry) : entry.doc)).map((entry) => ({ at: [...this.pages.keys()].filter((i) => this.pages[i].entry === entry) }));
       const kept = made.filter(({ at }) => at.length);
       if (kept.length) return kept;
+      if (this.tool === 'word' && this.entries.some(({ made }) => made?.format === 'xlsx')) return '엑셀은 PPT나 PDF로만 바꿀 수 있습니다. 표를 고치려면 엑셀에서 복사해 붙이세요.';
       if (this.tool === 'word') return this.entries.some(({ doc }) => doc) ? `이미 ${this.office.kind === 'docx' ? 'Word' : 'PPT'} 파일입니다.` : 'PDF나 한글 문서를 추가하세요.';
       if (this.entries.some(({ doc }) => doc)) {
         if (this.tool === 'write') return '도구를 고르고 페이지 위에 얹어 보세요.';
@@ -764,7 +765,7 @@ export class Organizer {
         if (this.tool === 'secret') return '암호가 걸린 PDF가 없습니다.';
       }
       if (this.tool === 'scan') return '스캔한 PDF를 추가하세요. 사진은 먼저 위의 [사진을 PDF로]를 눌러 묶으세요.';
-      return changing ? 'PDF로 바꿀 한글, Word, PPT 문서를 추가하세요.' : 'PDF를 추가하세요. 사진은 [사진 도구]에서 고칠 수 있습니다.';
+      return changing ? 'PDF로 바꿀 한글, Word, PPT, 엑셀 문서를 추가하세요.' : 'PDF를 추가하세요. 사진은 [사진 도구]에서 고칠 수 있습니다.';
     }
     if (this.tool !== 'split') return total ? [{ at: [...this.pages.keys()] }] : '남은 페이지가 없습니다.';
     if (this.by === 'ranges') return ranges(this.rangeText, total);
@@ -1074,6 +1075,7 @@ export class Organizer {
       case 'document':
         parts.push(
           note('문서마다 PDF를 하나씩 만듭니다. 화면에 보이는 모양대로 바꾸고, 글은 그대로 찾고 복사할 수 있습니다. 목차는 책갈피가 됩니다.'),
+          note('엑셀은 시트를 화면에 맞는 크기의 페이지로 나눕니다. 인쇄 영역과 페이지 나누기를 정해 두었으면 따릅니다.'),
           note('Word와 PPT는 원래 프로그램과 페이지 나눔이나 글꼴이 다를 수 있습니다. 중요한 문서는 페이지를 넘겨 보고 저장하세요.'),
           note('여러 문서를 한 PDF로 묶으려면 위의 [합치기]를 누르세요.'),
         );

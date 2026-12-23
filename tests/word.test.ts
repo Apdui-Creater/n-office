@@ -168,6 +168,16 @@ test('합친 칸과 바탕색, 글자색을 옮긴다', async () => {
   assert.deepEqual(title.blocks.map((block) => block.kind === 'para' && block.inside.map((each) => each.kind === 'text' && [each.text, each.look.color, each.look.fill])), [[['제목', 'FFFFFF', undefined]]]);
 });
 
+test('한 칸을 같은 색 여러 조각이 이어 칠해도 바탕색을 옮긴다', async () => {
+  const rules = [rule(100, 100, 300, 100), rule(100, 130, 300, 130), rule(100, 160, 300, 160), rule(100, 100, 100, 160), rule(300, 100, 300, 160), rule(200, 130, 200, 160)];
+  const words = [word('번호', 110, 119, { color: 'FFFFFF' }), word('이름', 210, 119, { color: 'FFFFFF' }), word('1', 110, 149), word('가', 210, 149)];
+  const strip = (x: number, color: string) => ({ x, y: 100, w: 50, h: 30, color });
+  const [table] = tables(await layOut(1, async () => leaf({ rules, words, fills: [100, 150, 200, 250].map((x) => strip(x, '003366')) })));
+  assert.equal(table.rows[0].cells[0].fill, '003366');
+  const [other] = tables(await layOut(1, async () => leaf({ rules, words, fills: [strip(100, 'FF0000'), strip(150, '003366'), strip(200, '003366'), strip(250, 'FF0000')] })));
+  assert.equal(other.rows[0].cells[0].fill, undefined, '절반만 칠한 색은 칸의 바탕이 아니다');
+});
+
 test('줄이 바뀌며 잘린 낱말만 붙이고, 날짜로 시작하는 줄은 번호로 보지 않는다', async () => {
   const words = [
     ...line('이 규정은 증권시장 상장에 관하여 필요한 사항을 정한다.', 60, 100),

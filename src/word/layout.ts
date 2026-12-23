@@ -53,6 +53,8 @@ const bottomOf = ({ y, size }: { y: number; size: number }) => y + size * 0.22;
 const topOf = ({ y, size }: { y: number; size: number }) => y - size * 0.88;
 const middle = (numbers: number[]) => [...numbers].sort((a, b) => a - b)[Math.floor(numbers.length / 2)];
 const near = (a: number, b: number, by: number) => Math.abs(a - b) <= by;
+/** 겹친 넓이 */
+const shared = (a: Box, b: Box) => Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
 
 export async function layOut(count: number, read: (index: number) => Promise<Leaf>): Promise<Writing> {
   const leaves: Settled[] = [];
@@ -808,7 +810,9 @@ function tableOf(grid: Grid, words: Word[], images: Image[], fills: Fill[], body
     const floor = (y: number) => level.find((rule) => near(rule.y1, y, 3) && rule.x1 < at.x && rule.x2 > at.x);
     const borders: Borders = {};
     for (const [side, line] of [['top', floor(box.y)], ['bottom', floor(box.y + box.h)], ['left', wall(box.x)], ['right', wall(box.x + box.w)]] as const) if (line) borders[side] = pen(line);
-    const paint = fills.findLast((fill) => inside(at, fill) && Math.min(fill.w, box.w) * Math.min(fill.h, box.h) > box.w * box.h * 0.7)?.color;
+    // 한 칸으로 읽은 자리를 같은 색 여러 조각이 이어 칠했을 수도 있다.
+    const colored = (color: string) => fills.reduce((sum, fill) => sum + (fill.color === color ? shared(fill, box) : 0), 0);
+    const paint = fills.findLast((fill) => inside(at, fill) && colored(fill.color) > box.w * box.h * 0.7)?.color;
     const within = { x: box.x + 1, y: box.y + 1, w: box.w - 2, h: box.h - 2 };
     const own = words.filter((word) => inside(spot(word), within)).map((word) => (word.back === paint ? { ...word, back: undefined } : word));
     const span = { left: box.x + pad, right: box.x + box.w - pad };
