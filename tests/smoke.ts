@@ -310,7 +310,7 @@ async function hwpTools(): Promise<void> {
   await shoot(target, 'hwp-tools');
   await save('convert', `pick('HWPX');`);
   await save('split', `type(0, '1-2, 3-');`);
-  await save('lock', `type(0, '가나다1'); type(1, '가나다1');`);
+  await save('lock', `type(0, '가나다12'); type(1, '가나다12');`);
   const made = readdirSync(folder).sort();
   check(['한글 시험_바꾸기.hwp', '한글 시험.hwpx', '한글 시험_1-2페이지.hwp', '한글 시험_3-5페이지.hwp', '한글 시험_암호.hwp'].every((name) => made.includes(name)), '한글 도구가 만든 파일', made);
   check(readFileSync(file).equals(original), '한글 도구가 원본을 그대로 둠');
@@ -325,7 +325,7 @@ async function hwpTools(): Promise<void> {
     return evaluate<string>(opened, `document.getElementById('page-count').textContent`);
   };
   check((await pages('한글 시험.hwpx')) === '5', 'HWPX로 바꾼 문서 열기');
-  check((await pages('한글 시험_암호.hwp', '가나다1')) === '5', '암호가 걸린 한글 문서 열기');
+  check((await pages('한글 시험_암호.hwp', '가나다12')) === '5', '암호가 걸린 한글 문서 열기');
 }
 
 /** 페이지 위에 글을 얹고, 한 페이지를 가리고, 암호를 건다. */
