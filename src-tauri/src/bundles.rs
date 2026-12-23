@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tauri::{State, WebviewWindow};
+use tauri::{State, Webview};
 
 use crate::images::{Benches, Item, Kind};
 use crate::{store, NO_DOCUMENT};
@@ -147,7 +147,7 @@ pub struct OpenedFile {
 
 /// 묶음의 파일을 이 창에서 번호로 읽을 수 있게 한다. 묶음이 없으면 빈 묶음으로 시작한다.
 #[tauri::command(async)]
-pub fn open_bundle(window: WebviewWindow, bundles: State<Bundles>, benches: State<Benches>, id: Option<u64>) -> Opened {
+pub fn open_bundle(window: Webview, bundles: State<Bundles>, benches: State<Benches>, id: Option<u64>) -> Opened {
     let found = bundles.all.lock().unwrap().iter().find(|bundle| Some(bundle.id) == id).cloned();
     benches.start(window.label(), Kind::Pdf);
     let Some(Bundle { name, files, .. }) = found else { return Opened { name: String::new(), files: Vec::new() } };
@@ -159,7 +159,7 @@ pub fn open_bundle(window: WebviewWindow, bundles: State<Bundles>, benches: Stat
 /// `files` 는 이 창에 담은 파일의 번호와 시작 페이지다. 저장한 묶음의 번호를 돌려준다.
 #[tauri::command(async)]
 pub fn save_bundle(
-    window: WebviewWindow,
+    window: Webview,
     bundles: State<Bundles>,
     benches: State<Benches>,
     id: Option<u64>,
@@ -171,15 +171,15 @@ pub fn save_bundle(
     bundles.save(id, name, files).map_err(|e| e.to_string())
 }
 
-/// 작업 표시줄에 묶음의 이름이 보이게 한다. 이름이 없으면 원래 제목으로 돌린다.
+/// 탭과 작업 표시줄에 묶음의 이름이 보이게 한다. 이름이 없으면 원래 제목으로 돌린다.
 #[tauri::command]
-pub fn title_bundle(window: WebviewWindow, name: Option<String>) -> tauri::Result<()> {
-    window.set_title(&name.map_or_else(|| "N-Vkit".into(), |name| format!("{name} - N-Vkit")))
+pub fn title_bundle(window: Webview, name: Option<String>) {
+    crate::tabs::name_tab(&window, name.as_deref());
 }
 
 /// 저장하지 않은 묶음이 있으면 창을 닫기 전에 묻게 한다.
 #[tauri::command]
-pub fn mark_unsaved(window: WebviewWindow, benches: State<Benches>, unsaved: bool) {
+pub fn mark_unsaved(window: Webview, benches: State<Benches>, unsaved: bool) {
     benches.set_unsaved(window.label(), unsaved);
 }
 

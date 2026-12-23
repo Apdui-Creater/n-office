@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{InvokeBody, Request, Response};
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, Webview};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::index::Index;
@@ -20,7 +20,7 @@ use crate::bundles::Bundles;
 use crate::notes::{Notes, Writers};
 use crate::recent::Recent;
 use crate::rename::{self, Done, Steps};
-use crate::{library, Documents, EXTENSIONS as DOCUMENTS, NO_DOCUMENT};
+use crate::{library, tabs, Documents, EXTENSIONS as DOCUMENTS, NO_DOCUMENT};
 
 pub const EXTENSIONS: &[&str] = &["jpg", "jpeg", "jfif", "png", "gif", "webp", "bmp", "svg", "avif", "tif", "tiff"];
 
@@ -134,14 +134,14 @@ fn album(path: &Path) -> (Vec<PathBuf>, usize) {
 
 /// 이 창의 사진이 폴더에서 몇 번째인가
 #[tauri::command(async)]
-pub fn image_place(window: WebviewWindow, documents: State<Documents>) -> Option<Place> {
+pub fn image_place(window: Webview, documents: State<Documents>) -> Option<Place> {
     let (album, index) = album(&documents.of(window.label())?);
     Some(Place { index, total: album.len() })
 }
 
 /// 같은 폴더의 `index` 번째 사진을 이 창의 문서로 삼고 그 자리를 돌려준다. 목록 밖이면 None.
 #[tauri::command(async)]
-pub fn go_to_image(window: WebviewWindow, documents: State<Documents>, index: usize) -> Option<Place> {
+pub fn go_to_image(window: Webview, documents: State<Documents>, index: usize) -> Option<Place> {
     let (album, now) = album(&documents.of(window.label())?);
     if index == now || index >= album.len() {
         return None;
@@ -151,8 +151,9 @@ pub fn go_to_image(window: WebviewWindow, documents: State<Documents>, index: us
 }
 
 #[tauri::command(async)]
-pub fn fill_screen(window: WebviewWindow, on: bool) -> tauri::Result<()> {
-    window.set_fullscreen(on)
+pub fn fill_screen(window: Webview, on: bool) -> tauri::Result<()> {
+    tabs::set_full(&window, on);
+    window.window().set_fullscreen(on)
 }
 
 /// 도구가 다루는 파일
@@ -333,28 +334,28 @@ fn files_from(paths: &[PathBuf], kind: Kind) -> Vec<PathBuf> {
 
 /// 도구를 연다. `own` 이면 이 창에 떠 있는 파일부터 담는다.
 #[tauri::command(async)]
-pub fn open_bench(window: WebviewWindow, documents: State<Documents>, benches: State<Benches>, kind: Kind, own: bool) -> Vec<Item> {
+pub fn open_bench(window: Webview, documents: State<Documents>, benches: State<Benches>, kind: Kind, own: bool) -> Vec<Item> {
     let label = window.label();
     benches.start(label, kind);
     benches.add(label, documents.of(label).filter(|_| own).into_iter().collect())
 }
 
 #[tauri::command]
-pub fn close_bench(window: WebviewWindow, documents: State<Documents>, benches: State<Benches>, writers: State<Writers>) {
+pub fn close_bench(window: Webview, documents: State<Documents>, benches: State<Benches>, writers: State<Writers>) {
     benches.forget(window.label());
     writers.release(window.label(), documents.of(window.label()).as_deref());
 }
 
 #[tauri::command]
-pub fn remove_image(window: WebviewWindow, benches: State<Benches>, id: usize) {
+pub fn remove_image(window: Webview, benches: State<Benches>, id: usize) {
     benches.remove(window.label(), id);
 }
 
 /// 고른 사진은 `images-added` 로 알려 준다. 끌어다 놓았을 때와 같다.
 #[tauri::command(async)]
-pub fn pick_images(app: AppHandle, window: WebviewWindow, folder: bool) {
+pub fn pick_images(app: AppHandle, window: Webview, folder: bool) {
     let Some(kind) = app.state::<Benches>().kind(window.label()) else { return };
-    let dialog = app.dialog().file().set_parent(&window);
+    let dialog = app.dialog().file().set_parent(&window.window());
     let picked: Vec<PathBuf> = if folder {
         dialog.set_title("담을 폴더").blocking_pick_folder().into_iter().collect()
     } else {
@@ -382,7 +383,7 @@ pub fn add_to_bench(app: &AppHandle, label: &str, paths: &[PathBuf]) {
 
 /// `same` 이면 화면에 보여 준 뒤로 내용이 바뀐 파일은 넘기지 않고 "changed" 라고 알린다.
 #[tauri::command(async)]
-pub fn read_image(window: WebviewWindow, benches: State<Benches>, id: usize, same: bool) -> Result<Response, String> {
+pub fn read_image(window: Webview, benches: State<Benches>, id: usize, same: bool) -> Result<Response, String> {
     let path = benches.file(window.label(), id).ok_or(NO_DOCUMENT)?;
     let data = std::fs::read(path).map_err(|e| e.to_string())?;
     if !benches.see(window.label(), id, &data, same) {
@@ -393,8 +394,8 @@ pub fn read_image(window: WebviewWindow, benches: State<Benches>, id: usize, sam
 
 /// 저장할 폴더를 고르게 한다. 취소하면 바꾸지 않는다.
 #[tauri::command(async)]
-pub fn choose_output(app: AppHandle, window: WebviewWindow, benches: State<Benches>) -> Option<PathBuf> {
-    let picked = app.dialog().file().set_parent(&window).set_title("저장할 폴더").blocking_pick_folder();
+pub fn choose_output(app: AppHandle, window: Webview, benches: State<Benches>) -> Option<PathBuf> {
+    let picked = app.dialog().file().set_parent(&window.window()).set_title("저장할 폴더").blocking_pick_folder();
     let mut benches = benches.0.lock().unwrap();
     let bench = benches.get_mut(window.label())?;
     if let Some(folder) = picked.and_then(|folder| folder.into_path().ok()) {
@@ -449,7 +450,7 @@ fn suffix(tool: &str) -> Option<&'static str> {
 
 /// 파일이 많이 생길 때 담을 새 폴더를 만들고 그 이름을 돌려준다.
 #[tauri::command(async)]
-pub fn start_batch(window: WebviewWindow, benches: State<Benches>, id: usize, tool: String) -> Result<String, String> {
+pub fn start_batch(window: Webview, benches: State<Benches>, id: usize, tool: String) -> Result<String, String> {
     let source = benches.file(window.label(), id).ok_or(NO_DOCUMENT)?;
     let suffix = suffix(&tool).ok_or("모르는 도구")?;
     let mut benches = benches.0.lock().unwrap();
@@ -462,7 +463,7 @@ pub fn start_batch(window: WebviewWindow, benches: State<Benches>, id: usize, to
 }
 
 #[tauri::command(async)]
-pub fn end_batch(window: WebviewWindow, benches: State<Benches>) {
+pub fn end_batch(window: Webview, benches: State<Benches>) {
     if let Some(bench) = benches.0.lock().unwrap().get_mut(window.label()) {
         bench.batch = None;
     }
@@ -530,7 +531,7 @@ fn percent_decode(text: &str) -> Option<String> {
 
 /// 본문은 새 파일의 내용, 머리글은 `id`, `tool`, `kind` 이다. 나눈 PDF 에는 `from` 과 `to`, 여러 페이지인 사진에는 `page`, 꺼낸 그림에는 `count`, 명단으로 만든 문서에는 `label` 도 있다. 저장한 파일의 이름을 돌려준다.
 #[tauri::command(async)]
-pub fn save_image(window: WebviewWindow, benches: State<Benches>, request: Request) -> Result<String, String> {
+pub fn save_image(window: Webview, benches: State<Benches>, request: Request) -> Result<String, String> {
     let InvokeBody::Raw(data) = request.body() else { return Err("내용이 없음".into()) };
     let header = |key: &str| request.headers().get(key).and_then(|value| value.to_str().ok()).unwrap_or_default();
     let id = header("id").parse::<usize>().map_err(|e| e.to_string())?;
@@ -556,7 +557,7 @@ pub fn save_image(window: WebviewWindow, benches: State<Benches>, request: Reque
 
 /// 마지막으로 저장한 파일을 탐색기에서 보여 준다.
 #[tauri::command(async)]
-pub fn show_saved(window: WebviewWindow, benches: State<Benches>) -> Result<(), String> {
+pub fn show_saved(window: Webview, benches: State<Benches>) -> Result<(), String> {
     let saved = benches.0.lock().unwrap().get(window.label()).and_then(|bench| bench.saved.clone());
     let saved = saved.ok_or("저장한 파일이 없음")?;
     reveal(&saved).map_err(|e| e.to_string())
@@ -571,7 +572,7 @@ pub struct Dates {
 }
 
 #[tauri::command(async)]
-pub fn file_dates(window: WebviewWindow, benches: State<Benches>, ids: Vec<usize>) -> Vec<Dates> {
+pub fn file_dates(window: Webview, benches: State<Benches>, ids: Vec<usize>) -> Vec<Dates> {
     let files = ids.into_iter().filter_map(|id| benches.file(window.label(), id).map(|path| (id, path)));
     files
         .map(|(id, path)| {
@@ -602,7 +603,7 @@ pub struct Renamed {
 
 /// 확장자는 두고 이름만 바꾼다. 바뀐 번호와 이름을 돌려준다.
 #[tauri::command(async)]
-pub fn rename_files(app: AppHandle, window: WebviewWindow, documents: State<Documents>, benches: State<Benches>, writers: State<Writers>, changes: Vec<(usize, String)>) -> Result<Renamed, String> {
+pub fn rename_files(app: AppHandle, window: Webview, documents: State<Documents>, benches: State<Benches>, writers: State<Writers>, changes: Vec<(usize, String)>) -> Result<Renamed, String> {
     let mut plan = Vec::new();
     for (id, stem) in &changes {
         let from = benches.file(window.label(), *id).ok_or(NO_DOCUMENT)?;
@@ -617,7 +618,7 @@ pub fn rename_files(app: AppHandle, window: WebviewWindow, documents: State<Docu
 
 /// 마지막으로 바꾼 이름을 되돌린다.
 #[tauri::command(async)]
-pub fn undo_rename(app: AppHandle, window: WebviewWindow, documents: State<Documents>, benches: State<Benches>, writers: State<Writers>) -> Result<Renamed, String> {
+pub fn undo_rename(app: AppHandle, window: Webview, documents: State<Documents>, benches: State<Benches>, writers: State<Writers>) -> Result<Renamed, String> {
     let done = benches.0.lock().unwrap().get(window.label()).map(|bench| bench.renamed.clone()).unwrap_or_default();
     for (_, now) in &done.moves {
         refuse_open(&documents, &writers, &benches, window.label(), now)?;

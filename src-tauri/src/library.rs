@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Response;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, Webview};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::index::{Begin, Found, Index, Job, PageText, Status};
@@ -78,8 +78,8 @@ pub fn pause_index(app: AppHandle, index: State<Index>, on: bool) {
 
 /// 색인하지 않을 폴더를 고르게 한다. 그 안의 문서는 색인에서 바로 지운다.
 #[tauri::command(async)]
-pub fn exclude_folder(app: AppHandle, window: WebviewWindow, index: State<Index>) -> Answer<()> {
-    let picked = app.dialog().file().set_parent(&window).set_title("색인하지 않을 폴더").blocking_pick_folder();
+pub fn exclude_folder(app: AppHandle, window: Webview, index: State<Index>) -> Answer<()> {
+    let picked = app.dialog().file().set_parent(&window.window()).set_title("색인하지 않을 폴더").blocking_pick_folder();
     match picked.and_then(|folder| folder.into_path().ok()) {
         Some(folder) => changed(&app, index.exclude(folder)),
         None => Ok(()),
@@ -109,7 +109,7 @@ pub fn clear_index(app: AppHandle) -> Answer<()> {
 /// 이 창의 문서를 색인해야 하면 번호를 준다.
 #[tauri::command(async)]
 pub fn begin_index(
-    window: WebviewWindow,
+    window: Webview,
     documents: State<Documents>,
     index: State<Index>,
     hash: String,
@@ -119,19 +119,19 @@ pub fn begin_index(
 }
 
 #[tauri::command(async)]
-pub fn next_index_job(window: WebviewWindow, index: State<Index>) -> Answer<Option<Job>> {
+pub fn next_index_job(window: Webview, index: State<Index>) -> Answer<Option<Job>> {
     plain(index.next(window.label()))
 }
 
 #[tauri::command(async)]
-pub fn read_index_job(window: WebviewWindow, index: State<Index>, id: i64) -> Answer<Response> {
+pub fn read_index_job(window: Webview, index: State<Index>, id: i64) -> Answer<Response> {
     index.read(id, window.label()).map(Response::new)
 }
 
 #[tauri::command(async)]
 pub fn save_index(
     app: AppHandle,
-    window: WebviewWindow,
+    window: Webview,
     index: State<Index>,
     id: i64,
     hash: String,
@@ -142,7 +142,7 @@ pub fn save_index(
 }
 
 #[tauri::command(async)]
-pub fn fail_index(app: AppHandle, window: WebviewWindow, index: State<Index>, id: i64, reason: String) -> Answer<()> {
+pub fn fail_index(app: AppHandle, window: Webview, index: State<Index>, id: i64, reason: String) -> Answer<()> {
     changed(&app, index.fail(id, window.label(), &reason))
 }
 
@@ -166,7 +166,7 @@ pub fn open_indexed(app: AppHandle, index: State<Index>, jumps: State<Jumps>, id
 }
 
 #[tauri::command]
-pub fn take_jump(window: WebviewWindow, documents: State<Documents>, jumps: State<Jumps>) -> Option<Jump> {
+pub fn take_jump(window: Webview, documents: State<Documents>, jumps: State<Jumps>) -> Option<Jump> {
     let path = documents.of(window.label())?;
     jumps.0.lock().unwrap().remove(&path)
 }

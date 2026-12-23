@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use tauri::{PhysicalPosition, PhysicalSize, WebviewWindow, Window};
+use tauri::{PhysicalPosition, PhysicalSize, Window};
 
 use crate::store;
 
@@ -53,7 +53,7 @@ impl LastBounds {
     }
 
     /// 첫 창은 저장한 자리에, 그 뒤의 창은 크기만 맞춰 겹치지 않게 연다. 그 자리의 모니터가 없으면 크기만 맞춘다.
-    pub fn restore(&self, window: &WebviewWindow, first: bool) -> tauri::Result<()> {
+    pub fn restore(&self, window: &Window, first: bool) -> tauri::Result<()> {
         let Some(last) = *self.last.lock().unwrap() else { return Ok(()) };
         let on_screen = window.available_monitors()?.iter().any(|monitor| {
             let (position, size) = (monitor.position(), monitor.size());

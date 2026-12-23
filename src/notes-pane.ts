@@ -24,7 +24,7 @@ export function bindNote(area: HTMLTextAreaElement, state: HTMLElement, notebook
       area.placeholder = !notebook.ready
         ? '노트를 페이지에 맞추는 중입니다…'
         : locked
-          ? '이 문서가 다른 창에도 열려 있어, 여기서는 노트를 볼 수만 있습니다. 고치려면 그 창에서 고치거나, 그 창을 닫고 다시 열어 주세요.'
+          ? '이 문서가 다른 탭이나 창에도 열려 있어, 여기서는 노트를 볼 수만 있습니다. 고치려면 그곳에서 고치거나, 그곳을 닫고 다시 열어 주세요.'
           : '이 페이지에서 말할 내용을 적어 두세요.';
       const text = notebook.textAt(page);
       // 쓰는 중에 같은 글을 다시 넣으면 커서가 끝으로 간다.
@@ -204,7 +204,7 @@ export class NotesPane {
   }
 
   private async run(work: () => Promise<string>, changes = true): Promise<void> {
-    if (changes && this.notebook.locked) return void (this.message.textContent = '이 문서가 다른 창에도 열려 있어 노트를 고칠 수 없습니다.');
+    if (changes && this.notebook.locked) return void (this.message.textContent = '이 문서가 다른 탭이나 창에도 열려 있어 노트를 고칠 수 없습니다.');
     this.message.textContent = await work().catch((error) => {
       console.error(error);
       return '처리하지 못했습니다. 파일 위치와 권한을 확인해 주세요.';

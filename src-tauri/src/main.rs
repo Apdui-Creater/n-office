@@ -13,6 +13,7 @@ mod recent;
 mod rename;
 mod show;
 mod store;
+mod tabs;
 mod update;
 mod windows;
 
@@ -24,7 +25,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::ipc::Response;
 use tauri::{
-    AppHandle, DragDropEvent, Emitter, Manager, State, WebviewWindow, WindowEvent,
+    AppHandle, DragDropEvent, Emitter, Manager, State, Webview, WebviewEvent, WindowEvent,
 };
 use tauri_plugin_dialog::DialogExt;
 
@@ -35,7 +36,7 @@ use index::{Index, Stamp};
 use notes::{Loaded, Notes, Writers};
 use recent::{Listing, Recent, View};
 use show::Shows;
-use windows::{is_document, open_paths, Tasks};
+use windows::{open_paths, Tasks};
 
 const EXTENSIONS: &[&str] = &["hwp", "hwpx", "show", "pptx", "pdf", "docx", "xlsx", "xlsm"];
 /// 열기 창에 보일 형식. 문서와 사진을 함께 고를 수 있다.
@@ -94,15 +95,15 @@ fn files_in(args: impl IntoIterator<Item = String>, cwd: &Path) -> Vec<PathBuf> 
 }
 
 #[tauri::command]
-fn document_name(window: WebviewWindow, documents: State<Documents>) -> Option<String> {
+fn document_name(window: Webview, documents: State<Documents>) -> Option<String> {
     let path = documents.of(window.label())?;
     let name = path.file_name()?.to_string_lossy().into_owned();
-    let _ = window.set_title(&format!("{name} - N-Vkit"));
+    tabs::name_tab(&window, Some(&name));
     Some(name)
 }
 
 #[tauri::command(async)]
-fn read_document(window: WebviewWindow, documents: State<Documents>) -> Result<Response, String> {
+fn read_document(window: Webview, documents: State<Documents>) -> Result<Response, String> {
     let path = documents.of(window.label()).ok_or(NO_DOCUMENT)?;
     documents.mark_read(window.label(), Stamp::of(&path));
     std::fs::read(path).map(Response::new).map_err(|e| e.to_string())
@@ -110,16 +111,16 @@ fn read_document(window: WebviewWindow, documents: State<Documents>) -> Result<R
 
 /// 창은 그대로 두고 문서만 뗀다. 다음 문서가 이 창에 열린다.
 #[tauri::command]
-fn release_document(window: WebviewWindow, documents: State<Documents>, writers: State<Writers>) {
+fn release_document(window: Webview, documents: State<Documents>, writers: State<Writers>) {
     documents.forget(window.label());
     writers.release(window.label(), None);
-    let _ = window.set_title("N-Vkit");
+    tabs::name_tab(&window, None);
 }
 
 /// 기록을 끄면(`keep` 이 false) 목록에 올리지 않는다. 목록에 없는 문서는 보던 페이지도 저장하지 않는다.
 #[tauri::command(async)]
 fn remember_document(
-    window: WebviewWindow,
+    window: Webview,
     documents: State<Documents>,
     recent: State<Recent>,
     keep: bool,
@@ -133,7 +134,7 @@ fn remember_document(
 
 #[tauri::command(async)]
 fn save_view(
-    window: WebviewWindow,
+    window: Webview,
     documents: State<Documents>,
     recent: State<Recent>,
     view: View,
@@ -149,7 +150,7 @@ fn recent_documents(recent: State<Recent>) -> Vec<Listing> {
 
 /// 목록에 있는 문서만 연다. 파일이 없으면 false.
 #[tauri::command(async)]
-fn open_recent(app: AppHandle, window: WebviewWindow, recent: State<Recent>, path: PathBuf) -> bool {
+fn open_recent(app: AppHandle, window: Webview, recent: State<Recent>, path: PathBuf) -> bool {
     let found = recent.contains(&path) && path.is_file();
     if found {
         open_paths(&app, vec![path], Some(window.label()), false);
@@ -167,12 +168,12 @@ fn reveal_recent(recent: State<Recent>, path: PathBuf) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn relocate_recent(app: AppHandle, window: WebviewWindow, path: PathBuf) {
+fn relocate_recent(app: AppHandle, window: Webview, path: PathBuf) {
     let label = window.label().to_owned();
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     app.dialog()
         .file()
-        .set_parent(&window)
+        .set_parent(&window.window())
         .set_title(format!("{name} 위치 다시 지정"))
         .add_filter("문서와 사진", &openable())
         .add_filter("모든 파일", &["*"])
@@ -198,7 +199,7 @@ fn clear_recent(recent: State<Recent>) -> Result<(), String> {
 }
 
 /// 노트를 쓰는 문서. `file` 은 묶음에 담은 파일의 번호이고, 없으면 이 창의 문서이다.
-fn noted(window: &WebviewWindow, file: Option<usize>) -> Result<PathBuf, String> {
+fn noted(window: &Webview, file: Option<usize>) -> Result<PathBuf, String> {
     let label = window.label();
     let path = match file {
         Some(id) => window.state::<Benches>().file(label, id),
@@ -207,7 +208,7 @@ fn noted(window: &WebviewWindow, file: Option<usize>) -> Result<PathBuf, String>
     Ok(path.ok_or(NO_DOCUMENT)?)
 }
 
-fn writable(window: &WebviewWindow, file: Option<usize>) -> Result<PathBuf, String> {
+fn writable(window: &Webview, file: Option<usize>) -> Result<PathBuf, String> {
     let path = noted(window, file)?;
     if window.state::<Writers>().claim(&path, window.label()) { Ok(path) } else { Err("다른 창에서 고치는 노트".into()) }
 }
@@ -222,32 +223,32 @@ struct Book {
 
 /// `hash` 는 화면이 읽은 문서 내용의 고유값이다. 그사이 파일이 바뀌어도 화면에 뜬 문서와 맞는다.
 #[tauri::command(async)]
-fn load_notes(window: WebviewWindow, notes: State<Notes>, writers: State<Writers>, file: Option<usize>, hash: String) -> Result<Book, String> {
+fn load_notes(window: Webview, notes: State<Notes>, writers: State<Writers>, file: Option<usize>, hash: String) -> Result<Book, String> {
     let path = noted(&window, file)?;
     let loaded = notes.load(&path, &hash).map_err(|e| e.to_string())?;
     Ok(Book { loaded, locked: !writers.claim(&path, window.label()) })
 }
 
 #[tauri::command(async)]
-fn save_notes(window: WebviewWindow, store: State<Notes>, file: Option<usize>, hash: String, notes: Value, cleared: u64) -> Result<bool, String> {
+fn save_notes(window: Webview, store: State<Notes>, file: Option<usize>, hash: String, notes: Value, cleared: u64) -> Result<bool, String> {
     let path = writable(&window, file)?;
     store.save(&path, &hash, notes, cleared).map_err(|e| e.to_string())
 }
 
 #[tauri::command(async)]
-fn remove_notes(window: WebviewWindow, notes: State<Notes>, file: Option<usize>) -> Result<(), String> {
+fn remove_notes(window: Webview, notes: State<Notes>, file: Option<usize>) -> Result<(), String> {
     let path = writable(&window, file)?;
     notes.remove(&path).map_err(|e| e.to_string())
 }
 
 /// 사용자가 고른 자리에 노트를 쓴다. 취소하면 false.
 #[tauri::command(async)]
-fn export_notes(app: AppHandle, window: WebviewWindow, name: String, text: String) -> Result<bool, String> {
+fn export_notes(app: AppHandle, window: Webview, name: String, text: String) -> Result<bool, String> {
     let kind = if name.ends_with(".txt") { ("텍스트", "txt") } else { ("N-Vkit 노트", "json") };
     let picked = app
         .dialog()
         .file()
-        .set_parent(&window)
+        .set_parent(&window.window())
         .set_file_name(name)
         .add_filter(kind.0, &[kind.1])
         .blocking_save_file();
@@ -258,11 +259,11 @@ fn export_notes(app: AppHandle, window: WebviewWindow, name: String, text: Strin
 
 /// 사용자가 고른 노트 파일의 내용. 취소하면 없다.
 #[tauri::command(async)]
-fn import_notes(app: AppHandle, window: WebviewWindow) -> Result<Option<String>, String> {
+fn import_notes(app: AppHandle, window: Webview) -> Result<Option<String>, String> {
     let picked = app
         .dialog()
         .file()
-        .set_parent(&window)
+        .set_parent(&window.window())
         .add_filter("N-Vkit 노트", &["json"])
         .blocking_pick_file();
     let Some(path) = picked.and_then(|file| file.into_path().ok()) else { return Ok(None) };
@@ -298,12 +299,12 @@ fn data_folder(app: AppHandle) -> Result<PathBuf, String> {
 
 /// `present` 이면 고른 문서를 열고 발표를 시작한다.
 #[tauri::command]
-async fn pick_files(app: AppHandle, window: WebviewWindow, present: bool) {
+async fn pick_files(app: AppHandle, window: Webview, present: bool) {
     let label = window.label().to_owned();
     let paths: Vec<_> = app
         .dialog()
         .file()
-        .set_parent(&window)
+        .set_parent(&window.window())
         .add_filter("문서와 사진", &openable())
         .add_filter("모든 파일", &["*"])
         .blocking_pick_files()
@@ -326,7 +327,7 @@ fn main() {
             let paths = files_in(args, Path::new(&cwd));
             std::thread::spawn(move || {
                 if paths.is_empty() {
-                    let _ = windows::home(&app);
+                    let _ = tabs::home(&app, None);
                 } else {
                     open_paths(&app, paths, None, false);
                 }
@@ -335,6 +336,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Documents::default())
         .manage(Tasks::default())
+        .manage(tabs::Tabs::default())
         .manage(Shows::default())
         .manage(Benches::default())
         .manage(Writers::default())
@@ -409,44 +411,46 @@ fn main() {
             show::screens,
             show::place_show,
             show::end_show,
-            show::close_window
+            tabs::tabs_now,
+            tabs::select_tab,
+            tabs::close_tab,
+            tabs::move_tab,
+            tabs::drop_tab,
+            tabs::tab_menu,
+            tabs::step_tab,
+            tabs::close_this,
+            tabs::close_window
         ])
-        .on_window_event(|window, event| match event {
-            WindowEvent::CloseRequested { api, .. } if show::hold_close(window.app_handle(), window.label()) => {
-                api.prevent_close();
-            }
-            WindowEvent::CloseRequested { api, .. } if window.state::<Benches>().is_unsaved(window.label()) => {
-                api.prevent_close();
-                let _ = window.app_handle().emit_to(window.label(), "close-asked", ());
-            }
-            WindowEvent::CloseRequested { .. } if is_document(window.label()) => {
-                if let Err(error) = window.state::<LastBounds>().save(window) {
-                    eprintln!("창 자리를 저장하지 못함: {error}");
+        .on_menu_event(|app, event| tabs::from_menu(app, event.id().as_ref()))
+        .on_window_event(|window, event| {
+            let (app, label) = (window.app_handle(), window.label());
+            match event {
+                WindowEvent::CloseRequested { api, .. } if tabs::is_frame(label) => {
+                    if tabs::hold_frame(app, label) {
+                        return api.prevent_close();
+                    }
+                    if let Err(error) = window.state::<LastBounds>().save(window) {
+                        eprintln!("창 자리를 저장하지 못함: {error}");
+                    }
                 }
+                WindowEvent::CloseRequested { api, .. } if show::hold_close(app, label) => api.prevent_close(),
+                WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } if tabs::is_frame(label) => tabs::arrange(app, label),
+                WindowEvent::Moved(_) if tabs::is_frame(label) => tabs::moved(app, label),
+                WindowEvent::Focused(true) if tabs::is_frame(label) => tabs::focused(app, label),
+                WindowEvent::Destroyed if tabs::is_frame(label) => tabs::frame_gone(app, label),
+                _ => {}
             }
-            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) if is_document(window.label()) => {
-                let app = window.app_handle().clone();
-                let label = window.label().to_owned();
-                if app.state::<Benches>().is_open(&label) {
-                    let paths = paths.clone();
-                    std::thread::spawn(move || images::add_to_bench(&app, &label, &paths));
-                    return;
-                }
+        })
+        .on_webview_event(|webview, event| {
+            let WebviewEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event else { return };
+            let (app, label) = (webview.app_handle().clone(), webview.label().to_owned());
+            if app.state::<Benches>().is_open(&label) {
+                let paths = paths.clone();
+                std::thread::spawn(move || images::add_to_bench(&app, &label, &paths));
+            } else if tabs::takes_files(&label) {
                 let files = paths.iter().filter(|p| p.is_file()).cloned().collect();
                 std::thread::spawn(move || open_paths(&app, files, Some(&label), false));
             }
-            WindowEvent::Destroyed => {
-                window.state::<Documents>().forget(window.label());
-                window.state::<Tasks>().forget(window.label());
-                window.state::<Benches>().forget(window.label());
-                window.state::<Writers>().release(window.label(), None);
-                window.state::<Index>().forget_window(window.label());
-                show::forget(window.app_handle(), window.label());
-                if is_document(window.label()) {
-                    panels::close_alone(window.app_handle(), window.label());
-                }
-            }
-            _ => {}
         })
         .setup(|app| {
             let folder = app.path().app_local_data_dir()?;
@@ -460,7 +464,7 @@ fn main() {
             let cwd = std::env::current_dir().unwrap_or_default();
             let paths = files_in(std::env::args(), &cwd);
             if paths.is_empty() {
-                windows::home(app.handle())?;
+                tabs::home(app.handle(), None)?;
             } else {
                 open_paths(app.handle(), paths, None, false);
             }

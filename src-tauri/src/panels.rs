@@ -1,22 +1,22 @@
 //! 도움말, 설정, 정보처럼 문서와 따로 뜨는 창. 종류마다 하나만 연다.
 
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Webview, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window};
 
 const PANEL: &str = "panel-";
 
 /// 화면 쪽은 창 이름을 보고 무엇을 그릴지 정한다.
 #[tauri::command(async)]
-pub fn open_panel(app: AppHandle, window: WebviewWindow, kind: &str) -> Result<(), String> {
+pub fn open_panel(app: AppHandle, window: Webview, kind: &str) -> Result<(), String> {
     let (title, width, height) = match kind {
         "help" => ("도움말", 760.0, 720.0),
         "settings" => ("설정", 520.0, 700.0),
         "about" => ("정보", 520.0, 640.0),
         _ => return Err("모르는 창".into()),
     };
-    open(&app, &window, &format!("{PANEL}{kind}"), &format!("N-Vkit {title}"), width, height).map_err(|e| e.to_string())
+    open(&app, &window.window(), &format!("{PANEL}{kind}"), &format!("N-Vkit {title}"), width, height).map_err(|e| e.to_string())
 }
 
-fn open(app: &AppHandle, from: &WebviewWindow, label: &str, title: &str, width: f64, height: f64) -> tauri::Result<()> {
+fn open(app: &AppHandle, from: &Window, label: &str, title: &str, width: f64, height: f64) -> tauri::Result<()> {
     if let Some(shown) = app.get_webview_window(label) {
         shown.unminimize()?;
         return shown.set_focus();
@@ -36,7 +36,7 @@ fn open(app: &AppHandle, from: &WebviewWindow, label: &str, title: &str, width: 
 }
 
 /// 부른 창이 있는 모니터의 한가운데에, 화면보다 크지 않게 둔다.
-fn place(made: &WebviewWindow, from: &WebviewWindow) -> tauri::Result<()> {
+fn place(made: &WebviewWindow, from: &Window) -> tauri::Result<()> {
     let Some(monitor) = from.current_monitor()? else { return made.center() };
     let area = monitor.work_area();
     // 배율이 다른 모니터로 옮기면 크기가 바뀌므로 먼저 옮긴다.
@@ -56,11 +56,10 @@ fn place(made: &WebviewWindow, from: &WebviewWindow) -> tauri::Result<()> {
 
 /// 문서 창이 모두 닫히면 따로 뜬 창도 닫아 프로그램을 끝낸다.
 pub fn close_alone(app: &AppHandle, closed: &str) {
-    let windows = app.webview_windows();
-    if windows.keys().any(|label| label != closed && crate::windows::is_document(label)) {
+    if app.windows().keys().any(|label| label != closed && crate::tabs::is_frame(label)) {
         return;
     }
-    for (label, window) in windows {
+    for (label, window) in app.webview_windows() {
         if label != closed && label.starts_with(PANEL) {
             let _ = window.destroy();
         }

@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, Monitor, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, Monitor, Webview, WebviewUrl, WebviewWindowBuilder, Window};
+
+use crate::tabs;
 
 /// 청중 화면 창 이름은 발표하는 문서 창 이름 앞에 이것을 붙인 것이다.
 const AUDIENCE: &str = "audience-";
@@ -78,7 +80,8 @@ fn close_audience(app: &AppHandle, main: &str) {
 }
 
 #[tauri::command]
-pub fn screens(window: WebviewWindow) -> tauri::Result<Vec<Screen>> {
+pub fn screens(webview: Webview) -> tauri::Result<Vec<Screen>> {
+    let window = webview.window();
     let primary = window.primary_monitor()?.map(|m| Place::of(&m));
     let current = window.current_monitor()?.map(|m| Place::of(&m));
     let screens = window.available_monitors()?;
@@ -101,7 +104,7 @@ pub fn screens(window: WebviewWindow) -> tauri::Result<Vec<Screen>> {
 }
 
 /// 이미 전체 화면인 창을 옮기면 원래 창 크기를 잊으므로, 먼저 원래대로 돌린다.
-fn fill(window: &WebviewWindow, monitor: &Monitor) -> tauri::Result<()> {
+fn fill(window: &Window, monitor: &Monitor) -> tauri::Result<()> {
     if window.is_fullscreen()? {
         window.set_fullscreen(false)?;
     }
@@ -111,20 +114,21 @@ fn fill(window: &WebviewWindow, monitor: &Monitor) -> tauri::Result<()> {
 /// 문서 창과 청중 화면을 고른 모니터에 전체 화면으로 띄운다. 발표 중에 다시 부르면 자리를 바꾼다.
 /// `audience` 가 없으면 청중 화면을 감춘다. 다시 띄울 때 문서를 새로 읽지 않으려고 닫지는 않는다.
 #[tauri::command(async)]
-pub fn place_show(app: AppHandle, window: WebviewWindow, main: String, audience: Option<String>) -> Result<(), String> {
-    place(&app, &window, &main, audience.as_deref()).map_err(|e| e.to_string())
+pub fn place_show(app: AppHandle, webview: Webview, main: String, audience: Option<String>) -> Result<(), String> {
+    place(&app, &webview, &main, audience.as_deref()).map_err(|e| e.to_string())
 }
 
-fn place(app: &AppHandle, window: &WebviewWindow, main: &str, audience: Option<&str>) -> tauri::Result<()> {
+fn place(app: &AppHandle, webview: &Webview, main: &str, audience: Option<&str>) -> tauri::Result<()> {
+    let window = &webview.window();
     let monitors = window.available_monitors()?;
     let find = |name: &str| monitors.iter().find(|m| name_of(m) == name);
     let main = find(main);
     let audience = audience.and_then(find);
     let next = Placed { main: main.map(Place::of), audience: audience.map(Place::of) };
-    let label = window.label();
+    let label = webview.label();
     let before = app.state::<Shows>().0.lock().unwrap().insert(label.to_owned(), next.clone()).unwrap_or_default();
 
-    let shown = app.get_webview_window(&audience_label(label));
+    let shown = app.get_window(&audience_label(label));
     match (audience, shown) {
         (Some(monitor), Some(shown)) => {
             if before.audience != next.audience {
@@ -140,12 +144,13 @@ fn place(app: &AppHandle, window: &WebviewWindow, main: &str, audience: Option<&
                 .focused(false)
                 .visible(false)
                 .build()?;
-            fill(&made, monitor)?;
+            fill(&made.as_ref().window(), monitor)?;
             made.show()?;
         }
         (None, Some(shown)) => shown.hide()?,
         (None, None) => {}
     }
+    tabs::set_full(webview, true);
     if let Some(monitor) = main.filter(|_| before.main != next.main) {
         fill(window, monitor)?;
     }
@@ -154,16 +159,11 @@ fn place(app: &AppHandle, window: &WebviewWindow, main: &str, audience: Option<&
 
 /// 문서 창을 원래 크기와 자리로 돌리고 청중 화면을 닫는다.
 #[tauri::command(async)]
-pub fn end_show(app: AppHandle, window: WebviewWindow) -> tauri::Result<()> {
-    forget(&app, window.label());
-    window.set_fullscreen(false)?;
-    window.set_focus()
-}
-
-/// 발표를 끝내고 닫겠다고 답했을 때 쓴다.
-#[tauri::command]
-pub fn close_window(window: WebviewWindow) -> tauri::Result<()> {
-    window.destroy()
+pub fn end_show(app: AppHandle, webview: Webview) -> tauri::Result<()> {
+    forget(&app, webview.label());
+    tabs::set_full(&webview, false);
+    webview.window().set_fullscreen(false)?;
+    webview.window().set_focus()
 }
 
 /// 발표 중이면 창을 닫지 않고 발표를 이끄는 창에 물어보게 한다. 닫아도 되면 false.

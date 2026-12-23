@@ -52,6 +52,7 @@ import {
   saveView,
   type Jump,
   type ViewState,
+  useTabKeys,
 } from './platform.ts';
 import { tasksOf, type Task } from './tasks.ts';
 import { Organizer, PDF_TOOLS, type PdfTool } from './pdf/organizer.ts';
@@ -381,7 +382,7 @@ function showTitle(name: string | null): void {
 }
 
 editor.onClose = () => {
-  // 이어서 보던 창에서 고쳤으면 그 창을 닫고 홈으로 간다.
+  // 이어서 보던 탭에서 고쳤으면 그 탭을 닫고 홈으로 간다.
   if (!home) return void showHome().then(closeWindow).catch(console.error);
   showTitle(null);
   showPart('start');
@@ -402,7 +403,7 @@ function openEditor(open: () => void | Promise<void>): void {
     .catch(console.error);
 }
 
-/** 만든 묶음을 저장하고 새 창에서 연다. 홈에는 목록이 남는다. */
+/** 만든 묶음을 저장하고 새 탭에서 연다. 홈에는 목록이 남는다. */
 async function viewStored(present: boolean): Promise<void> {
   const id = await editor.stored();
   if (id === null) return;
@@ -410,11 +411,11 @@ async function viewStored(present: boolean): Promise<void> {
   await editor.close();
 }
 
-/** 새 창에서 저장한 묶음을 연다. */
+/** 새 탭에서 저장한 묶음을 연다. */
 async function openSaved(id: number, present: boolean): Promise<void> {
   showPart('message');
   await editor.show(id);
-  if (!editor.current.files.length) return showMessage('묶음을 찾을 수 없습니다', '그사이 지운 묶음입니다.', button('창 닫기', () => void closeWindow()));
+  if (!editor.current.files.length) return showMessage('묶음을 찾을 수 없습니다', '그사이 지운 묶음입니다.', button('닫기', () => void closeWindow()));
   await openJoined(present);
 }
 
@@ -430,7 +431,7 @@ async function showBundles(): Promise<void> {
   const edit = (id: number | null) => openEditor(() => editor.show(id));
   const rows = saved.map(({ id, name, files, saved: at }) => {
     const see = (present: boolean) => void viewBundle(id, present).catch(console.error);
-    const open = button('', () => see(false), { className: 'recent-open', title: '새 창에서 이어서 봅니다' });
+    const open = button('', () => see(false), { className: 'recent-open', title: '새 탭에서 이어서 봅니다' });
     const icon = element('span', { className: 'row-icon' });
     icon.dataset.icon = 'bundle';
     open.append(icon, element('span', { className: 'recent-name' }, name));
@@ -448,7 +449,7 @@ async function showBundles(): Promise<void> {
       element(
         'span',
         {},
-        rowButton('show', '발표', '새 창에서 이어서 발표합니다', () => see(true)),
+        rowButton('show', '발표', '새 탭에서 이어서 발표합니다', () => see(true)),
         rowButton('edit', '고치기', '파일과 순서, 발표를 시작할 페이지를 고칩니다', () => edit(id)),
         rowButton('drop', '지우기', '묶음을 지웁니다 (파일은 지우지 않습니다)', () => void remove().catch(console.error)),
       ),
@@ -714,7 +715,7 @@ async function load(): Promise<void> {
       known ? error.title : '문서를 읽을 수 없습니다',
       known ? error.message : '파일이 옮겨졌거나 읽을 권한이 없습니다. 위치를 확인한 뒤 다시 열어 주세요.',
       button('다른 문서 열기', () => void pickFiles()),
-      button('창 닫기', () => void closeWindow()),
+      button('닫기', () => void closeWindow()),
     );
     document.body.dataset.state = 'failed';
   }
@@ -825,6 +826,8 @@ window.addEventListener(
   },
   { capture: true },
 );
+
+useTabKeys(() => !!show || filled || dialogOpen());
 
 function photoKey(event: KeyboardEvent): void {
   if (event.target instanceof HTMLInputElement || event.ctrlKey || event.altKey) return;

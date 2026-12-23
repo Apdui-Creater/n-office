@@ -33,8 +33,8 @@ const exe = join(process.env.LOCALAPPDATA!, 'N-Vkit', 'n-vkit.exe');
 const files = Object.keys(EXPECTED).map((name) => resolve('tests/fixtures', name));
 const run = (args: string[]) => spawn(exe, args, { stdio: 'inherit' });
 
-type Target = { title: string; type: string; webSocketDebuggerUrl: string };
-const targets = async (): Promise<Target[]> => {
+type Target = { title: string; type: string; url: string; webSocketDebuggerUrl: string };
+const pages = async (): Promise<Target[]> => {
   try {
     const list: Target[] = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
     return list.filter((t) => t.type === 'page');
@@ -42,6 +42,10 @@ const targets = async (): Promise<Target[]> => {
     return []; // 아직 켜지는 중
   }
 };
+const isStrip = ({ url }: Target) => url.endsWith('/tabs.html');
+/** 문서와 홈, 따로 뜨는 창. 창마다 있는 탭 줄은 뺀다. */
+const targets = async () => (await pages()).filter((target) => !isStrip(target));
+const strips = async () => (await pages()).filter(isStrip);
 
 async function command<T>(target: Target, method: string, params: object): Promise<T> {
   const socket = new WebSocket(target.webSocketDebuggerUrl);
@@ -117,6 +121,42 @@ const askToClose = (title: string) =>
     `Add-Type -Namespace N -Name W -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'
      [N.W]::PostMessage([N.W]::FindWindow([NullString]::Value, '${title}'), 0x10, 0, 0)`,
   ]);
+
+/** 그 창의 안쪽 왼쪽 위에서 잰 자리로 마우스를 옮긴다. */
+const cursorTo = (title: string, x: number, y: number) =>
+  execFileSync('pwsh', [
+    '-NoProfile',
+    '-Command',
+    `Add-Type -Namespace N -Name W -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, int[] p); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);'
+     $at = [int[]](${x}, ${y})
+     if (-not [N.W]::ClientToScreen([N.W]::FindWindow([NullString]::Value, '${title}'), $at)) { throw '창이 없음' }
+     [N.W]::SetCursorPos($at[0], $at[1])`,
+  ]);
+
+/** 그 이름의 탭이 있는 탭 줄과 탭의 자리 */
+const tabOf = (name: string) =>
+  until(`${name} 탭`, async () => {
+    for (const strip of await strips()) {
+      const box = await evaluate<{ x: number; y: number } | undefined>(strip, `[...document.querySelectorAll('.tab-face')].find((face) => face.textContent.startsWith(${JSON.stringify(name)}))?.getBoundingClientRect().toJSON()`);
+      if (box) return { strip, ...box };
+    }
+    return undefined;
+  });
+
+const closeTab = async (name: string) => {
+  const { strip } = await tabOf(name);
+  await evaluate(strip, `[...document.querySelectorAll('.tab')].find((tab) => tab.textContent.startsWith(${JSON.stringify(name)})).querySelector('.tab-close').click()`);
+};
+
+/** 탭을 끌어 탭 줄 아래에 놓는다. 놓은 자리는 프로그램이 마우스 자리로 안다. */
+async function dragOut(name: string): Promise<void> {
+  const { strip, x, y } = await tabOf(name);
+  const mouse = (type: string, dy: number) => command(strip, 'Input.dispatchMouseEvent', { type, x: x + 40, y: y + 12 + dy, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+  await mouse('mousePressed', 0);
+  await mouse('mouseMoved', 40);
+  await mouse('mouseMoved', 300);
+  await mouse('mouseReleased', 300);
+}
 
 /** 시험 기계에는 모니터가 하나뿐이라, 화면 쪽에는 두 대로 알리고 창은 모두 그 한 대에 띄운다. */
 const pretendTwoScreens = (target: Target) =>
@@ -432,7 +472,7 @@ async function bundle(start: Target, folder: string): Promise<void> {
   const view = await windowOf('회의 ');
   await until('이어서 보기', async () => (await evaluate<string>(view, 'document.body.dataset.state')) === 'complete' || undefined);
   const textIn = (selector: string) => evaluate<string>(view, `document.querySelector('${selector}').textContent`);
-  check(await evaluate<boolean>(start, `!document.getElementById('start').hidden`), '묶음은 새 창에 열리고 홈은 그대로임');
+  check(await evaluate<boolean>(start, `!document.getElementById('start').hidden`), '묶음은 새 탭에 열리고 홈은 그대로임');
   check((await textIn('#page-count')) === '26', '묶음을 이어서 보기', await textIn('#status b'));
   const go = (page: number) => evaluate(view, `document.getElementById('page').value = '${page}'; document.getElementById('page').dispatchEvent(new Event('change'))`);
   await evaluate(view, `document.getElementById('notes').hidden && document.getElementById('notes-toggle').click()`);
@@ -464,21 +504,21 @@ async function bundle(start: Target, folder: string): Promise<void> {
   // 고친 뒤에는 창을 닫으려 해도 먼저 묻는다.
   await evaluate(view, `const page = document.querySelector('.bundle-start input'); page.value = '2'; page.dispatchEvent(new Event('change'))`);
   await sleep(300);
-  askToClose(await evaluate<string>(view, 'document.title'));
+  await closeTab('회의');
   await until('저장할지 물음', async () => (await evaluate<boolean>(view, `!!document.querySelector('.ask')`)) || undefined);
   await press(view, '취소');
   await evaluate(view, `document.querySelector('#bundle .tool-back').click()`);
   await press(view, '저장 안 함');
-  await until('묶음 창 닫힘', async () => ((await targets()).some(({ title }) => title.startsWith('회의')) ? undefined : true));
+  await until('묶음 탭 닫힘', async () => ((await targets()).some(({ title }) => title.startsWith('회의')) ? undefined : true));
   // 목록에서 바로 연다. 두 번 눌러도, 이미 열려 있어도 창은 하나다.
   for (const clicks of [2, 1]) {
     await evaluate(start, `for (let i = 0; i < ${clicks}; i++) document.querySelector('#bundles .recent-open').click()`);
     await windowOf('회의 ');
     await sleep(2000);
   }
-  check((await targets()).filter(({ title }) => title.startsWith('회의')).length === 1, '묶음 목록에서 다시 열고, 창은 하나');
-  askToClose((await windowOf('회의 ')).title);
-  await until('묶음 창 닫힘', async () => ((await targets()).some(({ title }) => title.startsWith('회의')) ? undefined : true));
+  check((await targets()).filter(({ title }) => title.startsWith('회의')).length === 1, '묶음 목록에서 다시 열고, 탭은 하나');
+  await closeTab('회의');
+  await until('묶음 탭 닫힘', async () => ((await targets()).some(({ title }) => title.startsWith('회의')) ? undefined : true));
 }
 
 /** 파일을 고르는 창은 자동으로 누를 수 없어, 저장해 둔 묶음의 파일을 비교 화면에 넘긴다. */
@@ -534,7 +574,7 @@ async function photos(): Promise<void> {
   const first = await windowOf(before.find((name) => name === '1.jpg')!);
   const shown = `document.querySelector('#photo img, #photo canvas') ? document.title + '|' + document.getElementById('status').textContent : undefined`;
   await until('사진 열기', async () => (await evaluate<string | undefined>(first, shown))?.includes('1200 × 800') || undefined);
-  check((await targets()).filter((t) => /\.(jpg|png|webp|bmp) - /.test(t.title)).length === 1, '한 폴더의 사진 여러 장은 창 하나로 열림');
+  check((await targets()).filter((t) => /\.(jpg|png|webp|bmp) - /.test(t.title)).length === 1, '한 폴더의 사진 여러 장은 탭 하나로 열림');
   await shoot(first, 'photo');
   // 이름 순서대로 끝까지 넘긴다. 읽지 못하는 사진이 있어도 다음으로 간다.
   const seen: string[] = [];
@@ -717,7 +757,9 @@ try {
   run(files.slice(0, 1));
   await sleep(3000);
   const count = (await targets()).length;
-  check(count === files.length, `이미 열린 문서를 다시 열어도 창은 ${count}개`);
+  check(count === files.length, `이미 열린 문서를 다시 열어도 탭은 ${count}개`);
+  check((await strips()).length === 1, '문서는 모두 한 창의 탭으로 열림');
+  await shoot((await strips())[0], 'tabs');
 
   // 보던 페이지는 프로그램을 껐다 켠 뒤에도 남아 있어야 한다.
   await evaluate(
@@ -750,7 +792,7 @@ try {
     start,
     `[...document.querySelectorAll('.found-document')].find((d) => d.querySelector('header b').textContent === 'elements.docx').querySelectorAll('.found')[2].click()`,
   );
-  const opened = await windowOf('elements.docx ');
+  let opened = await windowOf('elements.docx ');
   await until('찾은 자리', async () => (await evaluate<boolean>(opened, `!!document.querySelector('.mark.strong')`)) || undefined);
   check((await evaluate<string>(opened, `document.getElementById('page').value`)) === '3', '전체 검색 결과에서 그 페이지가 열림');
   await evaluate(opened, `[...document.querySelectorAll('.side-tabs button')].find((b) => b.textContent === '요약').click()`);
@@ -764,19 +806,55 @@ try {
     return at === '4' ? at : undefined;
   });
   check(true, `최근 문서에서 열면 보던 ${page}페이지부터 보임`);
-  check(await evaluate<boolean>(start, `!document.getElementById('start').hidden && document.getElementById('home').hidden`), '문서는 새 창에 열리고 홈은 그대로임');
-  // 홈을 닫아도 문서 창은 남고, 문서 창에서 홈을 다시 부를 수 있다.
+  check(await evaluate<boolean>(start, `!document.getElementById('start').hidden && document.getElementById('home').hidden`), '문서는 새 탭에 열리고 홈은 그대로임');
+  // 탭을 끌어내면 별도 창이 되고, 다른 창의 탭 줄에 놓으면 다시 합쳐진다. 문서를 다시 읽지 않고 보던 그대로 옮긴다.
   const homes = async () => (await targets()).filter(({ title }) => title === 'N-Vkit');
-  askToClose('N-Vkit');
-  await until('홈 닫힘', async () => ((await homes()).length ? undefined : true));
   const paper = await windowOf('elements.pdf ');
+  await evaluate(paper, `window.kept = 1; document.getElementById('page').value = '2'; document.getElementById('page').dispatchEvent(new Event('change'))`);
+  const fits = async () => {
+    const { strip } = await tabOf('elements.pdf');
+    const [line, body] = await Promise.all([strip, paper].map((each) => evaluate<number[]>(each, '[innerWidth, innerHeight, outerHeight]')));
+    return line[0] === body[0] && line[1] === 40 && body[1] > 300;
+  };
+  cursorTo('elements.pdf - N-Vkit', 300, 400);
+  await dragOut('elements.pdf');
+  await until('빼낸 창', async () => (await strips()).length === 2 || undefined);
+  await sleep(1000);
+  const kept = `window.kept + '|' + document.getElementById('page').value`;
+  check((await evaluate<string>(paper, kept)) === '1|2' && (await fits()), '끌어낸 탭이 별도 창이 되고 보던 그대로임');
+  await shoot(paper, 'tab-out');
+  await evaluate(paper, `document.getElementById('home').click()`);
+  await sleep(1000);
+  check((await homes()).length === 1 && (await strips()).length === 2, '별도 창의 홈 단추는 이미 있는 홈을 보여 줌');
+  cursorTo('N-Vkit', 600, 20);
+  await dragOut('elements.pdf');
+  await until('합친 창', async () => (await strips()).length === 1 || undefined);
+  await sleep(1000);
+  check((await evaluate<string>(paper, kept)) === '1|2' && (await fits()), '다른 창의 탭 줄에 놓으면 합쳐짐');
+  // 홈이 있는 창을 닫아도 빼낸 창은 남고, 거기서 홈을 다시 부를 수 있다.
+  cursorTo('elements.pdf - N-Vkit', 300, 400);
+  await dragOut('elements.pdf');
+  await until('빼낸 창', async () => (await strips()).length === 2 || undefined);
+  await evaluate(paper, `document.getElementById('home').click()`);
+  await sleep(1000);
+  askToClose('N-Vkit');
+  await until('홈이 있는 창 닫힘', async () => ((await strips()).length === 1 && !(await homes()).length) || undefined);
+  check((await targets()).length === 1 && (await evaluate<string>(paper, kept)) === '1|2', '창을 닫으면 그 창의 탭만 닫힘');
   await evaluate(paper, `document.getElementById('home').click()`);
   start = await windowOf('N-Vkit');
   await until('다시 연 홈', async () => (await evaluate<number>(start, `document.querySelectorAll('#recent tbody tr').length`)) === files.length || undefined);
   await evaluate(paper, `document.getElementById('home').click()`);
   run([]);
   await sleep(2000);
-  check((await homes()).length === 1, '홈은 하나만 열림');
+  check((await homes()).length === 1 && (await strips()).length === 1, '홈은 하나만 열리고, 부른 창의 첫 탭임');
+  const { strip } = await tabOf('elements.pdf');
+  check((await evaluate<string>(strip, `document.querySelector('.tab').textContent + document.querySelector('.tab.active').textContent`)) === '홈홈', '홈이 첫 탭이고 지금 보임');
+  await evaluate(start, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', code: 'Tab', ctrlKey: true }))`);
+  await until('다음 탭', async () => (await evaluate<string>(strip, `document.querySelector('.tab.active').textContent`)).startsWith('elements.pdf') || undefined);
+  check(true, 'Ctrl+Tab 으로 다음 탭');
+  run([files[3]]);
+  opened = await windowOf('elements.docx ');
+  await until('다시 연 문서', async () => (await evaluate<string>(opened, 'document.body.dataset.state')) === 'complete' || undefined);
 
   run([files[2]]);
   const slides = await windowOf('elements.pptx ');
@@ -789,7 +867,7 @@ try {
   });
   check(note === NOTE, '껐다 켠 뒤 노트', note);
 
-  // 모니터가 하나일 때의 발표와, 발표 중 창 닫기
+  // 모니터가 하나일 때의 발표와, 발표 중 닫기
   await evaluate(slides, `document.getElementById('show-start').click()`);
   await until('발표 시작 창', async () => (await evaluate<boolean>(slides, `!!document.querySelector('.show-start')`)) || undefined);
   await press(slides, '처음부터');
@@ -798,7 +876,7 @@ try {
   await until('닫기 전 물음', async () => (await evaluate<boolean>(slides, `!!document.querySelector('.ask')`)) || undefined);
   await shoot(slides, 'show-close');
   await press(slides, '끝내고 닫기');
-  await until('창 닫힘', async () => ((await targets()).some((t) => t.title.startsWith('elements.pptx')) ? undefined : true));
+  await until('탭 닫힘', async () => ((await targets()).some((t) => t.title.startsWith('elements.pptx')) ? undefined : true));
   check(true, '발표 중에 닫으려 하면 먼저 묻고, 답하면 닫힘');
 
   // 도움말, 정보, 설정은 따로 뜨는 창이다.
@@ -841,13 +919,9 @@ try {
   await evaluate(about, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`).catch(() => {});
   await until('정보 창 닫힘', async () => ((await targets()).some(({ title }) => title === 'N-Vkit 정보') ? undefined : true));
 
-  // 창을 닫으면 크기와 자리를 남기고, 다음 창을 같은 크기로 연다.
-  const size = await evaluate<string>(opened, '[innerWidth, innerHeight].join()');
-  askToClose('elements.docx - N-Vkit');
-  await until('문서 창 닫힘', async () => ((await targets()).some((t) => t.title.startsWith('elements.docx')) ? undefined : true));
-  run([files[3]]);
-  const again = await evaluate<string>(await windowOf('elements.docx '), '[innerWidth, innerHeight].join()');
-  check(again === size, `다시 연 창의 크기 ${again}`, size);
+  await closeTab('elements.docx');
+  await until('문서 탭 닫힘', async () => ((await targets()).some((t) => t.title.startsWith('elements.docx')) ? undefined : true));
+  check((await homes()).length === 1, '탭을 닫아도 창과 다른 탭은 남음');
 
   // 노트를 쓰자마자, 아직 저장하는 중에 모든 기록을 지운다.
   run([files[2]]);

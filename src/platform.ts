@@ -1,5 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
-import { getCurrentWindow } from '@tauri-apps/api/window';
+import { getCurrentWebview } from '@tauri-apps/api/webview';
 import type { Fit } from './viewer.ts';
 
 /** 왼쪽 칸에서 고를 수 있는 것 */
@@ -33,10 +33,10 @@ export const documentName = (): Promise<string | null> =>
 export const readDocument = async (): Promise<ArrayBuffer> =>
   isTauri() ? invoke('read_document') : (await fetch(encodeURI(devFile()!))).arrayBuffer();
 
-/** 홈 창인가. 문서와 묶음은 언제나 다른 창에 열린다. 창 이름은 windows.rs 와 같아야 한다. */
-export const isHome = (): boolean => (isTauri() ? getCurrentWindow().label === 'doc-home' : !devFile());
+/** 홈 탭인가. 문서와 묶음은 언제나 다른 탭에 열린다. 탭 이름은 windows.rs 와 같아야 한다. */
+export const isHome = (): boolean => (isTauri() ? getCurrentWebview().label === 'doc-home' : !devFile());
 
-/** 홈을 앞으로 가져온다. 닫았으면 새로 연다. */
+/** 홈 탭을 보여 준다. 닫았으면 이 창의 첫 탭으로 다시 연다. */
 export const showHome = async (): Promise<void> => (isTauri() ? invoke('show_home') : undefined);
 
 /** 새로 뜬 창이 할 일 */
@@ -50,10 +50,10 @@ export const takeTask = async (): Promise<WindowTask | null> => (isTauri() ? inv
 
 /** 이미 뜬 창에 할 일이 생기면 알려 준다. */
 export function onTask(callback: () => void): void {
-  if (isTauri()) void getCurrentWindow().listen('task', callback);
+  if (isTauri()) void getCurrentWebview().listen('task', callback);
 }
 
-/** 고른 파일을 새 창에 연다. present 이면 열고 나서 발표를 시작한다. */
+/** 고른 파일을 새 탭에 연다. present 이면 열고 나서 발표를 시작한다. */
 export const pickFiles = async (present = false): Promise<void> => (isTauri() ? invoke('pick_files', { present }) : undefined);
 
 /** 열지 못한 문서를 창에서 떼어 낸다. 그 뒤에 여는 문서는 이 창에 열린다. */
@@ -123,11 +123,56 @@ export const placeShow = async (main: string, audience: string | null): Promise<
 
 export const endShow = async (): Promise<void> => (isTauri() ? invoke('end_show') : undefined);
 
+/** 이 탭을 묻지 않고 닫는다. 탭이 아닌 창에서는 창을 닫는다. */
 export const closeWindow = (): Promise<void> => invoke('close_window');
+
+export interface Tab {
+  id: string;
+  /** 문서나 묶음의 이름. 홈이거나 아직 여는 중이면 비어 있다. */
+  name: string;
+  home: boolean;
+  active: boolean;
+}
+
+/** 탭 줄이 쓰는 것. 자기 창의 탭만 다룰 수 있다. */
+export const tabs = {
+  now: (): Promise<Tab[]> => invoke('tabs_now'),
+  onChange: (callback: (tabs: Tab[]) => void) => getCurrentWebview().listen<Tab[]>('tabs', ({ payload }) => callback(payload)),
+  select: (id: string): Promise<void> => invoke('select_tab', { id }),
+  close: (id: string): Promise<void> => invoke('close_tab', { id }),
+  move: (id: string, to: number): Promise<void> => invoke('move_tab', { id, to }),
+  /** 탭 줄 밖에 놓았다. 다른 창의 탭 줄 위면 그 창에 붙고, 아니면 별도 창이 된다. */
+  drop: (id: string): Promise<void> => invoke('drop_tab', { id }),
+  menu: (id: string): Promise<void> => invoke('tab_menu', { id }),
+};
+
+const TAB_KEYS: Record<string, () => Promise<void>> = {
+  Tab: () => invoke('step_tab', { by: 1 }),
+  'Shift+Tab': () => invoke('step_tab', { by: -1 }),
+  w: () => invoke('close_this'),
+  F4: () => invoke('close_this'),
+};
+
+/** Ctrl+Tab 은 다음 탭, Ctrl+W 는 탭 닫기. 문서와 탭 줄 어디에 있어도 된다. */
+export function useTabKeys(busy: () => boolean = () => false): void {
+  if (!isTauri()) return;
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      if (!event.ctrlKey || event.altKey) return;
+      const act = TAB_KEYS[`${event.shiftKey ? 'Shift+' : ''}${event.code === 'KeyW' ? 'w' : event.key}`];
+      if (!act) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!busy()) void act().catch(console.error);
+    },
+    { capture: true },
+  );
+}
 
 /** 발표 중이거나 저장하지 않은 묶음이 있을 때 창을 닫으려 하면 알려 준다. */
 export function onCloseAsked(callback: () => void): void {
-  if (isTauri()) void getCurrentWindow().listen('close-asked', callback);
+  if (isTauri()) void getCurrentWebview().listen('close-asked', callback);
 }
 
 /** 문서와 따로 뜨는 창을 연다. 이미 떠 있으면 앞으로 가져온다. */
@@ -146,7 +191,7 @@ export const defaultTypes = async (): Promise<{ own: string[]; plain: string[] }
 /** 내려받는 곳, 메일 쓰는 창, Windows 의 기본 앱 설정을 연다. */
 export const openOutside = (what: 'download' | 'report' | 'suggest' | 'defaults'): Promise<void> => invoke('open_outside', { what });
 
-export const windowLabel = (): string => (isTauri() ? getCurrentWindow().label : 'dev');
+export const windowLabel = (): string => (isTauri() ? getCurrentWebview().label : 'dev');
 
 export type IndexState = 'waiting' | 'running' | 'done' | 'failed';
 /** 색인할 때와 견준 지금 파일. 그대로, 내용이 바뀜, 없어짐 */
@@ -232,17 +277,17 @@ export const takeJump = async (): Promise<Jump | null> => (isTauri() ? invoke('t
 
 /** 색인이 바뀌거나, 켜고 끄거나, 멈추고 다시 시작할 때마다 알려 준다. active 는 지금 색인을 해도 되는가다. */
 export function onIndex(callback: (active: boolean) => void): void {
-  if (isTauri()) void getCurrentWindow().listen<boolean>('index', ({ payload }) => callback(payload));
+  if (isTauri()) void getCurrentWebview().listen<boolean>('index', ({ payload }) => callback(payload));
 }
 
 /** 모아 둔 글을 모두 지웠을 때 알려 준다. */
 export function onIndexCleared(callback: () => void): void {
-  if (isTauri()) void getCurrentWindow().listen('index-cleared', callback);
+  if (isTauri()) void getCurrentWebview().listen('index-cleared', callback);
 }
 
 /** 이미 열려 있는 문서를 검색 결과에서 눌렀다. */
 export function onJump(callback: () => void): void {
-  if (isTauri()) void getCurrentWindow().listen('jump', callback);
+  if (isTauri()) void getCurrentWebview().listen('jump', callback);
 }
 
 export type RecordKind = 'recent' | 'notes' | 'bundles' | 'index';
@@ -254,12 +299,12 @@ export const dataFolder = async (): Promise<string> => (isTauri() ? invoke('data
 
 /** 다른 창에서 기록을 모두 지웠을 때도 알려 준다. */
 export function onCleared(callback: () => void): void {
-  if (isTauri()) void getCurrentWindow().listen('cleared', callback);
+  if (isTauri()) void getCurrentWebview().listen('cleared', callback);
 }
 
 /** 이 창에 새 문서가 배정되면 알려 준다. */
 export function onDocument(callback: () => void): void {
-  if (isTauri()) void getCurrentWindow().listen('document', callback);
+  if (isTauri()) void getCurrentWebview().listen('document', callback);
 }
 
 /** 폴더 안에서 지금 사진의 자리. index 는 0부터 */
@@ -367,7 +412,7 @@ export const showSaved = (): Promise<void> => invoke('show_saved');
 
 /** 고르거나 끌어다 놓아 도구에 더해진 사진 */
 export function onImagesAdded(callback: (files: ImageFile[]) => void): void {
-  if (isTauri()) void getCurrentWindow().listen<ImageFile[]>('images-added', ({ payload }) => callback(payload));
+  if (isTauri()) void getCurrentWebview().listen<ImageFile[]>('images-added', ({ payload }) => callback(payload));
 }
 
 /** 자동 시험에서만 쓴다: 개발 서버 주소 뒤에 ?file= 로 문서를 준다. */

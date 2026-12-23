@@ -21,5 +21,5 @@ export default defineConfig({
     fs: { allow: ['.', process.env.N_OFFICE_CORPUS ?? '.'] },
   },
   worker: { format: 'es' },
-  build: { target: 'chrome111', chunkSizeWarningLimit: 4000, rolldownOptions: { input: ['index.html', 'audience.html', 'panel.html'] } },
+  build: { target: 'chrome111', chunkSizeWarningLimit: 4000, rolldownOptions: { input: ['index.html', 'audience.html', 'panel.html', 'tabs.html'] } },
 });

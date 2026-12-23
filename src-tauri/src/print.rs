@@ -1,16 +1,16 @@
 //! 화면이 인쇄용으로 늘어놓은 페이지를 WebView2 의 인쇄 기능으로 PDF 로 만든다.
 
 use tauri::ipc::Response;
-use tauri::WebviewWindow;
+use tauri::Webview;
 
 /// 용지 크기와 여백은 화면 쪽이 적은 것(@page)을 따른다.
 #[tauri::command(async)]
-pub fn print_page(window: WebviewWindow) -> Result<Response, String> {
+pub fn print_page(window: Webview) -> Result<Response, String> {
     print(&window).map(Response::new)
 }
 
 #[cfg(windows)]
-fn print(window: &WebviewWindow) -> Result<Vec<u8>, String> {
+fn print(window: &Webview) -> Result<Vec<u8>, String> {
     use base64::prelude::{Engine, BASE64_STANDARD};
     use serde_json::json;
 
@@ -43,7 +43,7 @@ fn print(window: &WebviewWindow) -> Result<Vec<u8>, String> {
 
 /// WebView2 의 개발자 도구 기능을 하나 부르고 답을 기다린다. 창 스레드에서 부르면 답이 오지 않는다.
 #[cfg(windows)]
-fn devtools(window: &WebviewWindow, method: &'static str, params: &serde_json::Value) -> Result<serde_json::Value, String> {
+fn devtools(window: &Webview, method: &'static str, params: &serde_json::Value) -> Result<serde_json::Value, String> {
     use std::sync::mpsc::channel;
     use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
     use windows::core::HSTRING;
@@ -70,6 +70,6 @@ fn devtools(window: &WebviewWindow, method: &'static str, params: &serde_json::V
 }
 
 #[cfg(not(windows))]
-fn print(_: &WebviewWindow) -> Result<Vec<u8>, String> {
+fn print(_: &Webview) -> Result<Vec<u8>, String> {
     Err("Windows 에서만 됩니다".into())
 }
