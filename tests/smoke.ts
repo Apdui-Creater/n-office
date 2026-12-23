@@ -36,7 +36,7 @@ const run = (args: string[]) => spawn(exe, args, { stdio: 'inherit' });
 type Target = { title: string; type: string; url: string; webSocketDebuggerUrl: string };
 const pages = async (): Promise<Target[]> => {
   try {
-    const list: Target[] = await (await fetch(`http://127.0.0.1:${PORT}/json`)).json();
+    const list: Target[] = await (await fetch(`http://127.0.0.1:${PORT}/json`, { signal: AbortSignal.timeout(10_000) })).json();
     return list.filter((t) => t.type === 'page');
   } catch {
     return []; // 아직 켜지는 중
@@ -852,8 +852,13 @@ try {
     const [line, body] = await Promise.all([strip, paper].map((each) => evaluate<number[]>(each, '[innerWidth, innerHeight, outerHeight]')));
     return line[0] === body[0] && line[1] === 40 && body[1] > 300;
   };
+  /** 그 문서가 홈 없는 창에 혼자 있는가 */
+  const alone = async () => {
+    const { strip } = await tabOf('elements.pdf');
+    return (await evaluate<number>(strip, `document.querySelectorAll('.tab').length`)) === 1;
+  };
   await drag('elements.pdf', 'elements.pdf - N-Vkit', 300, 400);
-  await until('빼낸 창', async () => (await strips()).length === 2 || undefined);
+  await until('빼낸 창', async () => ((await strips()).length === 2 && (await alone())) || undefined);
   await sleep(1000);
   const kept = `window.kept + '|' + document.getElementById('page').value`;
   check((await evaluate<string>(paper, kept)) === '1|2' && (await fits()), '끌어낸 탭이 별도 창이 되고 보던 그대로임');

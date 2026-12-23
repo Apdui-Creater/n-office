@@ -515,15 +515,19 @@ fn detach(app: &AppHandle, label: &str, at: Option<PhysicalPosition<f64>>) -> ta
             let Some(at) = at else { return Ok(()) };
             return old.set_position(corner(app, at, old.scale_factor()?));
         }
+        eprintln!("TRACE detach {label} 0");
         let fresh = onto.is_none();
         let window = onto.map_or_else(|| build_frame(app), Ok)?;
+        eprintln!("TRACE detach {label} 1");
         let moved = if fresh { place_beside(app, &window, &old, at) } else { Ok(()) };
-        if let Err(error) = moved.and_then(|()| webview.reparent(&window)) {
+        eprintln!("TRACE detach placed {moved:?}");
+        if let Err(error) = moved.and_then(|()| move_into(app, &webview, &window)) {
             if fresh {
                 let _ = discard(app, &window);
             }
             return Err(error);
         }
+        eprintln!("TRACE detach {label} 2");
         let left = tabs.with(|layout| {
             let left = layout.take(label);
             layout.add(window.label(), label, true);
@@ -531,8 +535,10 @@ fn detach(app: &AppHandle, label: &str, at: Option<PhysicalPosition<f64>>) -> ta
         });
         arrange(app, window.label());
         announce(app, window.label());
+        eprintln!("TRACE detach {label} 3");
         reveal(&window)?;
         focused(app, window.label());
+        eprintln!("TRACE detach {label} 4");
         if let Some((_, Left::Nothing)) = left {
             return discard(app, &old);
         }
@@ -540,8 +546,20 @@ fn detach(app: &AppHandle, label: &str, at: Option<PhysicalPosition<f64>>) -> ta
         fill(app, &old, &active)?;
         arrange(app, &from);
         announce(app, &from);
+        eprintln!("TRACE detach {label} 5");
         Ok(())
     })
+}
+
+/// 화면을 다른 창으로 옮긴다. `reparent` 는 화면의 잠금을 쥔 채 창 스레드를 기다리므로, 다른 스레드에서 부르면
+/// 그 사이 초점이 바뀐 것을 처리하는 창 스레드와 서로 기다리다 멈출 수 있다. 그래서 창 스레드에서 부른다.
+fn move_into(app: &AppHandle, webview: &Webview, window: &Window) -> tauri::Result<()> {
+    let (done, wait) = std::sync::mpsc::channel();
+    let (webview, window) = (webview.clone(), window.clone());
+    app.run_on_main_thread(move || {
+        let _ = done.send(webview.reparent(&window));
+    })?;
+    wait.recv().unwrap_or_else(|_| Err(std::io::Error::other("창 스레드가 끝남").into()))
 }
 
 /// 빼낸 탭의 새 창을 놓은 자리에, 놓은 자리가 없으면 있던 창 옆에 같은 크기로 둔다.
