@@ -64,7 +64,7 @@ fn devtools(window: &WebviewWindow, method: &'static str, params: &serde_json::V
             }
         })
         .map_err(|e| e.to_string())?;
-    // 창이 닫히면 답을 보낼 페이지가 사라져 여기서 끝난다.
+    // 창이 닫히면 답을 받을 쪽이 사라져 여기서 끝난다.
     let json = answered.recv().map_err(|e| e.to_string())??;
     serde_json::from_str(&json).map_err(|e| e.to_string())
 }
