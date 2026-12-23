@@ -102,6 +102,17 @@ function describeFailure(): void {
   console.log(execFileSync('pwsh', ['-NoProfile', '-Command', script]).toString());
 }
 
+/** 지금 앞에 있는 창과 입력을 받는 칸 */
+function describeFocus(): void {
+  const script = `Add-Type -Namespace N -Name W -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32.dll")] public static extern bool GetGUIThreadInfo(uint t, long[] i); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);'
+    function Say($what, $h) { $c = [Text.StringBuilder]::new(200); $t = [Text.StringBuilder]::new(200); $null = [N.W]::GetClassName($h, $c, 200); $null = [N.W]::GetWindowText($h, $t, 200); "입력: $what $h $c / $t" }
+    $front = [N.W]::GetForegroundWindow(); Say '앞 창' $front
+    $p = [uint32]0; $thread = [N.W]::GetWindowThreadProcessId($front, [ref]$p)
+    $info = [long[]]::new(9); $info[0] = 72; $null = [N.W]::GetGUIThreadInfo($thread, $info)
+    Say '활성' ([IntPtr]$info[1]); Say '입력 칸' ([IntPtr]$info[2])`;
+  console.log(execFileSync('pwsh', ['-NoProfile', '-Command', script]).toString());
+}
+
 const NOTE = '껐다 켜도 남을 노트';
 
 const shoot = async (target: Target, name: string) => {
@@ -121,22 +132,6 @@ const askToClose = (title: string) =>
     `Add-Type -Namespace N -Name W -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'
      [N.W]::PostMessage([N.W]::FindWindow([NullString]::Value, '${title}'), 0x10, 0, 0)`,
   ]);
-
-/** 그 창의 안쪽 왼쪽 위에서 잰 자리로 마우스를 옮긴다. */
-const cursorTo = (title: string, x: number, y: number) =>
-  execFileSync('pwsh', [
-    '-NoProfile',
-    '-Command',
-    `Add-Type -Namespace N -Name W -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, int[] p); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);'
-     $at = [int[]](${x}, ${y})
-     if (-not [N.W]::ClientToScreen([N.W]::FindWindow([NullString]::Value, '${title}'), $at)) { throw '창이 없음' }
-     [N.W]::SetCursorPos($at[0], $at[1])`,
-  ]);
-
-/** 화면 맨 위로 마우스를 옮긴다. */
-const cursorToTop = () =>
-  execFileSync('pwsh', ['-NoProfile', '-Command', `Add-Type -Namespace N -Name W -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);'
-     [N.W]::SetCursorPos(500, 3)`]);
 
 /** 창의 맨 위가 화면에서 어디인지 */
 const topOf = (title: string) =>
@@ -166,14 +161,33 @@ const closeTab = async (name: string) => {
   await evaluate(strip, `[...document.querySelectorAll('.tab')].find((tab) => tab.querySelector('.tab-face').title.startsWith(${JSON.stringify(name)})).querySelector('.tab-close').click()`);
 };
 
-/** 탭을 끌어 탭 줄 아래에 놓는다. 놓은 자리는 프로그램이 마우스 자리로 안다. */
-async function dragOut(name: string): Promise<void> {
+/** 진짜 마우스로 탭을 끌어 그 창의 안쪽에서 잰 자리에, 창 제목이 비어 있으면 화면에서 잰 자리에 놓는다. */
+async function drag(name: string, title: string, toX: number, toY: number): Promise<void> {
   const { strip, x, y } = await tabOf(name);
-  const mouse = (type: string, dy: number) => command(strip, 'Input.dispatchMouseEvent', { type, x: x + 40, y: y + 12 + dy, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
-  await mouse('mousePressed', 0);
-  await mouse('mouseMoved', 40);
-  await mouse('mouseMoved', 300);
-  await mouse('mouseReleased', 300);
+  const shown = await evaluate<string>(strip, `document.querySelector('.tab.active .tab-face').title`);
+  const from = shown === '홈' ? 'N-Vkit' : `${shown} - N-Vkit`;
+  execFileSync('pwsh', [
+    '-NoProfile',
+    '-Command',
+    `Add-Type -Namespace N -Name W -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, int[] p); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);'
+     function At($title, $x, $y) {
+       $at = [int[]]($x, $y)
+       if ($title -and -not [N.W]::ClientToScreen([N.W]::FindWindow([NullString]::Value, $title), $at)) { throw "창이 없음: $title" }
+       , $at
+     }
+     $from = At '${from}' ${Math.round(x + 60)} ${Math.round(y + 12)}
+     $to = At '${title}' ${toX} ${toY}
+     $null = [N.W]::SetCursorPos($from[0], $from[1])
+     Start-Sleep -Milliseconds 300
+     [N.W]::mouse_event(2, 0, 0, 0, 0)
+     Start-Sleep -Milliseconds 100
+     foreach ($i in 1..20) {
+       $null = [N.W]::SetCursorPos([int]($from[0] + ($to[0] - $from[0]) * $i / 20), [int]($from[1] + ($to[1] - $from[1]) * $i / 20))
+       Start-Sleep -Milliseconds 30
+     }
+     Start-Sleep -Milliseconds 200
+     [N.W]::mouse_event(4, 0, 0, 0, 0)`,
+  ]);
 }
 
 /** 시험 기계에는 모니터가 하나뿐이라, 화면 쪽에는 두 대로 알리고 창은 모두 그 한 대에 띄운다. */
@@ -768,6 +782,10 @@ try {
     check(state.state === 'complete' && state.pages === String(pages), name, state);
   }
 
+  if (!copies) {
+    for (const page of await pages()) console.log('입력', page.url, page.title, await evaluate(page, 'document.hasFocus()'));
+    describeFocus();
+  }
   check(copies > 0, `글 복사를 창 ${copies}개에서 확인`);
 
   await present();
@@ -834,8 +852,7 @@ try {
     const [line, body] = await Promise.all([strip, paper].map((each) => evaluate<number[]>(each, '[innerWidth, innerHeight, outerHeight]')));
     return line[0] === body[0] && line[1] === 40 && body[1] > 300;
   };
-  cursorTo('elements.pdf - N-Vkit', 300, 400);
-  await dragOut('elements.pdf');
+  await drag('elements.pdf', 'elements.pdf - N-Vkit', 300, 400);
   await until('빼낸 창', async () => (await strips()).length === 2 || undefined);
   await sleep(1000);
   const kept = `window.kept + '|' + document.getElementById('page').value`;
@@ -845,29 +862,25 @@ try {
   await sleep(1000);
   check((await homes()).length === 1 && (await strips()).length === 2, '별도 창의 홈 단추는 이미 있는 홈을 보여 줌');
   // 가려진 창의 탭 줄 위에 놓으면 그 창에 합치지 않는다.
-  cursorTo('elements.pdf - N-Vkit', 400, 20);
-  await dragOut('elements.docx');
+  await drag('elements.docx', 'elements.pdf - N-Vkit', 400, 20);
   await until('빼낸 둘째 창', async () => (await strips()).length === 3 || undefined);
   check(true, '다른 창에 가려진 탭 줄에는 합쳐지지 않음');
   await closeTab('elements.docx');
   await until('둘째 창 닫힘', async () => (await strips()).length === 2 || undefined);
-  cursorToTop();
-  await dragOut('elements.pdf');
+  run([files[4]]);
+  await sleep(1000);
+  await drag('elements.pdf', '', 500, 3);
   await sleep(1000);
   const top = topOf('elements.pdf - N-Vkit');
   check(top >= 0 && top < 20, '화면 맨 위에 놓아도 제목 줄이 화면 안에 있음', top);
-  cursorTo('elements.pdf - N-Vkit', 300, 500);
-  await dragOut('elements.pdf');
-  await evaluate(paper, `document.getElementById('home').click()`);
+  await drag('elements.pdf', 'elements.pdf - N-Vkit', 300, 500);
   await sleep(1000);
-  cursorTo('N-Vkit', 600, 20);
-  await dragOut('elements.pdf');
+  await drag('elements.pdf', 'N-Vkit', 600, 20);
   await until('합친 창', async () => (await strips()).length === 1 || undefined);
   await sleep(1000);
   check((await evaluate<string>(paper, kept)) === '1|2' && (await fits()), '다른 창의 탭 줄에 놓으면 합쳐짐');
   // 홈이 있는 창을 닫아도 빼낸 창은 남고, 거기서 홈을 다시 부를 수 있다.
-  cursorTo('elements.pdf - N-Vkit', 300, 400);
-  await dragOut('elements.pdf');
+  await drag('elements.pdf', 'elements.pdf - N-Vkit', 300, 400);
   await until('빼낸 창', async () => (await strips()).length === 2 || undefined);
   await evaluate(paper, `document.getElementById('home').click()`);
   await sleep(1000);

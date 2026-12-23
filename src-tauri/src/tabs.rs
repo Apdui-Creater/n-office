@@ -262,7 +262,7 @@ fn build_frame(app: &AppHandle) -> tauri::Result<Window> {
     let label = format!("{FRAME}{}", NEXT.fetch_add(1, Ordering::Relaxed));
     let window = WindowBuilder::new(app, &label).title("N-Vkit").inner_size(1100.0, 800.0).min_inner_size(480.0, 360.0).visible(false).build()?;
     app.state::<Tabs>().with(|layout| layout.strips.insert(0, Strip { frame: label.clone(), tabs: Vec::new(), active: String::new(), full: false }));
-    let bar = WebviewBuilder::new(bar_of(&label), WebviewUrl::App("tabs.html".into()));
+    let bar = WebviewBuilder::new(bar_of(&label), WebviewUrl::App("tabs.html".into())).focused(false);
     if let Err(error) = window.add_child(bar, PhysicalPosition::new(0, 0), LogicalSize::new(1100.0, HEIGHT)) {
         let _ = discard(app, &window);
         return Err(error);
@@ -282,8 +282,8 @@ fn fill(app: &AppHandle, window: &Window, label: &str) -> tauri::Result<Webview>
         return Ok(made);
     }
     let size = window.inner_size()?;
-    // 창 밖에 만들어 두고, 자리를 맞출 때 들여온다.
-    window.add_child(WebviewBuilder::new(label, WebviewUrl::default()), PhysicalPosition::new(-(size.width as i32) - 100, 0), size)
+    // 창 밖에 만들어 두고, 자리를 맞출 때 들여온다. 뒤에 여는 탭이 보던 탭의 입력을 빼앗지 않게 한다.
+    window.add_child(WebviewBuilder::new(label, WebviewUrl::default()).focused(false), PhysicalPosition::new(-(size.width as i32) - 100, 0), size)
 }
 
 fn reveal(window: &Window) -> tauri::Result<()> {
