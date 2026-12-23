@@ -7,17 +7,17 @@ import type { Rect } from '../images/edit.ts';
 import { view, type Matrix } from './finish.ts';
 import type { Letters } from './letters.ts';
 
-/** 쪽에 얹는 것. cover 는 가리기에서만 쓴다. */
+/** 페이지에 얹는 것. cover 는 가리기에서만 쓴다. */
 export type MarkKind = 'light' | 'text' | 'memo' | 'image' | 'cover';
 
 export interface Mark {
   id: number;
-  /** 어느 쪽인가. 화면이 정한 이름이다. */
+  /** 어느 페이지인가. 화면이 정한 이름이다. */
   on: string;
   kind: MarkKind;
-  /** 얹을 때 쪽이 보이던 방향. 그 뒤에 쪽을 돌리면 함께 돌아간다. */
+  /** 얹을 때 페이지가 보이던 방향. 그 뒤에 페이지를 돌리면 함께 돌아간다. */
   turns: number;
-  /** 그 방향에서 본 자리. 쪽에 대한 비율이다. */
+  /** 그 방향에서 본 자리. 페이지에 대한 비율이다. */
   rect: Rect;
   text: string;
   color: string;
@@ -26,9 +26,9 @@ export interface Mark {
   image?: Blob;
 }
 
-/** 새 PDF 의 쪽 하나에 얹을 것 */
+/** 새 PDF 의 페이지 하나에 얹을 것 */
 export interface Placed extends Pick<Mark, 'kind' | 'rect' | 'text' | 'color' | 'size'> {
-  /** 얹은 뒤에 쪽을 오른쪽으로 돌린 횟수 */
+  /** 얹은 뒤에 페이지를 오른쪽으로 돌린 횟수 */
   away: number;
   png?: ArrayBuffer;
 }
@@ -45,7 +45,7 @@ export const colorOf = (color: string) => {
   return rgb(r, g, b);
 };
 
-/** 쪽을 오른쪽으로 돌린 뒤의 자리 */
+/** 페이지를 오른쪽으로 돌린 뒤의 자리 */
 export function turned({ x, y, w, h }: Rect, times: number): Rect {
   return times ? turned({ x: 1 - y - h, y: x, w: h, h: w }, times - 1) : { x, y, w, h };
 }
@@ -58,7 +58,7 @@ export async function drawMarks(doc: PDFDocument, page: PDFPage, marks: Placed[]
     const [w, h] = [mark.rect.w * width, mark.rect.h * height];
     const [x, top] = [mark.rect.x * width, (1 - mark.rect.y) * height];
     const shape = (box: number[], operators: PDFOperator[], resources: Record<string, unknown> = {}) => shapeOf(page, matrix, box, operators, resources);
-    // 글과 그림은 쪽의 내용이 된다. 보는 프로그램에서 찾을 수 있고, 실수로 지워지지 않는다.
+    // 글과 그림은 페이지의 내용이 된다. 보는 프로그램에서 찾을 수 있고, 실수로 지워지지 않는다.
     const lay = (made: PDFRef) => page.pushOperators(drawObject(page.node.newXObject('Mark', made)));
     switch (mark.kind) {
       case 'light': {
@@ -114,7 +114,7 @@ function boxOf(matrix: Matrix, x: number, y: number, w: number, h: number): numb
   return [Math.min(x1, x2), Math.min(y1, y2), Math.max(x1, x2), Math.max(y1, y2)];
 }
 
-/** 쪽 안의 자리 그대로 그린 그림. 쪽의 내용으로도, 표시의 모양으로도 쓴다. */
+/** 페이지 안의 자리 그대로 그린 그림. 페이지의 내용으로도, 표시의 모양으로도 쓴다. */
 function shapeOf(page: PDFPage, matrix: Matrix, box: number[], operators: PDFOperator[], resources: Record<string, unknown>): PDFRef {
   const { context } = page.doc;
   return context.register(context.formXObject([concatTransformationMatrix(...matrix), ...operators], { BBox: context.obj(box), Resources: context.obj(resources as Record<string, never>) }));

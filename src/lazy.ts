@@ -1,11 +1,11 @@
 import { element } from './dom.ts';
 import type { Engine } from './engines/types.ts';
 
-/** 보이는 쪽과 그 이웃만 그리고, 멀어지면 치운다. 본문과 미리보기가 함께 쓴다. */
+/** 보이는 페이지와 그 이웃만 그리고, 멀어지면 치운다. 본문과 미리보기가 함께 쓴다. */
 export class LazyPages {
   private hosts: HTMLElement[] = [];
   private numbers = new Map<Element, number>();
-  /** 그렸거나 그리는 중인 쪽. release 는 그 쪽을 치운다. */
+  /** 그렸거나 그리는 중인 페이지. release 는 그 페이지를 치운다. */
   private held = new Map<number, { release: () => void; ready: boolean }>();
   private observer: IntersectionObserver;
   onDraw?: (page: number) => void;
@@ -73,7 +73,7 @@ export class LazyPages {
       this.onDraw?.(page);
     } catch (error) {
       console.error(error);
-      if (!cancelled) this.hosts[page].replaceChildren(element('p', { className: 'page-error' }, '이 쪽을 표시하지 못했습니다.'));
+      if (!cancelled) this.hosts[page].replaceChildren(element('p', { className: 'page-error' }, '이 페이지를 표시하지 못했습니다.'));
     }
   }
 }

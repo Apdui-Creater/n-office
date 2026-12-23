@@ -2,7 +2,7 @@
 
 한글(HWP·HWPX), 발표(PPTX), PDF, Word(DOCX) 문서와 사진을 한곳에서 여는 Windows 프로그램입니다.
 사진은 여러 장을 한꺼번에 크기 조절, 압축, 변환, 자르기, 돌리기, 워터마크, 보정, 가리기, 여백 넣기, 배경 제거, 확대, 이어 붙이기를 할 수 있고, 원본은 그대로 두고 새 파일을 만듭니다. 가릴 얼굴을 찾아 주기도 합니다. 배경과 얼굴을 찾고 사진을 늘리는 일도 이 컴퓨터 안에서 합니다.
-PDF는 합치고, 쪽을 옮기거나 돌리거나 지우고, 여러 파일로 나누고, JPG·PNG로 바꿀 수 있습니다. 용량을 줄이고, 쪽 번호와 워터마크를 넣고, 여백을 자를 수도 있습니다. 사진은 PDF로 묶고, 한글·Word·PPT는 PDF로 바꿀 수 있습니다. 한글과 PDF는 글과 표를 고칠 수 있는 Word나, 쪽마다 그림 한 장인 PPT, 글과 표만 담은 Markdown으로 바꿀 수도 있습니다. 스캔한 PDF는 글자를 읽어 찾고 복사할 수 있는 PDF나 고칠 수 있는 Word로 만듭니다. 글자를 읽는 일도 모두 이 컴퓨터 안에서 합니다. 여러 문서와 사진을 묶어 한 문서처럼 이어서 보고 발표할 수도 있습니다. 이때도 원본은 그대로 둡니다.
+PDF는 합치고, 페이지를 옮기거나 돌리거나 지우고, 여러 파일로 나누고, JPG·PNG로 바꿀 수 있습니다. 용량을 줄이고, 페이지 번호와 워터마크를 넣고, 여백을 자를 수도 있습니다. 사진은 PDF로 묶고, 한글·Word·PPT는 PDF로 바꿀 수 있습니다. 한글과 PDF는 글과 표를 고칠 수 있는 Word나, 페이지마다 그림 한 장인 PPT, 글과 표만 담은 Markdown으로 바꿀 수도 있습니다. 스캔한 PDF는 글자를 읽어 찾고 복사할 수 있는 PDF나 고칠 수 있는 Word로 만듭니다. 글자를 읽는 일도 모두 이 컴퓨터 안에서 합니다. 여러 문서와 사진을 묶어 한 문서처럼 이어서 보고 발표할 수도 있습니다. 이때도 원본은 그대로 둡니다.
 PDF에 형광펜, 글, 메모, 도장 그림을 얹고, 양식을 채우고, 보이면 안 되는 곳을 밑의 글까지 지우며 가리고, 여는 암호를 걸거나 풀 수도 있습니다.
 
 개정 전후의 규정이나 계약서를 나란히 놓고 바뀐 조문과 문장을 찾아, 두 칸 대비표로 복사할 수 있습니다.
@@ -15,27 +15,27 @@ PDF에 형광펜, 글, 메모, 도장 그림을 얹고, 양식을 채우고, 보
 - `src-tauri/` 창과 파일을 다루는 Rust 코드. 창마다 문서 하나를 배정하고, 화면은 자기 창의 문서만 읽습니다.
 - `src/detect.ts` 확장자가 아니라 내용으로 형식을 가립니다.
 - `src/engines/` 형식별 엔진. 모두 `types.ts` 의 공통 규칙을 따릅니다.
-- `src/engines/hwp-check.ts` 한글 엔진이 글을 겹치거나 빠뜨린 쪽을 찾습니다.
-- `src-tauri/src/recent.rs` 최근 문서와 보던 쪽, 확대율을 저장합니다. 문서 내용은 저장하지 않습니다.
-- `src/side.ts` 왼쪽 칸(목차, 쪽 미리보기, 검색). `content.ts` 가 읽은 글을 `search.ts` 와 `outline.ts` 가 씁니다.
-- `src/show.ts` 발표를 이끄는 창. `deck.ts` 가 쪽을 넘기는 규칙, `slide.ts` 가 한 쪽을 보여 주는 화면, `presenter.ts` 가 발표자 화면입니다.
+- `src/engines/hwp-check.ts` 한글 엔진이 글을 겹치거나 빠뜨린 페이지를 찾습니다.
+- `src-tauri/src/recent.rs` 최근 문서와 보던 페이지, 확대율을 저장합니다. 문서 내용은 저장하지 않습니다.
+- `src/side.ts` 왼쪽 칸(목차, 페이지 미리보기, 검색). `content.ts` 가 읽은 글을 `search.ts` 와 `outline.ts` 가 씁니다.
+- `src/show.ts` 발표를 이끄는 창. `deck.ts` 가 페이지를 넘기는 규칙, `slide.ts` 가 한 페이지를 보여 주는 화면, `presenter.ts` 가 발표자 화면입니다.
 - `src/audience.ts` 청중 화면 창. 발표를 시작할 때의 문서를 받아 따로 열고, `link.ts` 의 말로 이야기합니다.
-- `src/notebook.ts` 발표노트를 저장하고 복원합니다. 문서가 바뀌면 `note-links.ts` 가 쪽을 다시 찾습니다.
+- `src/notebook.ts` 발표노트를 저장하고 복원합니다. 문서가 바뀌면 `note-links.ts` 가 페이지를 다시 찾습니다.
 - `src-tauri/src/show.rs`, `notes.rs` 발표 창과 모니터, 노트 파일을 다룹니다.
 - `src/summary.ts` 문서에서 핵심 문장과 핵심어를 고릅니다. 새 문장을 만들지 않습니다.
 - `src/library.ts`, `indexer.ts` 전체 문서 검색과 뒤에서 하는 색인. 저장과 검색은 `src-tauri/src/index.rs` 가 SQLite 로 합니다.
 - `src/images/photo.ts` 사진 한 장을 보여 주는 화면. 넘겨 보기와 저장은 `src-tauri/src/images.rs` 가 합니다.
 - `src/images/tools.ts` 사진 도구 화면. 처리는 `edit.worker.ts` 가 화면과 따로 하고, 크기와 자리 계산은 `edit.ts` 에 있습니다.
 - `src/ai/` 배경과 얼굴을 찾고 사진을 늘립니다. `helper.ts` 가 일을 나눠 맡기고, `ai.worker.ts` 가 `public/ai/` 의 모델을 돌리고, 모델에 넣고 꺼내는 셈은 `photo.ts` 에 있습니다. 글자 인식도 여기의 `pool.ts` 와 `ort.ts` 를 씁니다.
-- `src/compare/comparer.ts` 두 문서 비교 화면. `clauses.ts` 가 글을 조문이나 문단으로 나누고, `diff.ts` 가 짝을 찾아 바뀐 자리를 셈하고, `pages.ts` 가 원본 쪽에 칠해 보여 줍니다.
-- `src/pdf/organizer.ts` PDF 도구 화면. `grid.ts` 가 끌어서 순서를 바꾸는 판, `thumbs.ts` 가 보이는 쪽만 그리는 그림, `order.ts` 가 나눌 범위 계산입니다.
-- `src/pdf/assemble.ts` 고른 쪽만 새 PDF 로 옮깁니다. 뺀 쪽은 링크나 양식을 거쳐서도 새 파일에 들어가지 않습니다. 화면과 따로 `assemble.worker.ts` 에서 돕니다.
-- `src/pdf/easel.ts` 쪽을 크게 펼쳐 표시를 얹고 양식을 채우는 판. 문서에서 칸과 글줄의 자리는 `sheet.ts` 가 찾고, 새 PDF 에는 `marks.ts` 와 `answers.ts` 가 넣습니다. 글꼴은 `letters.ts` 가 쓴 글자만 담습니다. 가린 쪽은 `assemble.ts` 가 원래 쪽 대신 그림만 넣습니다.
-- `src/pdf/photos.ts` 사진을 PDF 쪽으로 만듭니다. 용지 위의 자리는 `paper.ts` 가 셈하고, 쪽을 그림으로 바꾸는 일은 `export.ts` 가 합니다.
-- `src/word/` Word 와 PPT 로 바꾸기. 한글은 `hwpx.ts` 가 문서에 적힌 그대로 읽고, PDF 는 `pdf.ts` 가 글자와 선의 자리를 모으고 `layout.ts` 가 문단과 표를 짐작해 짭니다. 둘 다 `model.ts` 의 모양으로 모아 `docx.ts` 가 저장합니다. `markdown.ts` 는 같은 것을 Markdown 으로 적고, `slides.ts` 는 쪽 그림 PPT 를 만듭니다.
+- `src/compare/comparer.ts` 두 문서 비교 화면. `clauses.ts` 가 글을 조문이나 문단으로 나누고, `diff.ts` 가 짝을 찾아 바뀐 자리를 셈하고, `pages.ts` 가 원본 페이지에 칠해 보여 줍니다.
+- `src/pdf/organizer.ts` PDF 도구 화면. `grid.ts` 가 끌어서 순서를 바꾸는 판, `thumbs.ts` 가 보이는 페이지만 그리는 그림, `order.ts` 가 나눌 범위 계산입니다.
+- `src/pdf/assemble.ts` 고른 페이지만 새 PDF 로 옮깁니다. 뺀 페이지는 링크나 양식을 거쳐서도 새 파일에 들어가지 않습니다. 화면과 따로 `assemble.worker.ts` 에서 돕니다.
+- `src/pdf/easel.ts` 페이지를 크게 펼쳐 표시를 얹고 양식을 채우는 판. 문서에서 칸과 글줄의 자리는 `sheet.ts` 가 찾고, 새 PDF 에는 `marks.ts` 와 `answers.ts` 가 넣습니다. 글꼴은 `letters.ts` 가 쓴 글자만 담습니다. 가린 페이지는 `assemble.ts` 가 원래 페이지 대신 그림만 넣습니다.
+- `src/pdf/photos.ts` 사진을 PDF 페이지로 만듭니다. 용지 위의 자리는 `paper.ts` 가 셈하고, 페이지를 그림으로 바꾸는 일은 `export.ts` 가 합니다.
+- `src/word/` Word 와 PPT 로 바꾸기. 한글은 `hwpx.ts` 가 문서에 적힌 그대로 읽고, PDF 는 `pdf.ts` 가 글자와 선의 자리를 모으고 `layout.ts` 가 문단과 표를 짐작해 짭니다. 둘 다 `model.ts` 의 모양으로 모아 `docx.ts` 가 저장합니다. `markdown.ts` 는 같은 것을 Markdown 으로 적고, `slides.ts` 는 페이지 그림 PPT 를 만듭니다.
 - `src/rename/` 이름 한꺼번에 바꾸기. `plan.ts` 가 새 이름을 셈하고, `src-tauri/src/rename.rs` 가 바꾸고 되돌립니다.
 - `src-tauri/hooks.nsh` 설치할 때 옛 이름(N-office)의 프로그램을 지웁니다. `identifier` 는 노트와 기록이 이어지도록 옛 이름 그대로 둡니다.
-- `src/viewer.ts` 쪽을 이어 보여 주는 화면. 보이는 쪽만 그립니다.
+- `src/viewer.ts` 페이지를 이어 보여 주는 화면. 보이는 페이지만 그립니다.
 
 ## 색인 끄기(관리자)
 
@@ -45,7 +45,7 @@ PDF에 형광펜, 글, 메모, 도장 그림을 얹고, 양식을 채우고, 보
 
 ```
 npm ci
-npm test                # 형식 구분, 한글 쪽 검사, 검색, 목차, 발표, 노트 시험
+npm test                # 형식 구분, 한글 페이지 검사, 검색, 목차, 발표, 노트 시험
 npx tauri dev           # 실행
 npx tauri build         # 설치 파일
 ```

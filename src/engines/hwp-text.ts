@@ -20,7 +20,7 @@ export function piecesOf(layout: string): Piece[] {
   let last = '';
   return (JSON.parse(layout) as { runs: Run[] }).runs.map((run) => {
     const { text, displayText, x, y, w, h, charX } = run;
-    // 쪽 번호처럼 원문 위치가 없는 글은 줄마다 따로 본다.
+    // 페이지 번호처럼 원문 위치가 없는 글은 줄마다 따로 본다.
     const paragraph =
       run.secIdx === undefined ? `y${y}` : JSON.stringify([run.secIdx, run.paraIdx, run.parentParaIdx, run.cellPath]);
     const starts = paragraph !== last;

@@ -157,14 +157,14 @@ export class Comparer {
       const content = new Content(engine);
       content.onProgress = () => {
         if (signal.aborted || content.complete) return;
-        version.state = `글을 읽는 중… ${content.pages.length} / ${engine.pages.length}쪽`;
+        version.state = `글을 읽는 중… ${content.pages.length} / ${engine.pages.length}페이지`;
         this.drawSlots();
       };
       await content.read();
       if (signal.aborted) return;
       if (content.empty) throw new DocumentError('글자가 없는 문서라 비교할 수 없음. 스캔한 PDF는 [글자 인식]부터 하세요', '');
       version.content = content;
-      version.state = content.unread.length ? `글을 읽지 못한 쪽: ${pageList(content.unread)}` : `${engine.pages.length}쪽`;
+      version.state = content.unread.length ? `글을 읽지 못한 페이지: ${pageList(content.unread)}` : `${engine.pages.length}페이지`;
     } catch (error) {
       if (signal.aborted) return;
       const known = error instanceof DocumentError;
@@ -270,7 +270,7 @@ export class Comparer {
       if (!clause) return element('div', { className: 'versus-cell none' }, side ? '삭제됨' : '없던 내용');
       return element('div', { className: 'versus-cell' }, ...this.text(row, clause, ranges, tag, side));
     };
-    const pages = [row.before, row.after].map((clause) => (clause ? `${clause.pieces[0].page + 1}쪽` : '없음'));
+    const pages = [row.before, row.after].map((clause) => (clause ? `${clause.pieces[0].page + 1}페이지` : '없음'));
     const made = element(
       'section',
       { className: `versus-row ${row.kind}`, ariaLabel: label },
@@ -371,7 +371,7 @@ export class Comparer {
     this.panel.replaceChildren(
       element('h2', {}, changed.length ? `바뀐 ${unit} ${changed.length}개` : `바뀐 ${unit} 없음`),
       note(totals.join(' · ')),
-      ...(this.versions.some((version) => version!.content!.unread.length) ? [note('글을 읽지 못한 쪽이 있어 그 부분은 비교하지 못했습니다.')] : []),
+      ...(this.versions.some((version) => version!.content!.unread.length) ? [note('글을 읽지 못한 페이지가 있어 그 부분은 비교하지 못했습니다.')] : []),
       pills('보기', [['바뀐 곳만', false], ['전체', true]], this.everything, (value) => {
         this.everything = value;
         this.current = -1;

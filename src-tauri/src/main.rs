@@ -174,7 +174,7 @@ fn release_document(window: WebviewWindow, documents: State<Documents>, writers:
     let _ = window.set_title("N-Vkit");
 }
 
-/// 기록을 끄면(`keep` 이 false) 목록에 올리지 않는다. 목록에 없는 문서는 보던 쪽도 저장하지 않는다.
+/// 기록을 끄면(`keep` 이 false) 목록에 올리지 않는다. 목록에 없는 문서는 보던 페이지도 저장하지 않는다.
 #[tauri::command(async)]
 fn remember_document(
     window: WebviewWindow,

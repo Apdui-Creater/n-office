@@ -7,7 +7,7 @@ export interface PhotoPage {
   kind: 'jpg' | 'png';
   /** 눈에 보이는 방향의 크기 */
   size: Size;
-  /** 쪽을 그림으로 바꾼 것이면 그 쪽의 크기(pt). 용지를 따르지 않고 꽉 채운다. */
+  /** 페이지를 그림으로 바꾼 것이면 그 페이지의 크기(pt). 용지를 따르지 않고 꽉 채운다. */
   sheet?: Size;
 }
 
@@ -24,7 +24,7 @@ const WAYS: Matrix[] = [
   [0, 1, -1, 0, 1, 0],
 ];
 
-/** 사진 한 장을 한 쪽으로. JPG 는 다시 압축하지 않되, 찍은 곳과 기기 정보는 빼고 넣는다. */
+/** 사진 한 장을 한 페이지로. JPG 는 다시 압축하지 않되, 찍은 곳과 기기 정보는 빼고 넣는다. */
 export async function photoPdf(photos: PhotoPage[], paper: Paper): Promise<ArrayBuffer> {
   const doc = await PDFDocument.create();
   for (const { data, kind, size, sheet } of photos) {

@@ -15,22 +15,22 @@ export interface Mark {
 
 export type Fit = 'width' | 'page' | undefined;
 
-/** 쪽을 위아래로 이어 보여 주고, 보이는 쪽과 그 이웃만 그린다. */
+/** 페이지를 위아래로 이어 보여 주고, 보이는 페이지와 그 이웃만 그린다. */
 export class PageView {
   private hosts: HTMLElement[] = [];
   private pages: LazyPages;
-  /** 여러 쪽이 한 화면에 보이면 스크롤 자리만으로는 어느 쪽을 골랐는지 알 수 없다. */
+  /** 여러 페이지가 한 화면에 보이면 스크롤 자리만으로는 어느 페이지를 골랐는지 알 수 없다. */
   private chosen: { page: number; top: number } | undefined;
   private resize: ResizeObserver;
-  /** 다른 화면에 가려진 동안 보던 쪽. 가려지면 스크롤 자리가 사라져 쪽을 셀 수 없다. */
+  /** 다른 화면에 가려진 동안 보던 페이지. 가려지면 스크롤 자리가 사라져 페이지를 셀 수 없다. */
   private away: number | undefined;
   /** 창 크기에 맞추는 중이면 그 방식, 직접 고른 확대율이면 undefined */
   fit: Fit = 'width';
   scale = 1;
   onChange?: () => void;
-  /** 처음으로 한 쪽을 다 그렸을 때 한 번 불린다. */
+  /** 처음으로 한 페이지를 다 그렸을 때 한 번 불린다. */
   onFirstDraw?: () => void;
-  /** 쪽 위에 표시할 자리 */
+  /** 페이지 위에 표시할 자리 */
   marksOn?: (page: number) => Promise<Mark[]>;
 
   private scroller: HTMLElement;
@@ -62,7 +62,7 @@ export class PageView {
     this.onChange?.();
   };
 
-  /** 스크롤을 움직이기 전까지 이 쪽을 보고 있는 것으로 친다. */
+  /** 스크롤을 움직이기 전까지 이 페이지를 보고 있는 것으로 친다. */
   private choose(page: number): void {
     this.chosen = { page, top: this.scroller.scrollTop };
     this.onChange?.();
@@ -72,7 +72,7 @@ export class PageView {
     return this.hosts.length;
   }
 
-  /** 골라서 간 쪽. 고르지 않았으면 화면 가운데에 걸린 쪽(0부터) */
+  /** 골라서 간 페이지. 고르지 않았으면 화면 가운데에 걸린 페이지(0부터) */
   get current(): number {
     if (this.away !== undefined) return this.away;
     if (this.chosen) return this.chosen.page;
@@ -87,7 +87,7 @@ export class PageView {
     return low;
   }
 
-  /** 엔진이 새로 알려 준 쪽을 뒤에 붙인다. */
+  /** 엔진이 새로 알려 준 페이지를 뒤에 붙인다. */
   addPages(): void {
     const added = document.createDocumentFragment();
     for (let i = this.hosts.length; i < this.engine.pages.length; i++) {
@@ -122,7 +122,7 @@ export class PageView {
     this.choose(index);
   }
 
-  /** 쪽 안의 자리가 화면 위쪽 3분의 1쯤에 오게 한다. 이미 보이면 움직이지 않는다. */
+  /** 페이지 안의 자리가 화면 위쪽 3분의 1쯤에 오게 한다. 이미 보이면 움직이지 않는다. */
   reveal(page: number, box: Box): void {
     const { scrollTop, clientHeight, scrollLeft, clientWidth } = this.scroller;
     const host = this.hosts[page];
@@ -152,7 +152,7 @@ export class PageView {
     this.fit = undefined;
     const next = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
     if (Math.abs(next - this.scale) < 0.001) return;
-    // 보던 자리를 그대로 두려고, 지금 쪽의 어디쯤을 보고 있었는지 기억한다.
+    // 보던 자리를 그대로 두려고, 지금 페이지의 어디쯤을 보고 있었는지 기억한다.
     const anchor = this.hosts[this.current];
     const offset = (this.scroller.scrollTop - anchor.offsetTop) / this.scale;
     this.scale = next;
@@ -165,7 +165,7 @@ export class PageView {
     this.onChange?.();
   }
 
-  /** 가로 쪽이 섞여 창보다 넓어지면 가운데를 보여 준다. */
+  /** 가로 페이지가 섞여 창보다 넓어지면 가운데를 보여 준다. */
   private center(): void {
     this.scroller.scrollLeft = (this.scroller.scrollWidth - this.scroller.clientWidth) / 2;
   }

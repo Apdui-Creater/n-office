@@ -60,7 +60,7 @@ async function textOf(page: Page): Promise<PieceText> {
   return new PieceText(pieces);
 }
 
-/** 쪽에 붙은 메모. 그림 위에 마우스를 올리면 내용이 보인다. */
+/** 페이지에 붙은 메모. 그림 위에 마우스를 올리면 내용이 보인다. */
 async function memosOf(page: Page): Promise<HTMLElement[]> {
   const viewport = page.getViewport({ scale: 1 });
   const { width, height } = viewport;
@@ -85,7 +85,7 @@ async function outlineOf(doc: pdfjs.PDFDocumentProxy): Promise<Heading[]> {
     for (const { title, dest, items: children } of items ?? []) {
       const target = typeof dest === 'string' ? await doc.getDestination(dest) : dest;
       const page = target?.[0];
-      // 가리키는 쪽이 없는 항목은 건너뛰되 아래 항목은 남긴다.
+      // 가리키는 페이지가 없는 항목은 건너뛰되 아래 항목은 남긴다.
       const index = typeof page === 'number' ? page : page ? await doc.getPageIndex(page).catch(() => -1) : -1;
       if (index >= 0) headings.push({ title, level, page: index });
       await add(children, level + 1);

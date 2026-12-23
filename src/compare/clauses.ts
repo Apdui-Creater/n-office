@@ -6,7 +6,7 @@ export interface Piece {
   at: number;
   length: number;
   page: number;
-  /** 그 쪽의 글에서 시작하는 자리 */
+  /** 그 페이지의 글에서 시작하는 자리 */
   from: number;
 }
 
@@ -28,25 +28,25 @@ interface Line {
   from: number;
 }
 
-/** 쪽 번호만 있는 줄: 3, - 3 -, 3 / 20, 3쪽 */
+/** 페이지 번호만 있는 줄: 3, - 3 -, 3 / 20, 3쪽, 3페이지 */
 const PAGE_NUMBER = /^[-–—\s]*\d+\s*(?:쪽|페이지)?\s*(?:\/\s*\d+\s*(?:쪽|페이지)?)?[-–—\s]*$/;
-/** 머리말과 꼬리말을 찾을 때 쪽마다 위아래에서 볼 줄 수 */
+/** 머리말과 꼬리말을 찾을 때 페이지마다 위아래에서 볼 줄 수 */
 const EDGE = 2;
 
 interface Lines {
   body: Line[];
-  /** 쪽마다 되풀이되는 머리말과 꼬리말. 같은 것은 한 번만 담는다. */
+  /** 페이지마다 되풀이되는 머리말과 꼬리말. 같은 것은 한 번만 담는다. */
   edges: Line[];
 }
 
-/** 쪽을 따라 하나씩 커지는 숫자는 쪽 번호다. 숫자를 쪽과의 차이로 바꿔 적으면 모든 쪽에서 같아진다. */
+/** 페이지를 따라 하나씩 커지는 숫자는 페이지 번호다. 숫자를 페이지와의 차이로 바꿔 적으면 모든 페이지에서 같아진다. */
 function shapesOf({ text, page }: Line): string[] {
   const tight = text.replace(/\s+/g, '');
   const offset = (number: string) => `{${Number(number) - page}}`;
   return [tight, tight.replace(/\d+/, offset), tight.replace(/\d+(?=\D*$)/, offset)];
 }
 
-/** 쪽 번호를 빼고, 되풀이되는 머리말과 꼬리말을 본문에서 떼어 낸다. 금액처럼 숫자만 있는 줄은 그대로 둔다. */
+/** 페이지 번호를 빼고, 되풀이되는 머리말과 꼬리말을 본문에서 떼어 낸다. 금액처럼 숫자만 있는 줄은 그대로 둔다. */
 function linesOf(pages: readonly string[]): Lines {
   const split = pages.map((source, page) => {
     const lines: Line[] = [];
@@ -69,7 +69,7 @@ function linesOf(pages: readonly string[]): Lines {
       if (!edge.has(line)) return true;
       const number = PAGE_NUMBER.test(line.text);
       const shapes = shapesOf(line);
-      // 숫자만 있는 줄은 쪽을 따라 커질 때만 쪽 번호로 본다.
+      // 숫자만 있는 줄은 페이지를 따라 커질 때만 페이지 번호로 본다.
       const [, ...moving] = shapes;
       const repeated = (number ? moving : shapes).find((shape) => seen.get(shape)! >= (number && shape.includes('{1}') ? Math.min(2, often) : often));
       if (repeated === undefined) return true;
@@ -91,7 +91,7 @@ interface Mark {
 
 /** 차례에 적힌 제목은 바로 뒤에 내용이 없고 같은 제목이 뒤에 다시 나온다. */
 function withoutContents(marks: Mark[], lines: Line[]): Mark[] {
-  // 부칙은 번호가 없으므로 뒤에 붙은 숫자는 차례의 쪽 번호다.
+  // 부칙은 번호가 없으므로 뒤에 붙은 숫자는 차례의 페이지 번호다.
   const name = ({ title }: Mark) => title.replace(/^(부\s*칙)\s*\d+$/, '$1');
   const last = new Map(marks.map((mark, i) => [name(mark), i]));
   return marks.filter((mark, i) => {

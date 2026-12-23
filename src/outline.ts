@@ -14,7 +14,7 @@ const CITED = /^(?:에|의|을|를|은|는|이|가|와|과|로|으로|및|부터
 /** 제목이 아니라 글로 끝나는 줄 */
 const SENTENCE = /다\.?(?:\s*<[^>]*>?)?\s*$/;
 const NUMBERED = /^(?:([ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ])\s*\.?|([IVX]{1,4}|\d{1,2})\s*\.)\s*\S/;
-/** 차례 쪽의 점선 */
+/** 차례 페이지의 점선 */
 export const LEADER = /\.{3,}|…|·{3,}/;
 const MAX_TITLE = 60;
 const ANNEX_LEVEL = -1;

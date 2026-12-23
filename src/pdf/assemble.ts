@@ -5,11 +5,11 @@ import {
 import { silenceEdges } from './edges.ts';
 import type { Heading } from '../outline.ts';
 
-/** 새 PDF 에 넣을 쪽 하나 */
+/** 새 PDF 에 넣을 페이지 하나 */
 export interface PageRef {
   /** 몇 번째 원본인가 */
   source: number;
-  /** 원본에서 몇 번째 쪽인가. 0부터 */
+  /** 원본에서 몇 번째 페이지인가. 0부터 */
   index: number;
   /** 원래 방향에서 오른쪽으로 돌린 횟수. 0~3 */
   turns: number;
@@ -18,7 +18,7 @@ export interface PageRef {
 export interface Source {
   doc: PDFDocument;
   name: string;
-  /** 가린 쪽을 대신할 그림이다. 책갈피에 이름을 남기지 않는다. */
+  /** 가린 페이지를 대신할 그림이다. 책갈피에 이름을 남기지 않는다. */
   cover?: boolean;
 }
 
@@ -27,7 +27,7 @@ export type Loss = 'signature' | 'attachment';
 
 const N = (name: string) => PDFName.of(name);
 
-/** 쪽이 이름으로 불러 쓰는 것. 여러 쪽이 목록 하나를 함께 쓰는 문서가 많다. */
+/** 페이지가 이름으로 불러 쓰는 것. 여러 페이지가 목록 하나를 함께 쓰는 문서가 많다. */
 const NAMED = ['XObject', 'Font', 'ExtGState', 'ColorSpace', 'Pattern', 'Shading', 'Properties'].map(N);
 /** 이름을 적지 않아도 쓰이는 색 */
 const DEFAULTS = ['DefaultGray', 'DefaultRGB', 'DefaultCMYK'].map(N);
@@ -43,9 +43,9 @@ export async function openSource(data: ArrayBuffer, name: string, password: stri
 }
 
 /**
- * 고른 쪽만 그 순서대로 담은 새 PDF 를 만든다. 쪽의 내용은 다시 그리지 않고 그대로 옮긴다.
+ * 고른 페이지만 그 순서대로 담은 새 PDF 를 만든다. 페이지의 내용은 다시 그리지 않고 그대로 옮긴다.
  * `last` 는 다 모은 문서를 저장하기 바로 앞에 부른다.
- * 빼기로 한 쪽은 링크나 양식을 거쳐서도 새 파일에 들어가지 않는다.
+ * 빼기로 한 페이지는 링크나 양식을 거쳐서도 새 파일에 들어가지 않는다.
  */
 export async function assemble(sources: Source[], pages: PageRef[], last?: (target: PDFDocument) => Promise<void>): Promise<{ data: Uint8Array<ArrayBuffer>; losses: Loss[] }> {
   const target = await PDFDocument.create();
@@ -105,9 +105,9 @@ class Part {
   private to: PDFContext;
   private kept: PDFRef[];
   private all: PDFRef[];
-  /** 옮긴 것은 한 번만 옮긴다. 글꼴과 그림을 여러 쪽이 함께 쓴다. */
+  /** 옮긴 것은 한 번만 옮긴다. 글꼴과 그림을 여러 페이지가 함께 쓴다. */
   private moved = new Map<PDFRef, PDFRef>();
-  /** 새 파일에 넣지 않을 것: 뺀 쪽과, 뺀 쪽에만 있던 양식 칸 */
+  /** 새 파일에 넣지 않을 것: 뺀 페이지와, 뺀 페이지에만 있던 양식 칸 */
   private skipped = new Set<PDFRef>();
   private waiting: PDFRef[] = [];
   private names: Map<string, PDFObject> | undefined;
@@ -142,7 +142,7 @@ class Part {
     const ref = this.all[index];
     const leaf = this.leaf(ref);
     const made = PDFPageLeaf.fromMapWithContext(new Map(), this.to);
-    // 위쪽 마디에서 물려받던 값은 쪽에 직접 적는다.
+    // 위쪽 마디에서 물려받던 값은 페이지에 직접 적는다.
     for (const name of PDFPageLeaf.InheritableEntries) {
       const value = leaf.getInheritableAttribute(N(name));
       if (value && name !== 'Resources') made.set(N(name), this.copy(value));
@@ -164,7 +164,7 @@ class Part {
     return to;
   }
 
-  /** 내용에서 부르는 것만 남긴 목록. 그러지 않으면 뺀 쪽의 그림이 함께 옮겨진다. */
+  /** 내용에서 부르는 것만 남긴 목록. 그러지 않으면 뺀 페이지의 그림이 함께 옮겨진다. */
   private used(resources: PDFDict, contents: (PDFObject | undefined)[]): PDFDict {
     const names = new Set<PDFName>();
     // 읽지 못하는 내용이 있으면 무엇을 쓰는지 알 수 없으므로 모두 남긴다.
@@ -185,7 +185,7 @@ class Part {
 
   /**
    * 내용에 적힌 이름을 모은다. 글이나 그림 자료 안의 우연한 이름까지 세므로 넉넉하게 남을 뿐, 쓰는 것을 빠뜨리지 않는다.
-   * 제 목록이 없는 그림은 부른 쪽의 목록을 쓰므로 그 안까지 본다.
+   * 제 목록이 없는 그림은 부른 페이지의 목록을 쓰므로 그 안까지 본다.
    */
   private collect(resources: PDFDict, contents: (PDFObject | undefined)[], names: Set<PDFName>, seen: Set<PDFObject>): boolean {
     for (const entry of contents) {
@@ -213,7 +213,7 @@ class Part {
     return true;
   }
 
-  /** 여러 쪽이 함께 쓰는 글꼴의 글자 모양을 쪽마다 다시 풀지 않도록 적어 둔다. 읽지 못하면 null */
+  /** 여러 페이지가 함께 쓰는 글꼴의 글자 모양을 페이지마다 다시 풀지 않도록 적어 둔다. 읽지 못하면 null */
   private namesIn(content: PDFRawStream): Set<PDFName> | null {
     let found = this.found.get(content);
     if (found === undefined) {
@@ -228,7 +228,7 @@ class Part {
     return found;
   }
 
-  /** 문서 안의 링크는 새 파일에서도 같은 쪽을 가리키게 한다. 그 쪽을 뺐으면 링크도 뺀다. */
+  /** 문서 안의 링크는 새 파일에서도 같은 페이지를 가리키게 한다. 그 페이지를 뺐으면 링크도 뺀다. */
   private annots(annots: PDFArray): PDFArray {
     const made = PDFArray.withContext(this.to);
     for (const entry of annots.asArray()) {
@@ -299,7 +299,7 @@ class Part {
     return fields instanceof PDFArray ? fields.asArray().filter((field) => field instanceof PDFRef) : [];
   }
 
-  /** 남길 쪽에 자리가 있는 칸만 남긴다. */
+  /** 남길 페이지에 자리가 있는 칸만 남긴다. */
   private prune(ref: PDFRef, depth: number): boolean {
     if (this.widgets.has(ref)) return true;
     const field = this.from.lookup(ref);
@@ -354,7 +354,7 @@ class Part {
     if (!to) form.set(N('DR'), (to = PDFDict.withContext(this.to)));
     for (const [kind, value] of from.entries()) {
       const items = this.from.lookup(value);
-      // 칸은 글꼴만 쓴다. 문서 전체의 그림 목록까지 옮기면 뺀 쪽의 그림이 남는다.
+      // 칸은 글꼴만 쓴다. 문서 전체의 그림 목록까지 옮기면 뺀 페이지의 그림이 남는다.
       if (!(items instanceof PDFDict) || kind === N('XObject')) continue;
       let list = to.lookup(kind) as PDFDict | undefined;
       if (!list) to.set(kind, (list = PDFDict.withContext(this.to)));
@@ -399,7 +399,7 @@ class Part {
     return names instanceof PDFDict && names.has(N('EmbeddedFiles'));
   }
 
-  /** strict 면 뺀 쪽을 가리키는 책갈피는 아래 항목이 있어도 제목까지 뺀다. */
+  /** strict 면 뺀 페이지를 가리키는 책갈피는 아래 항목이 있어도 제목까지 뺀다. */
   bookmarks(strict: boolean): Bookmark[] {
     const root = this.source.doc.catalog.lookup(N('Outlines'));
     const found = root instanceof PDFDict ? this.readBookmarks(root, new Set(), 0, strict) : [];
@@ -462,7 +462,7 @@ class Part {
     return PDFInvalidObject.of(Uint8Array.from(text, (letter) => letter.charCodeAt(0)));
   }
 
-  /** 그림이나 글꼴이 가진 목록도 쪽처럼 쓰는 것만 옮긴다. */
+  /** 그림이나 글꼴이 가진 목록도 페이지처럼 쓰는 것만 옮긴다. */
   private entry(owner: PDFDict | PDFStream, key: PDFName, value: PDFObject): PDFObject {
     if (key === N('Resources')) {
       const resources = this.from.lookup(value);

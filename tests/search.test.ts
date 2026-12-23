@@ -60,7 +60,7 @@ test('조문이 없으면 번호 제목으로 목차를 만든다', () => {
   ]);
 });
 
-test('색인에서 쪽을 추릴 글: 조문은 제목 꼴도 함께 준다', () => {
+test('색인에서 페이지를 추릴 글: 조문은 제목 꼴도 함께 준다', () => {
   assert.deepEqual(indexTerms('조회 공시'), { wanted: '조회공시', first: '' });
   assert.deepEqual(indexTerms('제15조의2'), { wanted: '15조의2', first: '제15조의2(' });
 });

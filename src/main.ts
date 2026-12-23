@@ -125,7 +125,7 @@ function askPassword(name: string, retry: boolean, cancel: () => void): Promise<
   });
 }
 
-/** 표시 제한. 해당 쪽이 있으면 누를 때마다 다음 쪽으로 간다. */
+/** 표시 제한. 해당 페이지가 있으면 누를 때마다 다음 페이지로 간다. */
 function limitItem(limit: Limit): HTMLElement {
   const { text, detail = '', pages } = limit;
   if (!pages) return element('span', { title: detail }, text);
@@ -140,10 +140,10 @@ function limitItem(limit: Limit): HTMLElement {
   );
 }
 
-/** 보던 쪽과 확대율을 되살리고, 바뀌면 잠시 뒤 저장한다. */
+/** 보던 페이지와 확대율을 되살리고, 바뀌면 잠시 뒤 저장한다. */
 class ViewMemory {
   private timer: number | undefined;
-  /** 아직 불러오지 않아 기다리는 쪽 */
+  /** 아직 불러오지 않아 기다리는 페이지 */
   private waiting: number | undefined;
   private view: PageView;
   private side: Side;
@@ -167,7 +167,7 @@ class ViewMemory {
     if (saved.page > 0) this.waiting = saved.page;
   }
 
-  /** 기다리는 쪽이 준비됐으면 간다. 그사이 사용자가 직접 움직였으면 그대로 둔다. */
+  /** 기다리는 페이지가 준비됐으면 간다. 그사이 사용자가 직접 움직였으면 그대로 둔다. */
   arrive(complete: boolean): void {
     if (this.waiting === undefined) return;
     if (this.view.current === 0) {
@@ -178,7 +178,7 @@ class ViewMemory {
   }
 
   get notice(): string {
-    return this.waiting === undefined ? '' : `지난번에 본 ${this.waiting + 1}쪽을 불러오는 중`;
+    return this.waiting === undefined ? '' : `지난번에 본 ${this.waiting + 1}페이지를 불러오는 중`;
   }
 
   changed(): void {
@@ -207,9 +207,9 @@ photo.onChange = () => {
   const parts: Node[] = [element('span', {}, photoInfo && `${width} × ${height} · ${photoInfo}`)];
   if (photo.pages > 1) {
     parts.push(
-      button('이전 쪽', () => void photo.goToPage(photo.page - 1), { className: 'limit calm', disabled: photo.page === 0 }),
-      element('span', {}, `${photo.page + 1} / ${photo.pages}쪽`),
-      button('다음 쪽', () => void photo.goToPage(photo.page + 1), { className: 'limit calm', disabled: photo.page === photo.pages - 1 }),
+      button('이전 페이지', () => void photo.goToPage(photo.page - 1), { className: 'limit calm', disabled: photo.page === 0 }),
+      element('span', {}, `${photo.page + 1} / ${photo.pages}페이지`),
+      button('다음 페이지', () => void photo.goToPage(photo.page + 1), { className: 'limit calm', disabled: photo.page === photo.pages - 1 }),
     );
   }
   status.replaceChildren(...parts);
@@ -488,9 +488,9 @@ interface Opened {
   /** 노트를 따로 저장하는 문서들. 묶음이 아니면 하나이다. */
   books: readonly Notebook[];
   content: Shown;
-  /** 열기 시작한 때. 첫 쪽이 나올 때까지 걸린 시간을 알려 준다. */
+  /** 열기 시작한 때. 첫 페이지가 나올 때까지 걸린 시간을 알려 준다. */
   started?: number;
-  /** 모든 쪽이 정해졌을 때 */
+  /** 모든 페이지가 정해졌을 때 */
   onLoaded?(): void;
 }
 
@@ -561,7 +561,7 @@ function showDocument(engine: Engine, { name, words, saved, notes: notebook, boo
     };
   }
   current.onFirstDraw = () => {
-    if (started !== undefined) firstPage = `첫 쪽 ${((performance.now() - started) / 1000).toFixed(1)}초`;
+    if (started !== undefined) firstPage = `첫 페이지 ${((performance.now() - started) / 1000).toFixed(1)}초`;
     report();
   };
   engine.onProgress = report;

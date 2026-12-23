@@ -27,11 +27,11 @@ export interface Section {
   height: number;
   margin: Sides & { header: number; footer: number; gutter: number };
   columns: { count: number; gap: number; line: boolean };
-  /** 앞 구역과 같은 쪽에서 이어진다. */
+  /** 앞 구역과 같은 페이지에서 이어진다. */
   joined: boolean;
-  /** 쪽 번호를 새로 시작할 때의 번호 */
+  /** 페이지 번호를 새로 시작할 때의 번호 */
   startPage?: number;
-  /** even 이 있으면 홀짝 쪽이 다르고, first 가 있으면 첫 쪽이 다르다. */
+  /** even 이 있으면 홀짝 페이지가 다르고, first 가 있으면 첫 페이지가 다르다. */
   header: Running;
   footer: Running;
   border?: Borders;
@@ -146,7 +146,7 @@ export interface Table {
   columns: number[];
   rows: Row[];
   margin: Sides;
-  /** 행이 쪽을 넘어 나뉘지 않는다. */
+  /** 행이 페이지를 넘어 나뉘지 않는다. */
   whole?: boolean;
 }
 

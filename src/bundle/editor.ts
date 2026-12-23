@@ -17,7 +17,7 @@ export interface Draft {
 
 export type Use = 'view' | 'show' | 'pdf';
 
-/** 문서 묶음을 만들고 고치는 화면. 파일을 끌어 순서를 바꾸고, 발표를 시작할 쪽을 정한다. */
+/** 문서 묶음을 만들고 고치는 화면. 파일을 끌어 순서를 바꾸고, 발표를 시작할 페이지를 정한다. */
 export class BundleEditor {
   onClose?: () => void;
   onUse?: (use: Use) => void;
@@ -53,8 +53,8 @@ export class BundleEditor {
     this.panel.append(
       element('h2', {}, '문서 묶음'),
       note('담은 순서대로 한 문서처럼 이어서 보고, 찾고, 발표합니다.'),
-      heading('순서와 시작 쪽'),
-      note('끌어서 순서를 바꿉니다. 시작 쪽을 정하면 발표할 때 그 앞쪽은 건너뜁니다.'),
+      heading('순서와 시작 페이지'),
+      note('끌어서 순서를 바꿉니다. 시작 페이지를 정하면 발표할 때 그 앞쪽은 건너뜁니다.'),
       heading('노트'),
       note('노트는 문서마다 저장합니다. 문서를 따로 열어도 같은 노트가 나옵니다.'),
       heading('저장'),
@@ -198,7 +198,7 @@ export class BundleEditor {
     const { file, missing } = item;
     const drop = button('', () => this.drop(item), { className: 'card-tool', ariaLabel: `${file.name} 빼기`, title: '묶음에서 빼기' });
     drop.dataset.icon = 'erase';
-    const start = element('input', { type: 'text', inputMode: 'numeric', value: String(item.start + 1), ariaLabel: `${file.name} 발표 시작 쪽`, className: 'card-tool' });
+    const start = element('input', { type: 'text', inputMode: 'numeric', value: String(item.start + 1), ariaLabel: `${file.name} 발표 시작 페이지`, className: 'card-tool' });
     start.onchange = () => {
       const page = Math.min(9999, Math.max(1, Number.parseInt(start.value, 10) || 1));
       start.value = String(page);
@@ -212,7 +212,7 @@ export class BundleEditor {
       element('span', { className: 'bundle-order' }),
       fileIcon(file.name),
       element('div', { className: 'card-label' }, element('b', {}, file.name), element('small', { className: missing ? 'failed' : '' }, missing ? '파일을 찾을 수 없음' : file.folder)),
-      ...(isPhoto(file.name) ? [] : [element('label', { className: 'card-tool bundle-start' }, '발표 시작 쪽', start)]),
+      ...(isPhoto(file.name) ? [] : [element('label', { className: 'card-tool bundle-start' }, '발표 시작 페이지', start)]),
       element('div', { className: 'card-tools' }, drop),
     );
     card.onkeydown = (event) => {

@@ -34,7 +34,7 @@ async function seen(data: Uint8Array, number: number) {
   });
 }
 
-test('한글과 한자를 적고, 쪽을 돌리면 얹은 글도 함께 돌아간다', async () => {
+test('한글과 한자를 적고, 페이지를 돌리면 얹은 글도 함께 돌아간다', async () => {
   const doc = await PDFDocument.create();
   for (const turn of [0, 90, 180, 270]) doc.addPage([400, 600]).setRotation(degrees(turn));
   const text = '검토 金善厚\n둘째 줄';
@@ -44,7 +44,7 @@ test('한글과 한자를 적고, 쪽을 돌리면 얹은 글도 함께 돌아�
     assert.deepEqual([first.text, second.text], text.split('\n'));
     assert.ok(Math.abs(first.x - 0.1) < 0.001 && first.y > 0.2 && first.y < 0.23 && second.y > first.y && first.turn === 0, JSON.stringify(first));
   }
-  // 얹은 뒤 오른쪽으로 한 번 돌린 쪽
+  // 얹은 뒤 오른쪽으로 한 번 돌린 페이지
   const rotated = await seen(await run(doc, { marks: [[mark({ text, away: 1 })], [], [], []] }, [1]), 1);
   const spot = turned({ x: 0.1, y: 0.2, w: 0, h: 0 }, 1);
   assert.equal(rotated[0].turn, 1);
@@ -64,7 +64,7 @@ test('형광펜과 메모는 다른 프로그램도 읽는 표시로 넣는다',
   const annots = await (await (await open(data)).getPage(1)).getAnnotations();
   assert.deepEqual(annots.map(({ subtype }) => subtype), ['Highlight', 'Text']);
   assert.equal(annots[1].contentsObj.str, '확인 바람');
-  // 600×400 으로 보이는 쪽의 (60, 80)에서 180×20
+  // 600×400 으로 보이는 페이지의 (60, 80)에서 180×20
   assert.deepEqual(annots[0].rect.map(Math.round), [80, 60, 100, 240]);
   assert.ok(annots.every(({ hasAppearance }) => hasAppearance));
 });
@@ -183,7 +183,7 @@ test('목록 칸은 고른 항목이 보이게 그린다', async () => {
   }
 });
 
-test('돌아간 쪽에서도 양식 칸의 자리를 찾는다', async () => {
+test('돌아간 페이지에서도 양식 칸의 자리를 찾는다', async () => {
   const doc = await formDoc();
   doc.getPage(0).setRotation(degrees(90));
   const pdf = await open(await doc.save({ updateFieldAppearances: false }));
@@ -215,7 +215,7 @@ function insides(doc: PDFDocument): string {
   }).join('\n');
 }
 
-test('가린 쪽의 글, 양식 값, 책갈피, 제목은 새 파일 어디에도 없다', async () => {
+test('가린 페이지의 글, 양식 값, 책갈피, 제목은 새 파일 어디에도 없다', async () => {
   const doc = await PDFDocument.create();
   const helvetica = await doc.embedFont(StandardFonts.Helvetica);
   doc.setTitle('SECRET title');

@@ -5,7 +5,7 @@ import { button, element } from '../dom.ts';
 import type { Stamp } from './finish.ts';
 import type { Level } from './shrink.ts';
 
-/** 쪽을 꾸미는 도구. 하는 차례대로 적는다. */
+/** 페이지를 꾸미는 도구. 하는 차례대로 적는다. */
 export type Decor = 'compress' | 'trim' | 'mark' | 'number';
 export const DECORS: Decor[] = ['compress', 'trim', 'mark', 'number'];
 
@@ -52,7 +52,7 @@ export function decorPanel(decor: Decor, o: DecorOptions, changed: () => void, r
       return [
         pills('방법', [['흰 여백 자동', 'auto'], ['직접 적기', 'sides']] as const, trim.by, (value) => ((trim.by = value), redraw())),
         ...(trim.by === 'auto'
-          ? [pills('남길 여백', [['남기지 않음', 0], ['5mm 남김', 5], ['10mm 남김', 10]] as const, trim.keep, (value) => ((trim.keep = value), redraw())), note('쪽마다 글과 그림이 있는 곳을 찾아 자릅니다.')]
+          ? [pills('남길 여백', [['남기지 않음', 0], ['5mm 남김', 5], ['10mm 남김', 10]] as const, trim.keep, (value) => ((trim.keep = value), redraw())), note('페이지마다 글과 그림이 있는 곳을 찾아 자릅니다.')]
           : [side('위', 'top'), side('아래', 'bottom'), side('왼쪽', 'left'), side('오른쪽', 'right')]),
         note('자른 곳은 보이지 않을 뿐 파일에는 남습니다. 숨길 내용이 있으면 이 도구를 쓰지 마세요.'),
       ];
@@ -82,10 +82,10 @@ export function decorPanel(decor: Decor, o: DecorOptions, changed: () => void, r
         pills('모양', FORMS, number.form, (value) => ((number.form = value), redraw())),
         pills('글자 크기', [['작게', 9], ['보통', 11], ['크게', 14]] as const, number.size, (value) => ((number.size = value), redraw())),
         textField('첫 번호', number.start, (value) => ((number.start = digits(value, 5)), changed(), number.start)),
-        check('첫 쪽에는 적지 않기', number.skip, (value) => ((number.skip = value), changed())),
+        check('첫 페이지에는 적지 않기', number.skip, (value) => ((number.skip = value), changed())),
         heading('자리'),
         places(number.place, (place) => ((number.place = place), redraw()), [0, 1, 2, 6, 7, 8]),
-        note('이미 적힌 쪽 번호는 지우지 않습니다.'),
+        note('이미 적힌 페이지 번호는 지우지 않습니다.'),
       ];
     case 'compress':
       return [
@@ -96,7 +96,7 @@ export function decorPanel(decor: Decor, o: DecorOptions, changed: () => void, r
   }
 }
 
-/** 쪽마다 적을 번호 */
+/** 페이지마다 적을 번호 */
 export function numbersFor({ form, start, skip }: DecorOptions['number'], count: number): string[] {
   const first = Number(start);
   return Array.from({ length: count }, (_, i) => {
@@ -149,7 +149,7 @@ export async function markImage({ text, image, size, color, opacity, tilt, place
   pen.rotate(-turn);
   pen.translate(-source.width / 2, -source.height / 2);
   source.draw(pen);
-  // 글은 글자 높이를, 그림은 그림 높이를 고른 크기에 맞춘다. 쪽보다 커지지는 않는다.
+  // 글은 글자 높이를, 그림은 그림 높이를 고른 크기에 맞춘다. 페이지보다 커지지는 않는다.
   const unit = size / 100 / (image ? source.height : source.height / 1.3);
   const scale = Math.min(unit, 0.95 / canvas.width, 0.95 / canvas.height);
   return { canvas, width: canvas.width * scale, height: canvas.height * scale, opacity: opacity / 100, place };
@@ -192,7 +192,7 @@ export async function trimFor(doc: PDFDocumentProxy, index: number, turns: numbe
   return { x: x1, y: y1, w: Math.max(LEAST, Math.min(1, x2) - x1), h: Math.max(LEAST, Math.min(1, y2) - y1) };
 }
 
-/** 흰 바탕이 아닌 곳을 모두 담는 네모. 빈 쪽이면 undefined */
+/** 흰 바탕이 아닌 곳을 모두 담는 네모. 빈 페이지면 undefined */
 export function inkIn({ data, width, height }: Pick<ImageData, 'data' | 'width' | 'height'>): Rect | undefined {
   let [left, top, right, bottom] = [width, height, -1, -1];
   for (let y = 0, at = 0; y < height; y++) {

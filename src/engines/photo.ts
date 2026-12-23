@@ -8,7 +8,7 @@ import type { Engine, PageSize } from './types.ts';
 const NO_TEXT = { text: '', boxes: () => [] };
 const broken = () => new DocumentError('사진을 열 수 없습니다', '파일이 손상됐거나 아직 지원하지 않는 방식으로 만들어졌습니다.');
 
-/** 사진 한 장을 한 쪽짜리 문서로 다룬다. 여러 쪽이 든 TIFF 는 여러 쪽이 된다. */
+/** 사진 한 장을 한 페이지짜리 문서로 다룬다. 여러 페이지가 든 TIFF 는 여러 페이지가 된다. */
 export async function openPhoto(data: ArrayBuffer, kind: ImageKind): Promise<Engine> {
   const { pages, render, close } = kind === 'tiff' ? await fromTiff(data) : await fromPicture(new Blob([data], { type: MIME[kind] }));
   return { pages, complete: true, limits: [], render, text: async () => NO_TEXT, outline: async () => [], close };

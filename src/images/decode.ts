@@ -5,7 +5,7 @@ export interface Source {
   source: Blob | ImageBitmap;
   /** 원본 형식 */
   from: string;
-  /** 여러 쪽인 TIFF 에서 쓸 쪽. 0부터 */
+  /** 여러 페이지인 TIFF 에서 쓸 페이지. 0부터 */
   page?: number;
 }
 

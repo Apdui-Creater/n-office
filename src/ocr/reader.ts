@@ -4,7 +4,7 @@ import { findRules, type Stroke } from './rules.ts';
 import { inkOutside, isBlank, LINE, widthOf, type Found, type Spot } from './read.ts';
 import type { OcrJob, OcrReply } from './ocr.worker.ts';
 
-/** 읽어 낸 글줄. 단위는 그림의 점이고, 기운 쪽을 바로 세운 뒤의 자리다. */
+/** 읽어 낸 글줄. 단위는 그림의 점이고, 기운 페이지를 바로 세운 뒤의 자리다. */
 export interface Text extends Spot {
   text: string;
 }
@@ -20,7 +20,7 @@ export interface Page {
   texts: Text[];
   missed: Missed[];
   rules: Stroke[];
-  /** 글줄은 많은데 거의 읽지 못했다. 눕거나 뒤집힌 쪽일 때가 많다. */
+  /** 글줄은 많은데 거의 읽지 못했다. 눕거나 뒤집힌 페이지일 때가 많다. */
   poor: boolean;
   /** 글과 선을 빼면 거의 빈 종이인지. 사진이나 그림이 있으면 아니다. */
   bare: boolean;
@@ -32,7 +32,7 @@ export interface Page {
 const SIDE = 1600;
 const TILTED = 0.004;
 
-/** 스캔한 쪽을 읽는다. */
+/** 스캔한 페이지를 읽는다. */
 export class Reader {
   private readonly pool: Pool<OcrJob, OcrReply>;
 

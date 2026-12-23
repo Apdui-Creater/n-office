@@ -1,7 +1,7 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { Rect } from '../images/edit.ts';
 
-/** 양식 칸 하나. 자리는 보이는 쪽에 대한 비율이다. */
+/** 양식 칸 하나. 자리는 보이는 페이지에 대한 비율이다. */
 export interface Field {
   name: string;
   kind: 'line' | 'lines' | 'check' | 'radio' | 'choice';
@@ -94,13 +94,13 @@ function kindOf({ subtype, fieldType, multiLine, checkBox, radioButton }: Widget
   return radioButton ? 'radio' : undefined;
 }
 
-/** 채울 수 있는 칸이 있는 쪽. 0부터 */
+/** 채울 수 있는 칸이 있는 페이지. 0부터 */
 export async function formPages(doc: PDFDocumentProxy): Promise<Set<number>> {
   const all = [...((await doc.getFieldObjects())?.values() ?? [])].flat() as { type?: string; page?: number }[];
   return new Set(all.filter(({ type, page }) => page !== undefined && page >= 0 && ['text', 'checkbox', 'radiobutton', 'combobox', 'listbox'].includes(type ?? '')).map(({ page }) => page!));
 }
 
-/** 쪽에 가로로 놓인 글줄 조각의 자리 */
+/** 페이지에 가로로 놓인 글줄 조각의 자리 */
 export async function linesOf(leaf: Leaf): Promise<Rect[]> {
   const { page, viewport } = await viewOf(leaf);
   const { items } = await page.getTextContent();

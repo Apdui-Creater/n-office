@@ -414,13 +414,13 @@ fn suffix(tool: &str) -> Option<&'static str> {
         "hide" => "가림",
         "merge" => "합치기",
         "arrange" => "정리",
-        "pick" => "고른쪽",
+        "pick" => "고른페이지",
         "album" => "사진모음",
         "split" => "나눔",
         "image" => "그림",
         "pad" => "여백",
         "join" => "이어붙임",
-        "number" => "쪽번호",
+        "number" => "페이지번호",
         "trim" => "여백자르기",
         "cut" => "배경제거",
         "grow" => "확대",
@@ -486,12 +486,12 @@ fn write_new(folder: &Path, stem: &str, extension: &str, data: &[u8]) -> io::Res
     unreachable!()
 }
 
-/// 나눈 PDF 의 이름에 붙일 쪽 번호
+/// 나눈 PDF 의 이름에 붙일 페이지 번호
 fn pages(from: usize, to: usize) -> String {
-    if from == to { format!("{from}쪽") } else { format!("{from}-{to}쪽") }
+    if from == to { format!("{from}페이지") } else { format!("{from}-{to}페이지") }
 }
 
-/// 본문은 새 파일의 내용, 머리글은 `id`, `tool`, `kind` 이다. 나눈 PDF 에는 `from` 과 `to`, 여러 쪽인 사진에는 `page` 도 있다. 저장한 파일의 이름을 돌려준다.
+/// 본문은 새 파일의 내용, 머리글은 `id`, `tool`, `kind` 이다. 나눈 PDF 에는 `from` 과 `to`, 여러 페이지인 사진에는 `page` 도 있다. 저장한 파일의 이름을 돌려준다.
 #[tauri::command(async)]
 pub fn save_image(window: WebviewWindow, benches: State<Benches>, request: Request) -> Result<String, String> {
     let InvokeBody::Raw(data) = request.body() else { return Err("내용이 없음".into()) };
@@ -681,7 +681,7 @@ mod tests {
         let found = files_from(&[folder.clone(), folder.join("1.jpg")], Kind::Pdf);
         assert_eq!(found.iter().map(|path| name(path)).collect::<Vec<_>>(), ["1.jpg", "2.PDF", "10.pdf", "글.hwp", "1.jpg"]);
         assert_eq!((stem(Path::new("a/글.hwp"), ""), stem(Path::new("a/글.hwp"), "정리")), ("글".to_owned(), "글_정리".to_owned()));
-        assert_eq!((pages(3, 3), pages(1, 12)), ("3쪽".to_owned(), "1-12쪽".to_owned()));
+        assert_eq!((pages(3, 3), pages(1, 12)), ("3페이지".to_owned(), "1-12페이지".to_owned()));
     }
 
     #[test]

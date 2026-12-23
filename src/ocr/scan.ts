@@ -13,29 +13,29 @@ export interface Reading {
   size: number;
 }
 
-/** 한 쪽에서 읽은 것. 기운 쪽은 바로 세운 뒤의 자리다. */
+/** 한 페이지에서 읽은 것. 기운 페이지는 바로 세운 뒤의 자리다. */
 export interface Layer {
   readings: Reading[];
   /** 읽지 못한 자리. 단위는 pt 다. */
   missed: Missed[];
   rules: Stroke[];
-  /** 거의 읽지 못해 버린 쪽. 눕거나 뒤집힌 쪽일 때가 많다. */
+  /** 거의 읽지 못해 버린 페이지. 눕거나 뒤집힌 페이지일 때가 많다. */
   poor: boolean;
   /** 글 말고는 거의 빈 종이인지 */
   bare: boolean;
-  /** 쪽 가운데를 중심으로 이만큼 오른쪽으로 돌리면 원래 자리가 된다(라디안) */
+  /** 페이지 가운데를 중심으로 이만큼 오른쪽으로 돌리면 원래 자리가 된다(라디안) */
   tilt: number;
-  /** 읽은 방향에서 본 쪽의 크기 */
+  /** 읽은 방향에서 본 페이지의 크기 */
   width: number;
   height: number;
 }
 
 /** 읽을 때의 선명도. 이보다 높여도 더 잘 읽지는 못한다. */
 const DPI = 200;
-/** 이보다 글자가 많으면 이미 글이 있는 쪽이다. */
+/** 이보다 글자가 많으면 이미 글이 있는 페이지다. */
 const FEW = 100;
 
-/** 글은 거의 없고 큰 그림이 있는 쪽인지 */
+/** 글은 거의 없고 큰 그림이 있는 페이지인지 */
 export async function isScan(page: PDFPageProxy): Promise<boolean> {
   const { items } = await page.getTextContent();
   if (items.reduce((sum, item) => sum + ('str' in item ? item.str.replace(/\s/g, '').length : 0), 0) >= FEW) return false;
@@ -56,7 +56,7 @@ export async function isScan(page: PDFPageProxy): Promise<boolean> {
   return area > width * height * 0.3;
 }
 
-/** 스캔한 쪽이면 글자를 읽는다. 이미 글이 있는 쪽이면 비운다. keep 이면 읽지 못한 자리를 그림으로 떠 둔다. */
+/** 스캔한 페이지면 글자를 읽는다. 이미 글이 있는 페이지면 비운다. keep 이면 읽지 못한 자리를 그림으로 떠 둔다. */
 export async function readScan(doc: PDFDocumentProxy, index: number, turns: number, reader: Reader, signal: AbortSignal, keep = false): Promise<Layer | undefined> {
   const page = await doc.getPage(index + 1);
   if (!(await isScan(page))) return undefined;
@@ -65,7 +65,7 @@ export async function readScan(doc: PDFDocumentProxy, index: number, turns: numb
   try {
     const scale = canvas.width / view.width;
     const { texts, missed, rules, tilt, poor, bare } = await reader.read(canvas, scale * 72, keep);
-    // 쪽 번호처럼 이미 글로 적힌 것은 두 번 넣지 않는다.
+    // 페이지 번호처럼 이미 글로 적힌 것은 두 번 넣지 않는다.
     const { items } = await page.getTextContent();
     const known = items.flatMap((item) => {
       if (!('str' in item) || !item.str.trim()) return [];
@@ -120,7 +120,7 @@ export const countMissed = ({ missed }: Layer): number => missed.filter(({ mark 
 
 export function missedNote(pages: { page: number; count: number }[], ending: string): string {
   const total = pages.reduce((sum, { count }) => sum + count, 0);
-  return `${pages.slice(0, 5).map(({ page, count }) => `${page}쪽 ${count}곳`).join(', ')}${pages.length > 5 ? ` 등 모두 ${total}곳` : ''}은 흐려서 읽지 못함. ${ending}`;
+  return `${pages.slice(0, 5).map(({ page, count }) => `${page}페이지 ${count}곳`).join(', ')}${pages.length > 5 ? ` 등 모두 ${total}곳` : ''}은 흐려서 읽지 못함. ${ending}`;
 }
 
-export const poorNote = (pages: number[]): string => `${pages.slice(0, 5).join(', ')}쪽${pages.length > 5 ? ` 등 ${pages.length}쪽` : ''}은 읽지 못함. 눕거나 뒤집혔으면 [쪽 정리]에서 돌린 뒤 다시 하세요`;
+export const poorNote = (pages: number[]): string => `${pages.slice(0, 5).join(', ')}페이지${pages.length > 5 ? ` 등 ${pages.length}페이지` : ''}는 읽지 못함. 눕거나 뒤집혔으면 [페이지 정리]에서 돌린 뒤 다시 하세요`;

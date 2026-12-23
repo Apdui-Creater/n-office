@@ -92,7 +92,7 @@ test('PDF 의 표와 문단을 다시 짠다', async () => {
   const doc = await getDocument({ data: new Uint8Array(readFileSync('tests/fixtures/elements.pdf')), fontExtraProperties: true, verbosity: 0, standardFontDataUrl: 'node_modules/pdfjs-dist/standard_fonts/' }).promise;
   const writing = await layOut(doc.numPages, (i) => readLeaf(doc, i, 0, blind));
   const [table, ...rest] = tables(writing);
-  assert.equal(rest.length, 0, '쪽을 넘어간 표는 하나로 잇는다');
+  assert.equal(rest.length, 0, '페이지를 넘어간 표는 하나로 잇는다');
   assert.equal(table.columns.length, 4);
   assert.deepEqual(textIn([{ ...table, rows: [table.rows[1]] }]), ['2행 1열', '2행 2열', '2행 3열', '2행 4열']);
   const texts = textIn(writing.sections[0].blocks);
@@ -110,7 +110,7 @@ const leaf = (more: Partial<Leaf>): Leaf => ({ width: 595, height: 842, words: [
 const scan = { x: 0, y: 0, w: 595, h: 842, data: new Uint8Array(1), type: 'jpg' };
 const drawings = (blocks: Block[]) => blocks.flatMap((block) => (block.kind === 'para' ? block.inside.filter((each) => each.kind === 'drawing') : []));
 
-test('스캔한 쪽은 읽어 둔 글이 넉넉할 때만 그림을 뺀다', async () => {
+test('스캔한 페이지는 읽어 둔 글이 넉넉할 때만 그림을 뺀다', async () => {
   const few = await layOut(1, async () => leaf({ words: line('대외비 문서', 200, 420), images: [scan] }));
   assert.equal(drawings(few.sections[0].blocks).length, 1);
   assert.ok(textIn(few.sections[0].blocks).includes('대외비 문서'));
@@ -207,7 +207,7 @@ test('세 단이면 두 단을 먼저 읽고 옆 단을 나중에 읽는다', as
   assert.deepEqual(order, [...order].sort((a, b) => a - b));
 });
 
-test('쪽마다 그림 한 장인 PPT 를 만든다', async () => {
+test('페이지마다 그림 한 장인 PPT 를 만든다', async () => {
   const data = readFileSync('tests/fixtures/elements.pdf').buffer as ArrayBuffer;
   const slide = (width: number, height: number) => ({ data, width, height });
   const zip = await opened(await writeSlides([slide(595, 842), slide(842, 595)]));
@@ -215,7 +215,7 @@ test('쪽마다 그림 한 장인 PPT 를 만든다', async () => {
   const [{ attrs: size }] = all(deck, 'sldSz');
   assert.deepEqual([Number(size.cx), Number(size.cy)], [595 * 12700, 842 * 12700]);
   assert.equal(all(deck, 'sldId').length, 2);
-  // 크기가 다른 쪽은 모양을 지켜 가운데에 놓는다.
+  // 크기가 다른 페이지는 모양을 지켜 가운데에 놓는다.
   const wide = parse(await zip.file('ppt/slides/slide2.xml')!.async('string'));
   const picture = all(wide, 'pic')[0];
   const [ext] = all(picture, 'ext').filter(({ attrs }) => attrs.cx);

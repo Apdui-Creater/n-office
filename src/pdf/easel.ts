@@ -7,7 +7,7 @@ import { LINE, MEMO, type Mark, type MarkKind } from './marks.ts';
 import { fieldsOf, linesOf, snap, type Field } from './sheet.ts';
 import { drawSheet, Thumbs } from './thumbs.ts';
 
-/** 크게 펼쳐 놓은 쪽 하나 */
+/** 크게 펼쳐 놓은 페이지 하나 */
 export interface Sheet {
   /** 표시가 가리키는 이름 */
   on: string;
@@ -36,7 +36,7 @@ const SMALLEST = 0.004;
 const SLACK = 4;
 const inside = (value: number, room = 1) => Math.min(Math.max(0, room), Math.max(0, value));
 
-/** 쪽을 크게 늘어놓고 그 위에 표시를 얹거나 양식을 채우는 판 */
+/** 페이지를 크게 늘어놓고 그 위에 표시를 얹거나 양식을 채우는 판 */
 export class Easel {
   readonly box = element('div', { className: 'sheets' });
   pen: Pen = { kind: 'light', color: '#ffe14d', size: 12 };
@@ -56,7 +56,7 @@ export class Easel {
     this.box.onpointerdown = (event) => this.press(event);
   }
 
-  /** 보이는 쪽이 그대로면 보던 자리를 지킨다. */
+  /** 보이는 페이지가 그대로면 보던 자리를 지킨다. */
   show(sheets: Sheet[], zoom: number): void {
     const filling = this.pen.kind === 'fill';
     this.box.dataset.pen = this.pen.kind;
@@ -323,7 +323,7 @@ export class Easel {
     if (kind === 'image') {
       if (!image) return;
       const { width: w, height: h } = await createImageBitmap(image);
-      // 처음에는 쪽 너비의 4분의 1쯤으로 놓고, 누른 자리가 가운데가 되게 한다.
+      // 처음에는 페이지 너비의 4분의 1쯤으로 놓고, 누른 자리가 가운데가 되게 한다.
       const scale = Math.min((width * 0.25) / w, (height * 0.25) / h);
       const own = { w: (w * scale) / width, h: (h * scale) / height };
       put({ x: inside(from.x - own.w / 2, 1 - own.w), y: inside(from.y - own.h / 2, 1 - own.h), ...own }).focus();

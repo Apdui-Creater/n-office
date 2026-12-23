@@ -6,11 +6,11 @@ export type Cover = 'black' | 'white' | null;
 /** 발표에서 지금 보여 주는 자리 */
 export interface Position {
   page: number;
-  /** 폭 맞춤일 때 쪽 안에서 몇 번째 화면인가(0부터) */
+  /** 폭 맞춤일 때 페이지 안에서 몇 번째 화면인가(0부터) */
   stop: number;
   fit: ShowFit;
   cover: Cover;
-  /** 마지막 쪽을 넘겨 끝 화면을 보여 주는 중 */
+  /** 마지막 페이지를 넘겨 끝 화면을 보여 주는 중 */
   ended: boolean;
 }
 
@@ -22,7 +22,7 @@ export interface Size {
 /** 화면 단위로 내려갈 때, 이어 읽기 쉽게 조금 겹친다. */
 const OVERLAP = 0.1;
 
-/** 화면마다 쪽의 어디가 화면 맨 위에 오는지. 쪽 높이를 1로 본다. */
+/** 화면마다 페이지의 어디가 화면 맨 위에 오는지. 페이지 높이를 1로 본다. */
 export function stopsOf(page: PageSize, screen: Size, fit: ShowFit): number[] {
   const visible = ((screen.height / screen.width) * page.width) / page.height;
   if (fit === 'page' || !(visible < 0.999)) return [0];
@@ -32,20 +32,20 @@ export function stopsOf(page: PageSize, screen: Size, fit: ShowFit): number[] {
 
 type Pages = Pick<Engine, 'pages' | 'complete' | 'hidden'>;
 
-/** 숨긴 쪽을 건너뛴 앞이나 뒤 쪽 */
+/** 숨긴 페이지를 건너뛴 앞이나 뒤 페이지 */
 export function beside({ pages, hidden }: Pick<Engine, 'pages' | 'hidden'>, page: number, by: 1 | -1): number | undefined {
   page += by;
   while (hidden?.has(page)) page += by;
   return page >= 0 && page < pages.length ? page : undefined;
 }
 
-/** 발표를 처음부터 할 때의 쪽. 모두 숨겼으면 맨 앞이다. */
+/** 발표를 처음부터 할 때의 페이지. 모두 숨겼으면 맨 앞이다. */
 export const firstPage = (engine: Pick<Engine, 'pages' | 'hidden'>): number => beside(engine, -1, 1) ?? 0;
 
 /** 발표의 자리를 옮기는 규칙 */
 export class Deck {
   position: Position;
-  /** 청중 화면의 크기. 폭 맞춤에서 쪽을 나누는 기준이다. */
+  /** 청중 화면의 크기. 폭 맞춤에서 페이지를 나누는 기준이다. */
   screen: Size;
   onChange?: () => void;
   private engine: Pages;
@@ -60,7 +60,7 @@ export class Deck {
     return this.stopsAt(this.position.page);
   }
 
-  /** 넘기면 나올 쪽. 마지막이면 undefined */
+  /** 넘기면 나올 페이지. 마지막이면 undefined */
   get nextPage(): number | undefined {
     return beside(this.engine, this.position.page, 1);
   }

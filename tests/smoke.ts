@@ -18,7 +18,7 @@ const EXPECTED: Record<string, number> = {
   'elements.pdf': 6,
 };
 
-/** 묶음에 담을 파일과 발표를 시작할 쪽(0부터) */
+/** 묶음에 담을 파일과 발표를 시작할 페이지(0부터) */
 const BUNDLE: Record<string, { from: string; start: number }> = {
   '한글.hwp': { from: 'elements.hwp', start: 0 },
   '발표.pptx': { from: 'elements.pptx', start: 1 },
@@ -137,7 +137,7 @@ const pretendTwoScreens = (target: Target) =>
      })()`,
   );
 
-/** 노트를 쓰고, 발표자 화면과 청중 화면을 띄워 한 쪽 넘긴 뒤 끝낸다. */
+/** 노트를 쓰고, 발표자 화면과 청중 화면을 띄워 한 페이지 넘긴 뒤 끝낸다. */
 async function present(): Promise<void> {
   const main = await windowOf('elements.pptx ');
   await evaluate(
@@ -159,7 +159,7 @@ async function present(): Promise<void> {
   const audience = await windowOf('N-Vkit 청중 화면');
   const shown = () =>
     evaluate<string>(audience, `[...document.querySelectorAll('.sheet')].filter((s) => s.style.visibility === 'visible').map((s) => s.textContent).join()`);
-  await until('청중 화면 첫 쪽', async () => (await shown()).includes('발표 자료 시험') || undefined);
+  await until('청중 화면 첫 페이지', async () => (await shown()).includes('발표 자료 시험') || undefined);
   await shoot(audience, 'show-audience');
   await shoot(main, 'show-presenter');
   const full = await evaluate<boolean>(main, 'innerWidth === screen.width && document.documentElement.clientWidth === innerWidth && document.documentElement.clientHeight === screen.height');
@@ -167,15 +167,15 @@ async function present(): Promise<void> {
   check((await evaluate<string>(main, `document.querySelector('.presenter textarea').value`)) === NOTE, '발표자 화면의 노트');
   // 청중 화면에서 누른 키도 발표를 넘겨야 한다.
   await evaluate(audience, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', code: 'PageDown' }))`);
-  await until('청중 화면 둘째 쪽', async () => (await shown()).includes('표와 차트') || undefined);
+  await until('청중 화면 둘째 페이지', async () => (await shown()).includes('표와 차트') || undefined);
   await press(main, '발표 끝내기');
   await until('청중 화면 닫힘', async () => ((await targets()).some((t) => t.title.includes('청중')) ? undefined : true));
   await sleep(1000);
   check((await evaluate<number>(main, 'innerWidth')) === width, '끝낸 뒤 원래 창 크기');
-  check((await evaluate<string>(main, `document.getElementById('page').value`)) === '2', '끝낸 뒤 발표하던 쪽');
+  check((await evaluate<string>(main, `document.getElementById('page').value`)) === '2', '끝낸 뒤 발표하던 페이지');
 }
 
-/** 마우스로 사진이나 쪽 위에 네모를 그린다. */
+/** 마우스로 사진이나 페이지 위에 네모를 그린다. */
 async function drawArea(target: Target, board = '.areas'): Promise<void> {
   const box = await until('가릴 곳을 그릴 판', () =>
     evaluate<{ x: number; y: number; width: number; height: number } | undefined>(target, `document.querySelector('${board}')?.getBoundingClientRect().toJSON()`),
@@ -194,19 +194,19 @@ async function textOf(file: string): Promise<string[]> {
   return texts;
 }
 
-/** 열어 둔 PDF 에서 쪽을 지우고 돌려 저장하고, 두 파일로 나눈다. */
+/** 열어 둔 PDF 에서 페이지를 지우고 돌려 저장하고, 두 파일로 나눈다. */
 async function pdfTools(): Promise<void> {
   const folder = mkdtempSync(join(tmpdir(), 'pdf-'));
   const original = readFileSync('tests/fixtures/elements.pdf');
-  const file = join(folder, '쪽 시험.pdf');
+  const file = join(folder, '페이지 시험.pdf');
   writeFileSync(file, original);
   run([file]);
-  const target = await windowOf('쪽 시험.pdf');
+  const target = await windowOf('페이지 시험.pdf');
   await until('PDF 열기', async () => (await evaluate<string>(target, 'document.body.dataset.state')) === 'complete' || undefined);
   await evaluate(target, `document.getElementById('page').value = '3'; document.getElementById('page').dispatchEvent(new Event('change')); document.getElementById('pdf-edit').click()`);
   const cards = `[...document.querySelectorAll('.cards:not([hidden]) .card')]`;
-  // 그림은 보이는 쪽만 그리므로, 작은 창에서도 보이는 첫 쪽만 기다린다.
-  await until('쪽 그림', async () => (await evaluate<boolean>(target, `${cards}.length === 6 && !!${cards}[0].querySelector('canvas')`)) || undefined);
+  // 그림은 보이는 페이지만 그리므로, 작은 창에서도 보이는 첫 페이지만 기다린다.
+  await until('페이지 그림', async () => (await evaluate<boolean>(target, `${cards}.length === 6 && !!${cards}[0].querySelector('canvas')`)) || undefined);
   check((await evaluate<number>(target, `document.getElementById('notes').offsetWidth`)) === 0, 'PDF 도구에서는 노트 칸을 감춤');
   const save = async (made: string[]) => {
     await evaluate(target, `document.querySelector('#pdf-tools .tool-save').click()`);
@@ -216,18 +216,18 @@ async function pdfTools(): Promise<void> {
   await evaluate(target, `${cards}[1].click(); window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete' })); ${cards}[0].click()`);
   await press(target, '오른쪽으로 돌리기');
   await shoot(target, 'pdf-tools');
-  const [arranged] = await save(['쪽 시험_정리.pdf']);
-  check(arranged.join() === '90,0,0,0,0', 'PDF 쪽을 지우고 돌려 저장', arranged);
+  const [arranged] = await save(['페이지 시험_정리.pdf']);
+  check(arranged.join() === '90,0,0,0,0', 'PDF 페이지를 지우고 돌려 저장', arranged);
   await press(target, '나누기');
-  await press(target, '몇 쪽씩');
+  await press(target, '몇 페이지씩');
   await evaluate(target, `const size = document.querySelector('#pdf-tools .tool-options input'); size.value = '3'; size.dispatchEvent(new Event('input'))`);
-  const split = await save(['쪽 시험_1-3쪽.pdf', '쪽 시험_4-5쪽.pdf']);
+  const split = await save(['페이지 시험_1-3페이지.pdf', '페이지 시험_4-5페이지.pdf']);
   check(split.map((pages) => pages.length).join() === '3,2', 'PDF 나누기', split);
   await press(target, '그림으로 저장');
   await evaluate(target, `document.querySelector('#pdf-tools .tool-result').textContent = ''; document.querySelector('#pdf-tools .tool-save').click()`);
   await until('그림 저장', async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-result').textContent`)).includes('저장했습니다') || undefined);
   const pictures = readdirSync(folder).filter((name) => name.endsWith('.jpg'));
-  check(pictures.length === 5 && pictures.every((name) => readFileSync(join(folder, name)).length > 5000), 'PDF 쪽을 그림으로', pictures);
+  check(pictures.length === 5 && pictures.every((name) => readFileSync(join(folder, name)).length > 5000), 'PDF 페이지를 그림으로', pictures);
   const decorate = async (tab: string, setUp: string, made: string) => {
     await press(target, tab);
     await evaluate(target, `${setUp}; document.querySelector('#pdf-tools .tool-result').textContent = ''`);
@@ -236,12 +236,12 @@ async function pdfTools(): Promise<void> {
     check(angles.join() === '90,0,0,0,0', 'PDF 꾸미기', made, `${readFileSync(join(folder, made)).length}바이트`);
     return text;
   };
-  const before = await textOf(join(folder, '쪽 시험_정리.pdf'));
-  const numbered = await decorate('쪽 번호', `[...document.querySelectorAll('.tool-options button')].find((b) => b.textContent === '- 1 -').click()`, '쪽 시험_쪽번호.pdf');
-  check(numbered.every((text, i) => text.includes(before[i]) && text.includes(`- ${i + 1} -`)), '쪽 번호를 적고 글은 그대로임');
+  const before = await textOf(join(folder, '페이지 시험_정리.pdf'));
+  const numbered = await decorate('페이지 번호', `[...document.querySelectorAll('.tool-options button')].find((b) => b.textContent === '- 1 -').click()`, '페이지 시험_페이지번호.pdf');
+  check(numbered.every((text, i) => text.includes(before[i]) && text.includes(`- ${i + 1} -`)), '페이지 번호를 적고 글은 그대로임');
   await press(target, '워터마크');
   await evaluate(target, `const mark = document.querySelector('.tool-options input[type=text]'); mark.value = '대외비'; mark.dispatchEvent(new Event('input'))`);
-  const all = await decorate('여러 단계', `for (const n of [1, 2, 3, 4]) document.querySelector('.steps li:nth-child(' + n + ') input').click()`, '쪽 시험_처리.pdf');
+  const all = await decorate('여러 단계', `for (const n of [1, 2, 3, 4]) document.querySelector('.steps li:nth-child(' + n + ') input').click()`, '페이지 시험_처리.pdf');
   check(all.every((text, i) => text.includes(`- ${i + 1} -`)), '여러 단계를 한 번에');
   await shoot(target, 'pdf-steps');
   await evaluate(target, `document.querySelector('.task-save input').value = '메일용'; document.querySelector('.task-save').requestSubmit()`);
@@ -250,7 +250,7 @@ async function pdfTools(): Promise<void> {
   check(readFileSync(file).equals(original), 'PDF 원본은 그대로임');
   await evaluate(target, `document.querySelector('#pdf-tools .tool-back').click()`);
   await sleep(500);
-  check((await evaluate<string>(target, `document.getElementById('page').value`)) === '3', 'PDF 도구를 닫으면 보던 쪽으로 돌아옴');
+  check((await evaluate<string>(target, `document.getElementById('page').value`)) === '3', 'PDF 도구를 닫으면 보던 페이지로 돌아옴');
 }
 
 /** 스캔한 PDF 의 글자를 읽어, 찾을 수 있는 PDF 와 고칠 수 있는 Word 로 만든다. */
@@ -262,7 +262,7 @@ async function readScan(): Promise<void> {
   const target = await windowOf('스캔.pdf');
   await until('스캔 열기', async () => (await evaluate<string>(target, 'document.body.dataset.state')) === 'complete' || undefined);
   await evaluate(target, `document.getElementById('pdf-edit').click()`);
-  await until('스캔 쪽', async () => (await evaluate<boolean>(target, `!!document.querySelector('.cards:not([hidden]) .card canvas')`)) || undefined);
+  await until('스캔 페이지', async () => (await evaluate<boolean>(target, `!!document.querySelector('.cards:not([hidden]) .card canvas')`)) || undefined);
   const save = async (tab: string) => {
     await press(target, tab);
     const began = Date.now();
@@ -279,7 +279,7 @@ async function readScan(): Promise<void> {
   check(word.includes('<w:tbl>') && word.includes('홍길동'), '스캔을 Word로');
 }
 
-/** 쪽 위에 글을 얹고, 한 쪽을 가리고, 암호를 건다. */
+/** 페이지 위에 글을 얹고, 한 페이지를 가리고, 암호를 건다. */
 async function onPages(target: Target, folder: string, before: string[]): Promise<void> {
   const made = async (tab: string, name: string, act: () => Promise<unknown>) => {
     await press(target, tab);
@@ -288,8 +288,8 @@ async function onPages(target: Target, folder: string, before: string[]): Promis
     await until(`${name} 저장`, async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-result').textContent`)).includes('저장했습니다') || undefined);
     return join(folder, name);
   };
-  const drawn = () => until('크게 펼친 쪽', async () => (await evaluate<boolean>(target, `!!document.querySelector('.leaf canvas')`)) || undefined);
-  const written = await made('표시', '쪽 시험_표시.pdf', async () => {
+  const drawn = () => until('크게 펼친 페이지', async () => (await evaluate<boolean>(target, `!!document.querySelector('.leaf canvas')`)) || undefined);
+  const written = await made('표시', '페이지 시험_표시.pdf', async () => {
     await drawn();
     await drawArea(target, '.leaf-page');
     await until('형광펜', async () => (await evaluate<boolean>(target, `!!document.querySelector('.on-sheet')`)) || undefined);
@@ -301,15 +301,15 @@ async function onPages(target: Target, folder: string, before: string[]): Promis
     await evaluate(target, `document.activeElement.blur()`);
     await shoot(target, 'pdf-write');
   });
-  check((await textOf(written))[0].includes('검토함 金'), '쪽 위에 글을 얹음');
-  const hidden = await made('가리기', '쪽 시험_가림.pdf', async () => {
+  check((await textOf(written))[0].includes('검토함 金'), '페이지 위에 글을 얹음');
+  const hidden = await made('가리기', '페이지 시험_가림.pdf', async () => {
     await drawn();
     await drawArea(target, '.leaf-page');
     await shoot(target, 'pdf-hide');
   });
   const left = await textOf(hidden);
-  check(before[0].length > 0 && left[0] === '' && left.slice(1).join() === before.slice(1).join(), '가린 쪽의 글은 새 파일에 남지 않음');
-  const locked = await made('암호', '쪽 시험_암호.pdf', () =>
+  check(before[0].length > 0 && left[0] === '' && left.slice(1).join() === before.slice(1).join(), '가린 페이지의 글은 새 파일에 남지 않음');
+  const locked = await made('암호', '페이지 시험_암호.pdf', () =>
     evaluate(target, `for (const input of document.querySelectorAll('.tool-options input[type=password]')) { input.value = '비밀 1234'; input.dispatchEvent(new Event('input')); }`),
   );
   const open = (password?: string) => getDocument({ data: new Uint8Array(readFileSync(locked)), password }).promise.then(({ numPages }) => numPages, () => 0);
@@ -327,7 +327,7 @@ async function bundle(start: Target, folder: string): Promise<void> {
   await shoot(start, 'bundle');
 
   await press(start, '한 PDF로 묶기');
-  await until('PDF로 바꾸기', async () => (await text('#pdf-tools .tool-caption')) === '20쪽 저장합니다.' || undefined);
+  await until('PDF로 바꾸기', async () => (await text('#pdf-tools .tool-caption')) === '20페이지를 저장합니다.' || undefined);
   await evaluate(start, `document.querySelector('#pdf-tools .tool-save').click()`);
   await saved('묶은 PDF 저장');
   const merged = await textOf(join(folder, '한글_합치기.pdf'));
@@ -391,11 +391,11 @@ async function bundle(start: Target, folder: string): Promise<void> {
   await pretendTwoScreens(start);
   await evaluate(start, `document.getElementById('show-start').click()`);
   await until('발표 시작 창', async () => (await evaluate<boolean>(start, `!!document.querySelector('.screen-map .chosen')`)) || undefined);
-  await press(start, '지금 쪽부터 (5쪽)');
+  await press(start, '지금 페이지부터 (5페이지)');
   const audience = await windowOf('N-Vkit 청중 화면');
   const shown = () => evaluate<string>(audience, `[...document.querySelectorAll('.sheet')].filter((s) => s.style.visibility === 'visible').map((s) => s.textContent || 'canvas').join()`);
   await until('청중 화면의 한글', async () => (await shown()) === 'canvas' || undefined);
-  check((await text('.presenter h3')).includes('발표.pptx 2쪽'), '다음 문서를 시작 쪽부터 미리 보여 줌', await text('.presenter h3'));
+  check((await text('.presenter h3')).includes('발표.pptx 2페이지'), '다음 문서를 시작 페이지부터 미리 보여 줌', await text('.presenter h3'));
   await shoot(start, 'bundle-presenter');
   await evaluate(audience, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageDown', code: 'PageDown' }))`);
   await until('청중 화면의 다음 문서', async () => (await shown()).includes('표와 차트') || undefined);
@@ -434,7 +434,7 @@ async function versus(start: Target): Promise<void> {
   check(found === '신설제2조(정의)|변경제2조(보관) → 제3조(보관)|번호만 바뀜제3조(열람) → 제4조(열람)|번호만 바뀜제4조(보고) → 제5조(보고)|삭제제5조(수수료)|변경부칙 제1조(시행일)', '바뀐 조문을 모두 찾음', found);
   await shoot(start, 'versus');
   await evaluate(start, `document.querySelectorAll('.versus-open')[1].click()`);
-  await until('원본 쪽', async () => (await evaluate<number>(start, `document.querySelectorAll('.versus-pages .mark').length`)) >= 6 || undefined);
+  await until('원본 페이지', async () => (await evaluate<number>(start, `document.querySelectorAll('.versus-pages .mark').length`)) >= 6 || undefined);
   await shoot(start, 'versus-pages');
   await press(start, '닫기');
   await press(start, '대비표 복사');
@@ -640,7 +640,7 @@ try {
   const count = (await targets()).length;
   check(count === files.length, `이미 열린 문서를 다시 열어도 창은 ${count}개`);
 
-  // 보던 쪽은 프로그램을 껐다 켠 뒤에도 남아 있어야 한다.
+  // 보던 페이지는 프로그램을 껐다 켠 뒤에도 남아 있어야 한다.
   await evaluate(
     await windowOf('elements.pdf '),
     `document.getElementById('page').value = '4'; document.getElementById('page').dispatchEvent(new Event('change'))`,
@@ -654,7 +654,7 @@ try {
   const recent = await until('최근 문서', async () => (await evaluate<number>(start, `document.querySelectorAll('#recent li').length`)) || undefined);
   check(recent === files.length, `껐다 켠 뒤 최근 문서 ${recent}개`);
   await shoot(start, 'start');
-  // 색인을 켜면 열었던 문서를 뒤에서 읽고, 모두에서 찾아 그 쪽을 연다.
+  // 색인을 켜면 열었던 문서를 뒤에서 읽고, 모두에서 찾아 그 페이지를 연다.
   await evaluate(start, `[...document.querySelectorAll('.consent button')].find((b) => b.textContent === '사용').click()`);
   await until('색인 켜짐', async () => (await evaluate<boolean>(start, `!!document.querySelector('.library-bar')`)) || undefined);
   await evaluate(
@@ -673,18 +673,18 @@ try {
   );
   const opened = await windowOf('elements.docx ');
   await until('찾은 자리', async () => (await evaluate<boolean>(opened, `!!document.querySelector('.mark.strong')`)) || undefined);
-  check((await evaluate<string>(opened, `document.getElementById('page').value`)) === '3', '전체 검색 결과에서 그 쪽이 열림');
+  check((await evaluate<string>(opened, `document.getElementById('page').value`)) === '3', '전체 검색 결과에서 그 페이지가 열림');
   await evaluate(opened, `[...document.querySelectorAll('.side-tabs button')].find((b) => b.textContent === '요약').click()`);
   await until('요약', async () => (await evaluate<boolean>(opened, `!!document.querySelector('.summary .found')`)) || undefined);
   await shoot(opened, 'summary');
   await evaluate(start, `wanted.value = ''; wanted.dispatchEvent(new Event('input'))`);
 
   await evaluate(start, `[...document.querySelectorAll('.recent-open')].find((b) => b.title.endsWith('elements.pdf')).click()`);
-  const page = await until('보던 쪽', async () => {
+  const page = await until('보던 페이지', async () => {
     const at = await evaluate<string>(await windowOf('elements.pdf '), `document.getElementById('page').value`);
     return at === '4' ? at : undefined;
   });
-  check(true, `최근 문서에서 열면 보던 ${page}쪽부터 보임`);
+  check(true, `최근 문서에서 열면 보던 ${page}페이지부터 보임`);
 
   run([files[2]]);
   const slides = await windowOf('elements.pptx ');

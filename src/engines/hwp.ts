@@ -67,8 +67,8 @@ export async function openHwp(data: ArrayBuffer, signal: AbortSignal): Promise<E
     } else if (reply.kind === 'checked') {
       if (reply.problems.length) {
         limits.push({
-          text: `글이 겹치거나 빠졌을 수 있는 쪽 ${reply.problems.length}곳`,
-          detail: '누르면 해당 쪽으로 차례로 갑니다. 중요한 내용은 원래 프로그램에서 확인해 주세요.',
+          text: `글이 겹치거나 빠졌을 수 있는 페이지 ${reply.problems.length}곳`,
+          detail: '누르면 해당 페이지로 차례로 갑니다. 중요한 내용은 원래 프로그램에서 확인해 주세요.',
           pages: reply.problems,
         });
       }

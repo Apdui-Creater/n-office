@@ -49,7 +49,7 @@ export const recentDocuments = async (): Promise<RecentDocument[]> => (isTauri()
 /** 파일이 없으면 false */
 export const openRecent = (path: string): Promise<boolean> => invoke('open_recent', { path });
 
-/** 옮겨진 파일을 다시 골라 연다. 보던 쪽은 그대로 이어진다. */
+/** 옮겨진 파일을 다시 골라 연다. 보던 페이지는 그대로 이어진다. */
 export const relocateRecent = (path: string): Promise<void> => invoke('relocate_recent', { path });
 
 export const removeRecent = (path: string): Promise<void> => invoke('remove_recent', { path });
@@ -120,7 +120,7 @@ export interface IndexedDocument {
   source: IndexSource;
   /** 글자가 없는 문서 */
   empty: boolean;
-  /** 글을 읽지 못해 빠진 쪽(0부터) */
+  /** 글을 읽지 못해 빠진 페이지(0부터) */
   unread: number[];
 }
 
@@ -141,7 +141,7 @@ export interface FoundDocument {
   name: string;
   folder: string;
   source: IndexSource;
-  /** 찾은 쪽의 전체 수. pages 에는 앞의 일부만 있다. */
+  /** 찾은 페이지의 전체 수. pages 에는 앞의 일부만 있다. */
   total: number;
   pages: { page: number; source: string }[];
 }
@@ -179,7 +179,7 @@ export const saveIndex = (
 
 export const failIndex = (id: number, reason: string): Promise<void> => invoke('fail_index', { id, reason });
 
-/** 띄어쓰기를 없앤 글로 찾는다. first 가 든 쪽이 앞에 온다. */
+/** 띄어쓰기를 없앤 글로 찾는다. first 가 든 페이지가 앞에 온다. */
 export const searchIndex = (wanted: string, first: string): Promise<FoundDocument[]> =>
   invoke('search_index', { wanted, first });
 
@@ -249,7 +249,7 @@ export const pickImages = (folder: boolean): Promise<void> => invoke('pick_image
 export const removeImage = (id: number): Promise<void> => invoke('remove_image', { id });
 /** `same` 이면 마지막으로 읽어 간 뒤에 내용이 바뀐 파일은 CHANGED 를 던진다. 미리 본 것과 다른 것을 저장하지 않게 한다. */
 export const readImage = (id: number, same = false): Promise<ArrayBuffer> => invoke('read_image', { id, same });
-/** 이 창에 인쇄용으로 늘어놓은 쪽을 PDF 로 만든다. */
+/** 이 창에 인쇄용으로 늘어놓은 페이지를 PDF 로 만든다. */
 export const printPage = (): Promise<ArrayBuffer> => invoke('print_page');
 export const CHANGED = 'changed';
 /** 고른 폴더. 고른 적이 없으면 null 이고 원본과 같은 폴더에 저장한다. */
@@ -257,7 +257,7 @@ export const chooseOutput = (): Promise<string | null> => invoke('choose_output'
 /** 원본은 그대로 두고 새 파일로 저장한 뒤 그 이름을 돌려준다. */
 export const saveImage = (id: number, tool: string, kind: string, data: ArrayBuffer, pages: SavedPages = {}): Promise<string> =>
   invoke('save_image', data, { headers: { id: String(id), tool, kind, ...pages } });
-/** 이름 뒤에 붙일 쪽 번호. from 과 to 는 도구 이름 대신, page 는 도구 이름 뒤에 붙는다. */
+/** 이름 뒤에 붙일 페이지 번호. from 과 to 는 도구 이름 대신, page 는 도구 이름 뒤에 붙는다. */
 export type SavedPages = { from: string; to: string } | { page: string } | {};
 /** 파일이 이보다 많이 생기면 새 폴더에 담는다. */
 export const MANY = 5;
@@ -274,7 +274,7 @@ export interface Bundle {
 }
 export interface BundleFile {
   file: ImageFile;
-  /** 발표를 시작할 쪽. 0부터 */
+  /** 발표를 시작할 페이지. 0부터 */
   start: number;
   /** 파일을 옮겼거나 지웠다. */
   missing: boolean;

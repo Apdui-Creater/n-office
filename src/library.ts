@@ -125,7 +125,7 @@ export class Library {
     if (!documents.length) return '아직 색인한 문서가 없습니다. 문서를 열면 여기에서 찾을 수 있습니다.';
     const partly = documents.filter(({ unread }) => unread.length).length;
     const pictures = documents.filter(({ empty }) => empty).length;
-    return `일치하는 글이 없습니다. 더 짧은 낱말로 찾아 보세요.${pictures ? ` 그림으로 된 문서 ${pictures}개는 찾을 수 없습니다.` : ''}${partly ? ` 문서 ${partly}개는 일부 쪽의 글을 읽지 못했습니다. 색인 관리에서 다시 시도할 수 있습니다.` : ''}`;
+    return `일치하는 글이 없습니다. 더 짧은 낱말로 찾아 보세요.${pictures ? ` 그림으로 된 문서 ${pictures}개는 찾을 수 없습니다.` : ''}${partly ? ` 문서 ${partly}개는 일부 페이지의 글을 읽지 못했습니다. 색인 관리에서 다시 시도할 수 있습니다.` : ''}`;
   }
 
   private progress(): string {
@@ -142,7 +142,7 @@ export class Library {
       return match ? [{ page, text, match }] : [];
     });
     if (!matches.length) return [];
-    // 조문의 제목이 든 쪽을 먼저 보여 준다.
+    // 조문의 제목이 든 페이지를 먼저 보여 준다.
     matches.sort((a, b) => Number(b.match.heading) - Number(a.match.heading));
     const place = element('span', { className: 'recent-place' }, [SOURCE_TEXT[source], folder].filter(Boolean).join(' · '));
     const open = (page: number) => async () => {
@@ -153,13 +153,13 @@ export class Library {
       const [before, word, after] = snippet(text, match);
       const item = button('', () => void open(page)(), { className: 'side-item found' });
       item.append(
-        element('span', { className: 'side-page' }, `${page + 1}쪽${match.heading ? ' · 조문' : ''}`),
+        element('span', { className: 'side-page' }, `${page + 1}페이지${match.heading ? ' · 조문' : ''}`),
         element('span', {}, before, element('b', {}, word), after),
       );
       return item;
     };
     const rest = matches.slice(SHOWN_PAGES);
-    const more = button(`${total - SHOWN_PAGES}쪽 더 있음`, () => {
+    const more = button(`${total - SHOWN_PAGES}페이지 더 있음`, () => {
       more.replaceWith(...rest.map(row), ...(total > pages.length ? [element('p', { className: 'side-note' }, '나머지는 문서를 열어 찾아 보세요.')] : []));
     });
     return [

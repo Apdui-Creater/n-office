@@ -1,21 +1,21 @@
 import { fold } from './search.ts';
 
-/** 한 쪽의 노트 */
+/** 한 페이지의 노트 */
 export interface Note {
   text: string;
-  /** 연결된 쪽(0부터). 아직 연결하지 못했으면 null */
+  /** 연결된 페이지(0부터). 아직 연결하지 못했으면 null */
   page: number | null;
-  /** 노트를 쓴 쪽의 글을 줄여 나타낸 값. 문서가 바뀌었을 때 같은 쪽을 찾는다. 글이 없는 쪽은 빈 값. */
+  /** 노트를 쓴 페이지의 글을 줄여 나타낸 값. 문서가 바뀌었을 때 같은 페이지를 찾는다. 글이 없는 페이지는 빈 값. */
   key: string;
-  /** 노트를 쓴 쪽의 글 앞부분 */
+  /** 노트를 쓴 페이지의 글 앞부분 */
   excerpt: string;
-  /** 문서가 바뀌어 다시 연결했거나 해야 할 때, 바뀌기 전의 쪽 */
+  /** 문서가 바뀌어 다시 연결했거나 해야 할 때, 바뀌기 전의 페이지 */
   from?: number;
-  /** 연결할 만한 쪽. 사용자가 고른다. */
+  /** 연결할 만한 페이지. 사용자가 고른다. */
   candidates?: number[];
 }
 
-/** 노트와 견주어 볼 쪽 */
+/** 노트와 견주어 볼 페이지 */
 export interface PageMark {
   key: string;
   excerpt: string;
@@ -55,7 +55,7 @@ function similarity(a: string, b: string): number {
   return (2 * [...left].filter((pair) => right.has(pair)).length) / (left.size + right.size);
 }
 
-/** 바뀐 문서에 노트를 다시 연결한다. 글이 같은 쪽이 하나뿐일 때만 스스로 연결하고, 나머지는 후보만 고른다. */
+/** 바뀐 문서에 노트를 다시 연결한다. 글이 같은 페이지가 하나뿐일 때만 스스로 연결하고, 나머지는 후보만 고른다. */
 export function relink(notes: readonly Note[], pages: readonly PageMark[]): Note[] {
   const linked = notes.map((note): Note => {
     const { text, key, excerpt } = note;
@@ -72,7 +72,7 @@ export function relink(notes: readonly Note[], pages: readonly PageMark[]): Note
           .map(({ i }) => i);
     return { text, key, excerpt, page: null, from, candidates };
   });
-  // 글이 같던 두 쪽이 하나로 줄었으면 어느 노트가 맞는지 알 수 없다.
+  // 글이 같던 두 페이지가 하나로 줄었으면 어느 노트가 맞는지 알 수 없다.
   return linked.map((note) =>
     note.page !== null && linked.some((other) => other !== note && other.page === note.page)
       ? { ...note, page: null, from: note.from ?? note.page, candidates: [note.page] }
@@ -80,7 +80,7 @@ export function relink(notes: readonly Note[], pages: readonly PageMark[]): Note
   );
 }
 
-/** 들어온 노트를 합친다. 같은 쪽에 다른 노트가 있으면 뒤에 붙인다. */
+/** 들어온 노트를 합친다. 같은 페이지에 다른 노트가 있으면 뒤에 붙인다. */
 export function merge(notes: readonly Note[], added: readonly Note[]): Note[] {
   const merged = notes.map((note) => ({ ...note }));
   for (const note of added) {
@@ -128,6 +128,6 @@ const byPage = (a: Note, b: Note) => (a.page ?? Infinity) - (b.page ?? Infinity)
 export const toText = (notes: readonly Note[]): string =>
   [...notes]
     .sort(byPage)
-    .map(({ page, text }) => `[${page === null ? '연결 안 됨' : `${page + 1}쪽`}]\n${text}`)
+    .map(({ page, text }) => `[${page === null ? '연결 안 됨' : `${page + 1}페이지`}]\n${text}`)
     .join('\n\n')
     .replace(/\n/g, '\r\n');

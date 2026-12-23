@@ -7,7 +7,7 @@ const SLIDE = { width: 1280, height: 720 };
 const SCREEN = { width: 1920, height: 1080 };
 const deckOf = (pages = [A4, A4, A4], more = {}) => new Deck({ pages, complete: true, ...more }, 0, 'page', SCREEN);
 
-test('폭 맞춤은 쪽 끝까지 빠짐없이 화면 단위로 내려간다', () => {
+test('폭 맞춤은 페이지 끝까지 빠짐없이 화면 단위로 내려간다', () => {
   const stops = stopsOf(A4, SCREEN, 'width');
   const visible = ((1080 / 1920) * 794) / 1123;
   assert.equal(stops[0], 0);
@@ -17,7 +17,7 @@ test('폭 맞춤은 쪽 끝까지 빠짐없이 화면 단위로 내려간다', (
   assert.deepEqual(stopsOf(SLIDE, SCREEN, 'width'), [0]);
 });
 
-test('마지막 쪽을 넘기면 끝 화면이 나오고, 더 넘겨도 그대로다', () => {
+test('마지막 페이지를 넘기면 끝 화면이 나오고, 더 넘겨도 그대로다', () => {
   const deck = deckOf();
   for (let i = 0; i < 5; i++) deck.next();
   assert.equal(deck.position.page, 2);
@@ -36,7 +36,7 @@ test('뒤쪽을 불러오는 중이면 끝으로 보지 않는다', () => {
   assert.equal(deck.position.page, 1);
 });
 
-test('폭 맞춤에서 뒤로 가면 앞 쪽의 맨 아래부터 보인다', () => {
+test('폭 맞춤에서 뒤로 가면 앞 페이지의 맨 아래부터 보인다', () => {
   const deck = deckOf();
   deck.setFit('width');
   const { stops } = deck;
@@ -47,7 +47,7 @@ test('폭 맞춤에서 뒤로 가면 앞 쪽의 맨 아래부터 보인다', () 
   assert.deepEqual([deck.position.page, deck.position.stop], [0, stops - 1]);
 });
 
-test('숨긴 쪽은 건너뛰되 번호로는 갈 수 있다', () => {
+test('숨긴 페이지는 건너뛰되 번호로는 갈 수 있다', () => {
   const deck = deckOf([SLIDE, SLIDE, SLIDE], { hidden: new Set([1]) });
   assert.equal(deck.nextPage, 2);
   deck.next();

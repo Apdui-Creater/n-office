@@ -68,7 +68,7 @@ interface Flow {
   blocks: Block[];
 }
 
-/** 이어지는 구역이 물려받는 머리말과 쪽 번호 */
+/** 이어지는 구역이 물려받는 머리말과 페이지 번호 */
 interface Heads {
   header: Partial<Record<'BOTH' | 'EVEN' | 'ODD', Block[]>>;
   footer: Partial<Record<'BOTH' | 'EVEN' | 'ODD', Block[]>>;
@@ -231,7 +231,7 @@ class Reader {
       blocks: [],
     };
     const flow: Flow = { sections: [], blocks: [] };
-    if (number(setup, 'masterPageCnt')) this.lose('바탕쪽');
+    if (number(setup, 'masterPageCnt')) this.lose('바탕 페이지');
     const seen = all(paras[0], 'run').flatMap((run) => all(run, 'ctrl')).flatMap(nodes);
     let columns = columnsOf(seen.find(({ name }) => name === 'colPr'));
     const close = () => {
@@ -251,7 +251,7 @@ class Reader {
     if (!flow.sections.length) return;
     const fresh = seen.find(({ name, attrs }) => name === 'newNum' && attrs.numType === 'PAGE');
     if (fresh) flow.sections[0].startPage = number(fresh, 'num', 1);
-    // 첫 쪽에만 감추기로 한 것
+    // 첫 페이지에만 감추기로 한 것
     const hiding = seen.find(({ name }) => name === 'pageHiding')?.attrs ?? {};
     const visible = find(setup, 'visibility')?.attrs ?? {};
     const hide = {
@@ -322,7 +322,7 @@ class Reader {
         if (each.name === 't') this.text(each, look, state, put);
         else if (each.name === 'tbl') {
           if (now.para.newPage) {
-            // 표 앞에서 쪽을 나눈다.
+            // 표 앞에서 페이지를 나눈다.
             blocks.push({ ...start(), para: { newPage: true, line: { exact: 1 } }, look: { size: 1 } });
             now.para = para;
           }
@@ -396,7 +396,7 @@ class Reader {
       case 'footer': {
         const own = this.heads[name];
         const pages = attrs.applyPageType as keyof typeof own;
-        // 모든 쪽에 넣으면 홀짝 쪽에 따로 넣은 것은 물러난다.
+        // 모든 페이지에 넣으면 홀짝 페이지에 따로 넣은 것은 물러난다.
         this.heads[name] = pages === 'BOTH' ? { BOTH: this.list(node) } : { ...own, [pages]: this.list(node) };
         break;
       }
@@ -569,7 +569,7 @@ class Reader {
         cells: made,
       };
     });
-    // 쪽마다 되풀이하는 줄은 맨 위에서부터 이어져야 한다.
+    // 페이지마다 되풀이하는 줄은 맨 위에서부터 이어져야 한다.
     for (const [i, row] of rows.entries()) row.header &&= i === 0 || rows[i - 1].header;
     const table: Table = { kind: 'table', align: align === 'center' || align === 'right' ? align : undefined, columns, rows, margin, whole: node.attrs.pageBreak !== 'CELL' };
     const caption = find(node, 'caption');

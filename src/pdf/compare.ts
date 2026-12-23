@@ -4,7 +4,7 @@ import { drawSheet } from './thumbs.ts';
 
 const WIDTH = 860;
 
-/** 한 쪽을 처리 전과 처리 후로 번갈아 크게 보여 준다. `make` 는 그 쪽만 담은 새 PDF 를 만든다. */
+/** 한 페이지를 처리 전과 처리 후로 번갈아 크게 보여 준다. `make` 는 그 페이지만 담은 새 PDF 를 만든다. */
 export async function compare(title: string, doc: PDFDocumentProxy, index: number, turns: number, make: (signal: AbortSignal) => Promise<ArrayBuffer>): Promise<void> {
   const job = new AbortController();
   const stage = element('div', { className: 'compare-stage', tabIndex: 0 }, element('p', {}, '만드는 중…'));

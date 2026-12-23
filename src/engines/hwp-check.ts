@@ -36,7 +36,7 @@ interface Container {
   section: number;
   parent: number;
   path?: CellStep[];
-  /** 문단마다 화면에 나온 마지막 글자와 쪽 */
+  /** 문단마다 화면에 나온 마지막 글자와 페이지 */
   drawn: Map<number, { end: number; page: number }>;
 }
 
@@ -57,7 +57,7 @@ export function hasOverlap(runs: readonly Pick<Run, 'text' | 'x' | 'y' | 'w' | '
 }
 
 /**
- * 엔진은 글을 잘못 그려도 알려 주지 않는다. 쪽마다 그려진 글을 모아 겹친 곳을 찾고,
+ * 엔진은 글을 잘못 그려도 알려 주지 않는다. 페이지마다 그려진 글을 모아 겹친 곳을 찾고,
  * 다 모은 뒤 파일에 든 글과 견주어 화면에 나오지 않은 글을 찾는다.
  * 한 글자도 그려지지 않은 표의 칸은 찾지 못한다.
  */
@@ -74,12 +74,12 @@ export class HwpCheck {
   addPage(page: number): void {
     const { runs } = JSON.parse(this.doc.getPageTextLayout(page)) as { runs: Run[] };
     const { width, height } = JSON.parse(this.doc.getPageInfo(page)) as { width: number; height: number };
-    // 쪽을 넘어간 표는 나머지가 다음 쪽에 나오지 않고 잘려 나간다.
+    // 페이지를 넘어간 표는 나머지가 다음 페이지에 나오지 않고 잘려 나간다.
     const outside = runs.some(({ text, x, y, w, h }) => /[\p{L}\p{N}]/u.test(text) && (y + h / 2 > height || y + h / 2 < 0 || x > width || x + w < 0));
     if (outside || hasOverlap(runs)) this.problems.add(page);
     for (const run of runs) {
       this.fonts.add(run.fontFamily);
-      // 쪽 번호처럼 엔진이 만들어 넣은 글에는 원문 위치가 없다.
+      // 페이지 번호처럼 엔진이 만들어 넣은 글에는 원문 위치가 없다.
       if (run.secIdx === undefined || run.charStart === undefined) continue;
       const { drawn } = this.containerOf(run);
       const paragraph = run.cellPath ? run.cellPath.at(-1)!.cellParaIndex : run.paraIdx!;
@@ -88,7 +88,7 @@ export class HwpCheck {
     }
   }
 
-  /** 글이 겹치거나 빠진 쪽(0부터) */
+  /** 글이 겹치거나 빠진 페이지(0부터) */
   finish(): number[] {
     for (const container of this.containers.values()) {
       let page = Math.min(...[...container.drawn.values()].map((d) => d.page));

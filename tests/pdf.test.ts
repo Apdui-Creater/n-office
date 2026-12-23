@@ -8,7 +8,7 @@ import { every, moved, ranges } from '../src/pdf/order.ts';
 import { place } from '../src/pdf/paper.ts';
 import { orientationOf, photoPdf, withoutInfo } from '../src/pdf/photos.ts';
 
-/** 쪽마다 "이름 번호" 라고 적힌 PDF. 모든 쪽에 다음 쪽으로 가는 링크와 양식 칸이 있다. */
+/** 페이지마다 "이름 번호" 라고 적힌 PDF. 모든 페이지에 다음 페이지로 가는 링크와 양식 칸이 있다. */
 async function sample(name: string, count: number, turn = 0): Promise<ArrayBuffer> {
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
@@ -76,7 +76,7 @@ test('PDF 를 고른 순서와 방향으로 모은다', async () => {
   ]);
 });
 
-test('링크는 새 자리를 가리키고, 뺀 쪽으로 가던 링크는 없앤다', async () => {
+test('링크는 새 자리를 가리키고, 뺀 페이지로 가던 링크는 없앤다', async () => {
   const { data } = await make([['가.pdf', await sample('A', 4)]], [[0, 3], [0, 0], [0, 1]]);
   assert.deepEqual((await read(data)).pages.map(({ links }) => links), [[2], [3], []]);
 });
@@ -88,7 +88,7 @@ test('같은 이름의 양식 칸이 있는 파일을 합쳐도 값이 섞이지
   assert.notEqual(fields[0].split('=')[0], fields[1].split('=')[0]);
 });
 
-test('뺀 쪽의 내용은 새 파일에 남지 않는다', async () => {
+test('뺀 페이지의 내용은 새 파일에 남지 않는다', async () => {
   const { data } = await make([['가.pdf', await sample('A', 3)]], [[0, 0]]);
   const doc = await PDFDocument.load(data);
   const all = doc.context.enumerateIndirectObjects().map(([, object]) => object.toString()).join('\n');
@@ -98,7 +98,7 @@ test('뺀 쪽의 내용은 새 파일에 남지 않는다', async () => {
   assert.equal(doc.getPageCount(), 1);
 });
 
-test('그림 목록을 함께 쓰는 문서에서 뺀 쪽의 그림과 글꼴은 옮기지 않는다', async () => {
+test('그림 목록을 함께 쓰는 문서에서 뺀 페이지의 그림과 글꼴은 옮기지 않는다', async () => {
   const doc = await PDFDocument.create();
   const { context } = doc;
   const stream = (text: string, dict = {}) => context.register(context.flateStream(text, dict));
@@ -122,7 +122,7 @@ test('그림 목록을 함께 쓰는 문서에서 뺀 쪽의 그림과 글꼴은
         Im4: image('IMAGE-4'),
         Im5: image('IMAGE-5'),
         Im6: image('IMAGE-6'),
-        Fm1: stream('/Im4 Do', form), // 제 목록이 없어 쪽의 목록을 쓴다
+        Fm1: stream('/Im4 Do', form), // 제 목록이 없어 페이지의 목록을 쓴다
         Fm2: stream('/Im5 Do', { ...form, Resources: shared }),
       },
       ExtGState: { Gs1: { SMask: { S: 'Luminosity', G: stream('/Im6 Do', form) } } },
@@ -141,7 +141,7 @@ test('그림 목록을 함께 쓰는 문서에서 뺀 쪽의 그림과 글꼴은
   assert.equal(await marks(0, 1, 2), '123456');
 });
 
-test('한 쪽을 여러 번 나누어 만들어도 서로 섞이지 않는다', async () => {
+test('한 페이지를 여러 번 나누어 만들어도 서로 섞이지 않는다', async () => {
   const sources = [await openSource(readFileSync(new URL('fixtures/elements.pdf', import.meta.url)).slice().buffer, '가', '')];
   const all = (await read((await assemble(sources, Array.from({ length: 6 }, (_, index) => ({ source: 0, index, turns: 0 })))).data)).pages;
   for (const index of [0, 5, 0]) {

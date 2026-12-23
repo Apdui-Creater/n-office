@@ -55,7 +55,7 @@ export class SummaryPane {
       choice.ariaPressed = String(length === this.length);
       return choice;
     });
-    const copy = button('복사', () => void this.copy(summary, copy), { title: '쪽 번호와 함께 복사합니다' });
+    const copy = button('복사', () => void this.copy(summary, copy), { title: '페이지 번호와 함께 복사합니다' });
     const group = (title: string, ...parts: Node[]) => (parts.length ? [element('h4', {}, title), ...parts] : []);
     const pages = summary.pages.filter((sentence) => sentence !== undefined);
     this.body.replaceChildren(
@@ -69,7 +69,7 @@ export class SummaryPane {
           ? [element('div', { className: 'buttons' }, ...summary.keywords.map((word) => button(word, () => this.search(word))))]
           : []),
       ),
-      ...group('쪽별 요점', ...pages.map((sentence) => this.item(sentence))),
+      ...group('페이지별 요점', ...pages.map((sentence) => this.item(sentence))),
     );
   }
 

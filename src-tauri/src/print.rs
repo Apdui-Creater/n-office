@@ -1,4 +1,4 @@
-//! 화면이 인쇄용으로 늘어놓은 쪽을 WebView2 의 인쇄 기능으로 PDF 로 만든다.
+//! 화면이 인쇄용으로 늘어놓은 페이지를 WebView2 의 인쇄 기능으로 PDF 로 만든다.
 
 use tauri::ipc::Response;
 use tauri::WebviewWindow;
@@ -64,7 +64,7 @@ fn devtools(window: &WebviewWindow, method: &'static str, params: &serde_json::V
             }
         })
         .map_err(|e| e.to_string())?;
-    // 창이 닫히면 답을 보낼 쪽이 사라져 여기서 끝난다.
+    // 창이 닫히면 답을 보낼 페이지가 사라져 여기서 끝난다.
     let json = answered.recv().map_err(|e| e.to_string())??;
     serde_json::from_str(&json).map_err(|e| e.to_string())
 }

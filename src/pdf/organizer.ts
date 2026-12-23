@@ -49,17 +49,17 @@ export type PdfTool = 'merge' | 'arrange' | 'split' | 'document' | 'word' | 'alb
 
 export const PDF_TOOLS: { tool: PdfTool; name: string; what: string }[] = [
   { tool: 'merge', name: '합치기', what: '여러 PDF를 하나로 만듭니다' },
-  { tool: 'arrange', name: '쪽 정리', what: '쪽을 옮기고, 돌리고, 지웁니다' },
+  { tool: 'arrange', name: '페이지 정리', what: '페이지를 옮기고, 돌리고, 지웁니다' },
   { tool: 'split', name: '나누기', what: '여러 파일로 나눕니다' },
   { tool: 'document', name: '문서를 PDF로', what: '한글, Word, PPT를 PDF로 바꿉니다' },
   { tool: 'word', name: 'Word·PPT로', what: 'PDF와 한글을 Word, PPT, Markdown 파일로 바꿉니다' },
   { tool: 'album', name: '사진을 PDF로', what: '사진 여러 장을 한 PDF로 묶습니다' },
-  { tool: 'image', name: '그림으로 저장', what: '쪽마다 JPG나 PNG로 저장합니다' },
+  { tool: 'image', name: '그림으로 저장', what: '페이지마다 JPG나 PNG로 저장합니다' },
   { tool: 'scan', name: '글자 인식', what: '스캔한 PDF에서 글을 찾고 복사할 수 있게 합니다' },
   { tool: 'compress', name: '압축', what: '문서 안의 사진을 줄여 용량을 낮춥니다' },
-  { tool: 'number', name: '쪽 번호', what: '쪽마다 번호를 적습니다' },
-  { tool: 'mark', name: '워터마크', what: '모든 쪽에 글이나 그림을 넣습니다' },
-  { tool: 'trim', name: '여백 자르기', what: '쪽 둘레의 여백을 잘라 냅니다' },
+  { tool: 'number', name: '페이지 번호', what: '페이지마다 번호를 적습니다' },
+  { tool: 'mark', name: '워터마크', what: '모든 페이지에 글이나 그림을 넣습니다' },
+  { tool: 'trim', name: '여백 자르기', what: '페이지 둘레의 여백을 잘라 냅니다' },
   { tool: 'write', name: '표시', what: '형광펜, 글, 메모, 도장을 얹습니다' },
   { tool: 'form', name: '양식 채우기', what: '입력 칸이 있는 PDF를 채웁니다' },
   { tool: 'hide', name: '가리기', what: '보이면 안 되는 곳을 지우고 검게 칠합니다' },
@@ -77,24 +77,24 @@ interface Entry {
   file: ImageFile;
   row: HTMLElement;
   note: HTMLElement;
-  /** 목록에 적는 쪽 수. 저장하고 나면 뒤에 결과가 붙는다. */
+  /** 목록에 적는 페이지 수. 저장하고 나면 뒤에 결과가 붙는다. */
   what: string;
   password: string;
   /** 바꾸면서 원본과 달라졌을 수 있는 데 */
   warnings?: string[];
-  /** 쪽 수 */
+  /** 페이지 수 */
   count?: number;
   doc?: PDFDocumentProxy;
-  /** 양식 칸이 있는 쪽과 적은 값 */
+  /** 양식 칸이 있는 페이지와 적은 값 */
   forms: Set<number>;
   answers: Answers;
   /** 한글, Word, PPT 를 바꾼 PDF. doc 은 이것을 연 것이다. */
   made?: { data: Blob; format: Format; headings: Heading[]; pages: number };
-  /** 원래 크기와 화면에 보여 줄 작은 그림. 여러 쪽인 TIFF 는 여러 장이다. */
+  /** 원래 크기와 화면에 보여 줄 작은 그림. 여러 페이지인 TIFF 는 여러 장이다. */
   photo?: { kind: ImageKind; pages: Small[] };
 }
 
-/** 화면의 쪽 하나. 돌리면 새로 만든다. 되돌리기는 예전 것을 다시 보여 주면 된다. */
+/** 화면의 페이지 하나. 돌리면 새로 만든다. 되돌리기는 예전 것을 다시 보여 주면 된다. */
 interface Page {
   readonly entry: Entry;
   /** 0부터 */
@@ -110,11 +110,11 @@ const startPicture = () => ({ kind: 'jpg' as Picture, dpi: 150, chosen: false })
 type OfficeKind = 'docx' | 'pptx' | 'md';
 const startOffice = () => ({ kind: 'docx' as OfficeKind, dpi: 150, scans: true });
 const startSecret = () => ({ by: 'lock' as 'lock' | 'unlock', word: '', again: '', seen: false });
-/** 가린 쪽을 그림으로 바꿀 때의 선명도 */
+/** 가린 페이지를 그림으로 바꿀 때의 선명도 */
 const COVER_DPI = 200;
 const startPaper = (): Paper => ({ size: 'a4', way: 'auto', margin: 10 });
 
-/** PDF 도구 화면. 모든 도구가 같은 파일과 쪽을 함께 쓴다. */
+/** PDF 도구 화면. 모든 도구가 같은 파일과 페이지를 함께 쓴다. */
 export class Organizer {
   private host: HTMLElement;
   private tool: PdfTool = 'merge';
@@ -161,7 +161,7 @@ export class Organizer {
 
   private tabs = element('div', { className: 'tool-tabs', role: 'tablist', ariaLabel: 'PDF 도구' });
   private list = element('ul', { className: 'tool-files' });
-  private middle = element('section', { className: 'tool-middle', ariaLabel: '쪽' });
+  private middle = element('section', { className: 'tool-middle', ariaLabel: '페이지' });
   private caption = element('p', { className: 'tool-caption', role: 'status' });
   private panel = element('div', { className: 'tool-options' });
   private folder = element('p', { className: 'side-note' });
@@ -349,13 +349,13 @@ export class Organizer {
       if (kind) await this.readPhoto(entry, data, kind);
       else entry.doc = await this.readPdf(entry, await this.asPdf(entry, data));
       if (turn !== this.turn || !this.entries.includes(entry)) return release(entry);
-      if (entry.made && entry.doc!.numPages !== entry.made.pages) throw new DocumentError(`PDF로 바꾸지 못함: ${entry.made.pages}쪽인 문서가 ${entry.doc!.numPages}쪽이 됨`, '');
+      if (entry.made && entry.doc!.numPages !== entry.made.pages) throw new DocumentError(`PDF로 바꾸지 못함: ${entry.made.pages}페이지인 문서가 ${entry.doc!.numPages}페이지가 됨`, '');
       if (entry.doc && !entry.made) entry.forms = await formPages(entry.doc);
       const count = (entry.count = entry.doc?.numPages ?? entry.photo!.pages.length);
-      const many = count > 1 ? ` ${count}쪽` : '';
+      const many = count > 1 ? ` ${count}페이지` : '';
       const warnings = (entry.warnings ?? []).map((text) => ` · ${text}`).join('');
       const moving = kind && isMoving(new Uint8Array(data), kind) ? ' · 첫 장면만' : '';
-      entry.note.textContent = entry.what = kind ? `사진${many}${moving}` : `${count}쪽${entry.password ? ' · 암호' : ''}${warnings}`;
+      entry.note.textContent = entry.what = kind ? `사진${many}${moving}` : `${count}페이지${entry.password ? ' · 암호' : ''}${warnings}`;
       const added = Array.from({ length: count }, (_, index): Page => ({ entry, index, turns: 0 }));
       this.pages = [...this.pages, ...added];
       this.past = [];
@@ -429,7 +429,7 @@ export class Organizer {
     this.forget(entry);
   }
 
-  /** 파일 순서를 바꾸면 쪽도 파일끼리 다시 모인다. */
+  /** 파일 순서를 바꾸면 페이지도 파일끼리 다시 모인다. */
   private forget({ file }: Entry): void {
     if (!this.lent?.includes(file)) void removeImage(file.id).catch(console.error);
   }
@@ -466,7 +466,7 @@ export class Organizer {
     this.draw();
   }
 
-  /** 고른 쪽. 아무것도 고르지 않았으면 비어 있다. */
+  /** 고른 페이지. 아무것도 고르지 않았으면 비어 있다. */
   private get picked(): Page[] {
     return this.pages.filter((page) => this.sheets.chosen.has(page));
   }
@@ -515,7 +515,7 @@ export class Organizer {
     this.draw();
   }
 
-  /** 파일째로 늘어놓는 도구인가. 나머지는 쪽마다 늘어놓는다. */
+  /** 파일째로 늘어놓는 도구인가. 나머지는 페이지마다 늘어놓는다. */
   private get merging(): boolean {
     return this.tool === 'merge' || this.tool === 'album';
   }
@@ -535,7 +535,7 @@ export class Organizer {
     const several = opened.length > 1;
     for (const [i, page] of this.pages.entries()) {
       const label = this.sheets.card(page)!.querySelector('.card-label')!;
-      const from = several ? page.entry.count === 1 ? page.entry.file.name : `${page.entry.file.name} ${page.index + 1}쪽` : page.index === i ? '' : `원래 ${page.index + 1}쪽`;
+      const from = several ? page.entry.count === 1 ? page.entry.file.name : `${page.entry.file.name} ${page.index + 1}페이지` : page.index === i ? '' : `원래 ${page.index + 1}페이지`;
       label.replaceChildren(element('b', {}, String(i + 1)), element('small', { title: from }, from));
       const card = this.sheets.card(page)!;
       card.classList.toggle('unused', this.tool === 'document' ? !page.entry.made : this.tool === 'word' ? !this.changes(page.entry) : !!page.entry.photo && (this.each || this.tool === 'image'));
@@ -564,7 +564,7 @@ export class Organizer {
 
   private pageCard(page: Page): HTMLElement {
     const card = this.card(
-      `${page.entry.file.name} ${page.index + 1}쪽`,
+      `${page.entry.file.name} ${page.index + 1}페이지`,
       this.cardTool('오른쪽으로 돌리기', 'turn', () => this.rotate([page], 1)),
       this.cardTool('지우기', 'erase', () => this.erase([page])),
     );
@@ -578,14 +578,14 @@ export class Organizer {
     return card;
   }
 
-  /** 파일 카드는 그 파일에서 지금 맨 앞에 있는 쪽을 보여 준다. */
+  /** 파일 카드는 그 파일에서 지금 맨 앞에 있는 페이지를 보여 준다. */
   private labelFile(entry: Entry): void {
     const card = this.files.card(entry)!;
     const own = this.pages.filter((page) => page.entry === entry);
     const all = entry.count!;
     card.querySelector('.card-label')!.replaceChildren(
       element('b', {}, entry.file.name),
-      element('small', {}, entry.photo && all === 1 ? '사진' : own.length === all ? `${all}쪽` : `${all}쪽 중 ${own.length}쪽`),
+      element('small', {}, entry.photo && all === 1 ? '사진' : own.length === all ? `${all}페이지` : `${all}페이지 중 ${own.length}페이지`),
     );
     this.showThumb(card, this.fileThumbs, own[0]);
   }
@@ -606,18 +606,18 @@ export class Organizer {
     thumbs.show(host, () => (entry.photo ? drawPhoto(entry.photo.pages[index], paper, turns) : drawPage(entry.doc!, index, turns, look && ((pen, size) => decorate(pen, size, look)))));
   }
 
-  /** 지금 도구가 쪽에 하는 일. 하는 차례대로 */
+  /** 지금 도구가 페이지에 하는 일. 하는 차례대로 */
   private get decors(): Decor[] {
     if (this.tool === 'steps') return DECORS.filter((decor) => this.steps.has(decor));
     return DECORS.filter((decor) => decor === this.tool);
   }
 
-  /** 쪽을 크게 펼쳐 놓고 쓰는 도구인가 */
+  /** 페이지를 크게 펼쳐 놓고 쓰는 도구인가 */
   private get wide(): boolean {
     return this.tool === 'write' || this.tool === 'form' || this.tool === 'hide';
   }
 
-  /** 크게 펼칠 쪽. 양식은 칸이 있는 쪽만 보여 준다. */
+  /** 크게 펼칠 페이지. 양식은 칸이 있는 페이지만 보여 준다. */
   private get laid(): Sheet[] {
     const pages = this.pages.filter(({ entry, index }) => entry.doc && (this.tool !== 'form' || entry.forms.has(index)));
     const several = new Set(pages.map(({ entry }) => entry)).size > 1;
@@ -626,7 +626,7 @@ export class Organizer {
       doc: entry.doc!,
       index,
       turns,
-      title: `${several ? `${entry.file.name} ` : ''}${index + 1}쪽`,
+      title: `${several ? `${entry.file.name} ` : ''}${index + 1}페이지`,
       answers: entry.answers,
     }));
   }
@@ -679,7 +679,7 @@ export class Organizer {
     return known.made;
   }
 
-  /** 작은 그림에 미리 보여 줄 것. own 은 그 파일의 쪽들이다. */
+  /** 작은 그림에 미리 보여 줄 것. own 은 그 파일의 페이지들이다. */
   private lookOf(page: Page, own: Page[]): Look | undefined {
     const does = this.decors.filter((decor) => decor !== 'compress' && !decorProblem(decor, this.decor));
     if (!does.length || !page.entry.doc) return undefined;
@@ -693,7 +693,7 @@ export class Organizer {
     };
   }
 
-  /** 새 PDF 에 할 일. own 은 그 파일의 모든 쪽, chosen 은 그 가운데 만들 쪽이다. */
+  /** 새 PDF 에 할 일. own 은 그 파일의 모든 페이지, chosen 은 그 가운데 만들 페이지다. */
   private async finishOf(chosen: Page[], own: Page[], signal: AbortSignal): Promise<Finish> {
     if (this.tool === 'secret') return this.secret.by === 'lock' ? { secret: this.secret.word } : {};
     if (this.tool === 'form') return { answers: chosen[0].entry.answers };
@@ -718,7 +718,7 @@ export class Organizer {
     return finish;
   }
 
-  /** 스캔한 쪽의 글자를 읽는다. */
+  /** 스캔한 페이지의 글자를 읽는다. */
   private async reading(chosen: Page[], signal: AbortSignal): Promise<Finish['read']> {
     const [{ Reader }, { readScan }] = await Promise.all([import('../ocr/reader.ts'), import('../ocr/scan.ts')]);
     const reader = new Reader(signal);
@@ -726,18 +726,18 @@ export class Organizer {
       const layers: NonNullable<Finish['read']> = [];
       for (const [i, { entry, index, turns }] of chosen.entries()) {
         signal.throwIfAborted();
-        entry.note.textContent = `글자를 읽는 중… ${i + 1} / ${chosen.length}쪽`;
+        entry.note.textContent = `글자를 읽는 중… ${i + 1} / ${chosen.length}페이지`;
         layers.push(await readScan(entry.doc!, index, turns, reader, signal));
       }
       if (!layers.some((layer) => layer)) throw new DocumentError('이미 글이 있는 PDF라 읽을 스캔이 없음', '');
-      if (!layers.some((layer) => layer?.readings.length)) throw new DocumentError(layers.some((layer) => layer?.poor) ? '글자를 읽지 못함. 쪽이 눕거나 뒤집혔으면 [쪽 정리]에서 돌린 뒤 다시 하세요' : '읽을 수 있는 글자를 찾지 못함', '');
+      if (!layers.some((layer) => layer?.readings.length)) throw new DocumentError(layers.some((layer) => layer?.poor) ? '글자를 읽지 못함. 페이지가 눕거나 뒤집혔으면 [페이지 정리]에서 돌린 뒤 다시 하세요' : '읽을 수 있는 글자를 찾지 못함', '');
       return layers;
     } finally {
       reader.close();
     }
   }
 
-  /** 그림으로 저장할 쪽. 사진은 이미 그림이므로 뺀다. */
+  /** 그림으로 저장할 페이지. 사진은 이미 그림이므로 뺀다. */
   private get pictured(): number[] {
     const { chosen } = this.sheets;
     return [...this.pages.keys()].filter((i) => this.pages[i].entry.doc && (!this.picture.chosen || chosen.has(this.pages[i])));
@@ -747,7 +747,7 @@ export class Organizer {
     const total = this.pages.length;
     if (this.tool === 'image') {
       const at = this.pictured;
-      return at.length ? at.map((i) => ({ at: [i], range: [this.pages[i].index + 1, this.pages[i].index + 1] })) : this.picture.chosen ? '저장할 쪽을 눌러 고르세요.' : 'PDF를 추가하세요. 사진은 [사진 도구]에서 바꿀 수 있습니다.';
+      return at.length ? at.map((i) => ({ at: [i], range: [this.pages[i].index + 1, this.pages[i].index + 1] })) : this.picture.chosen ? '저장할 페이지를 눌러 고르세요.' : 'PDF를 추가하세요. 사진은 [사진 도구]에서 바꿀 수 있습니다.';
     }
     if (this.each) {
       const trouble = this.decorTrouble();
@@ -758,7 +758,7 @@ export class Organizer {
       if (kept.length) return kept;
       if (this.tool === 'word') return this.entries.some(({ doc }) => doc) ? `이미 ${this.office.kind === 'docx' ? 'Word' : 'PPT'} 파일입니다.` : 'PDF나 한글 문서를 추가하세요.';
       if (this.entries.some(({ doc }) => doc)) {
-        if (this.tool === 'write') return '도구를 고르고 쪽 위에 얹어 보세요.';
+        if (this.tool === 'write') return '도구를 고르고 페이지 위에 얹어 보세요.';
         if (this.tool === 'hide') return '가릴 곳을 끌어서 칠하세요.';
         if (this.tool === 'form') return this.entries.some(({ forms }) => forms.size) ? '칸을 눌러 채우세요.' : '입력 칸이 없는 PDF입니다. 글을 얹으려면 위의 [표시]를 누르세요.';
         if (this.tool === 'secret') return '암호가 걸린 PDF가 없습니다.';
@@ -766,27 +766,27 @@ export class Organizer {
       if (this.tool === 'scan') return '스캔한 PDF를 추가하세요. 사진은 먼저 위의 [사진을 PDF로]를 눌러 묶으세요.';
       return changing ? 'PDF로 바꿀 한글, Word, PPT 문서를 추가하세요.' : 'PDF를 추가하세요. 사진은 [사진 도구]에서 고칠 수 있습니다.';
     }
-    if (this.tool !== 'split') return total ? [{ at: [...this.pages.keys()] }] : '남은 쪽이 없습니다.';
+    if (this.tool !== 'split') return total ? [{ at: [...this.pages.keys()] }] : '남은 페이지가 없습니다.';
     if (this.by === 'ranges') return ranges(this.rangeText, total);
     if (this.by === 'every') {
       const size = Number(this.size);
-      if (!size) return '몇 쪽씩 나눌지 적어 주세요.';
-      return size < total ? every(size, total) : `모두 ${total}쪽이라 나뉘지 않습니다.`;
+      if (!size) return '몇 페이지씩 나눌지 적어 주세요.';
+      return size < total ? every(size, total) : `모두 ${total}페이지라 나뉘지 않습니다.`;
     }
     const at = [...this.pages.keys()].filter((i) => this.sheets.chosen.has(this.pages[i]));
-    return at.length ? [{ at }] : '저장할 쪽을 눌러 고르세요.';
+    return at.length ? [{ at }] : '저장할 페이지를 눌러 고르세요.';
   }
 
   /** 저장할 수 없는 까닭. 없으면 빈 글 */
   private problem(): string {
     if (this.loading) return '파일을 여는 중입니다.';
-    if (!this.pages.length) return this.entries.some(({ count }) => count) ? '남은 쪽이 없습니다.' : '';
+    if (!this.pages.length) return this.entries.some(({ count }) => count) ? '남은 페이지가 없습니다.' : '';
     const used = new Set(this.pages.map(({ entry }) => entry)).size;
     if (this.tool === 'merge' && used < 2) return '합칠 파일을 두 개 이상 추가하세요.';
     if (this.tool === 'album' && !this.pages.some(({ entry }) => entry.photo)) return 'PDF로 만들 사진을 추가하세요.';
     if (this.tool === 'arrange' && used < 2) {
       const [{ entry }] = this.pages;
-      if (entry.doc && !entry.made && this.pages.length === entry.count && this.pages.every(({ index, turns }, i) => index === i && !turns)) return '쪽을 옮기거나 돌리거나 지워 보세요.';
+      if (entry.doc && !entry.made && this.pages.length === entry.count && this.pages.every(({ index, turns }, i) => index === i && !turns)) return '페이지를 옮기거나 돌리거나 지워 보세요.';
     }
     const groups = this.groups();
     return typeof groups === 'string' ? groups : '';
@@ -815,8 +815,8 @@ export class Organizer {
     this.save.disabled = !this.job && !groups.length;
     const pages = this.tool === 'split' || this.tool === 'image' || this.each ? groups.reduce((sum, { at }) => sum + at.length, 0) : this.pages.length;
     const folder = groups.length > MANY && !this.each ? ' 새 폴더에' : '';
-    this.caption.textContent = problem || (groups.length ? `${pages}쪽${groups.length > 1 ? `을${folder} 파일 ${groups.length}개로` : ''} 저장합니다.` : '');
-    // 나눌 때는 어느 쪽이 어느 파일로 가는지 색 띠로 보여 준다.
+    this.caption.textContent = problem || (groups.length ? `${pages}페이지를${groups.length > 1 ? `${folder} 파일 ${groups.length}개로` : ''} 저장합니다.` : '');
+    // 나눌 때는 어느 페이지가 어느 파일로 가는지 색 띠로 보여 준다.
     for (const page of this.pages) delete this.sheets.card(page)!.dataset.group;
     if (this.tool === 'split' && this.by !== 'chosen') {
       for (const [n, { at }] of groups.entries()) for (const i of at) this.sheets.card(this.pages[i])!.dataset.group = String(n % 2);
@@ -844,7 +844,7 @@ export class Organizer {
     const names: string[] = [];
     let failure = '';
     let folder = '';
-    // 나눌 때의 쪽 번호는 화면의 순서로 세므로, 이름은 맨 앞에 놓인 파일 것 하나만 쓴다. 그림은 제 파일의 이름과 쪽 번호를 쓴다.
+    // 나눌 때의 페이지 번호는 화면의 순서로 세므로, 이름은 맨 앞에 놓인 파일 것 하나만 쓴다. 그림은 제 파일의 이름과 페이지 번호를 쓴다.
     const { id } = pages[groups[0].at[0]].entry.file;
     const make = this.tool === 'image' ? this.picturing(signal) : this.assembling(signal, losses);
     let skipped = 0;
@@ -936,13 +936,13 @@ export class Organizer {
     return skipped;
   }
 
-  /** 고른 쪽 하나만 실제로 만들어 처리 전과 나란히 견준다. */
+  /** 고른 페이지 하나만 실제로 만들어 처리 전과 나란히 견준다. */
   private preview(): void {
     const page = this.picked.find(({ entry }) => entry.doc) ?? this.pages.find(({ entry }) => entry.doc);
     if (!page || this.decorTrouble()) return;
     const { entry, index, turns } = page;
     const own = this.pages.filter((each) => each.entry === entry);
-    void compare(`${entry.file.name} ${index + 1}쪽`, entry.doc!, index, turns, async (signal) => {
+    void compare(`${entry.file.name} ${index + 1}페이지`, entry.doc!, index, turns, async (signal) => {
       const make = this.assembling(signal, new Set());
       try {
         return (await make([page], await this.finishOf([page], own, signal))).data;
@@ -952,7 +952,7 @@ export class Organizer {
     });
   }
 
-  /** 한글은 문서에 적힌 대로, 나머지는 PDF 의 쪽을 읽어 Word 로 옮긴다. */
+  /** 한글은 문서에 적힌 대로, 나머지는 PDF 의 페이지를 읽어 Word 로 옮긴다. */
   private converting(signal: AbortSignal): Maker {
     const { kind, dpi, scans } = this.office;
     const make = async (chosen: Page[]) => {
@@ -980,7 +980,7 @@ export class Organizer {
     return Object.assign(make, { end: () => undefined });
   }
 
-  /** 고른 쪽을 새 PDF 하나로 모은다. 원본은 처음 쓸 때 한 번만 읽는다. */
+  /** 고른 페이지를 새 PDF 하나로 모은다. 원본은 처음 쓸 때 한 번만 읽는다. */
   private assembling(signal: AbortSignal, losses: Set<Loss>): Maker {
     const builder = new Builder(signal);
     const opened = new Map<Entry, number>();
@@ -998,7 +998,7 @@ export class Organizer {
       }
       const refs = chosen.map(({ entry, index, turns }) => ({ source: opened.get(entry)!, index, turns }));
       if (this.tool === 'hide') {
-        // 가린 쪽은 그림으로 바꿔 넣고, 원래 쪽은 새 파일로 가져가지 않는다.
+        // 가린 페이지는 그림으로 바꿔 넣고, 원래 페이지는 새 파일로 가져가지 않는다.
         const covers: PhotoPage[] = [];
         for (const [i, page] of chosen.entries()) {
           const marks = this.marksOn(page);
@@ -1057,7 +1057,7 @@ export class Organizer {
       case 'album': {
         const some = this.files.chosen.size > 0;
         parts.push(
-          note(this.tool === 'merge' ? '파일을 끌어 순서를 바꾸세요. 사진도 함께 묶을 수 있습니다. 쪽마다 고르려면 위의 [쪽 정리]를 누르세요.' : '사진을 끌어 순서를 바꾸세요. PDF도 함께 묶을 수 있습니다.'),
+          note(this.tool === 'merge' ? '파일을 끌어 순서를 바꾸세요. 사진도 함께 묶을 수 있습니다. 페이지마다 고르려면 위의 [페이지 정리]를 누르세요.' : '사진을 끌어 순서를 바꾸세요. PDF도 함께 묶을 수 있습니다.'),
           row(act('앞으로', () => this.step(-1), some), act('뒤로', () => this.step(1), some), undo),
           note(some ? '' : '파일을 누르고 [앞으로], [뒤로]로 옮길 수도 있습니다.'),
         );
@@ -1074,7 +1074,7 @@ export class Organizer {
       case 'document':
         parts.push(
           note('문서마다 PDF를 하나씩 만듭니다. 화면에 보이는 모양대로 바꾸고, 글은 그대로 찾고 복사할 수 있습니다. 목차는 책갈피가 됩니다.'),
-          note('Word와 PPT는 원래 프로그램과 쪽 나눔이나 글꼴이 다를 수 있습니다. 중요한 문서는 쪽을 넘겨 보고 저장하세요.'),
+          note('Word와 PPT는 원래 프로그램과 페이지 나눔이나 글꼴이 다를 수 있습니다. 중요한 문서는 페이지를 넘겨 보고 저장하세요.'),
           note('여러 문서를 한 PDF로 묶으려면 위의 [합치기]를 누르세요.'),
         );
         break;
@@ -1082,7 +1082,7 @@ export class Organizer {
         const { office } = this;
         const what: Record<OfficeKind, string> = {
           docx: '글과 표를 고칠 수 있는 Word 파일을 문서마다 하나씩 만듭니다.',
-          pptx: '쪽마다 그림 한 장을 넣은 PPT를 만듭니다. 모양은 똑같지만 글은 고칠 수 없습니다.',
+          pptx: '페이지마다 그림 한 장을 넣은 PPT를 만듭니다. 모양은 똑같지만 글은 고칠 수 없습니다.',
           md: '제목, 목록, 표를 기호로 적은 글 파일을 만듭니다. 메모장에서도 열리고, 메모 프로그램이나 AI에 넣기 좋습니다. 그림은 넣지 않고 자리만 표시합니다.',
         };
         parts.push(
@@ -1091,29 +1091,29 @@ export class Organizer {
           note(what[office.kind]),
         );
         if (office.kind === 'md') {
-          parts.push(note('한글 문서는 글과 표, 각주를 문서에 적힌 대로 옮깁니다. PDF는 글자의 자리만 들어 있어 제목, 문단, 표를 짐작합니다. 스캔한 쪽은 글자를 읽어 넣고, 한 쪽에 몇 초씩 걸립니다. 중요한 문서는 원본과 견주어 보세요.'));
+          parts.push(note('한글 문서는 글과 표, 각주를 문서에 적힌 대로 옮깁니다. PDF는 글자의 자리만 들어 있어 제목, 문단, 표를 짐작합니다. 스캔한 페이지는 글자를 읽어 넣고, 한 페이지에 몇 초씩 걸립니다. 중요한 문서는 원본과 견주어 보세요.'));
         } else if (office.kind === 'docx') {
           parts.push(
             note('한글 문서는 글, 표, 그림, 각주를 그대로 옮깁니다. PDF는 글자의 자리만 들어 있어 문단과 표를 짐작해 다시 짭니다. 중요한 문서는 원본과 견주어 보세요.'),
-            heading('스캔한 쪽'),
-            pills('스캔한 쪽', [['글자를 읽어서', true], ['그림 그대로', false]], office.scans, (value) => (office.scans = value)),
-            note(office.scans ? '한 쪽에 몇 초씩 걸리고, 틀리게 읽은 글자가 있을 수 있습니다. 도장과 사진은 빠집니다.' : '쪽 전체를 그림으로 넣습니다. 글은 고칠 수 없습니다.'),
+            heading('스캔한 페이지'),
+            pills('스캔한 페이지', [['글자를 읽어서', true], ['그림 그대로', false]], office.scans, (value) => (office.scans = value)),
+            note(office.scans ? '한 페이지에 몇 초씩 걸리고, 틀리게 읽은 글자가 있을 수 있습니다. 도장과 사진은 빠집니다.' : '페이지 전체를 그림으로 넣습니다. 글은 고칠 수 없습니다.'),
           );
         } else parts.push(heading('선명도'), pills('선명도', [['화면용', 96], ['보통', 150], ['인쇄용', 300]], office.dpi, (value) => (office.dpi = value)));
         break;
       }
       case 'scan':
         parts.push(
-          note('보이는 모양은 그대로 두고, 스캔한 쪽 위에 읽어 낸 글자를 보이지 않게 얹습니다. 새 파일에서는 글을 찾고 복사할 수 있습니다.'),
-          note('한 쪽에 몇 초씩 걸립니다. 이미 글이 있는 쪽은 그대로 둡니다. 모두 이 컴퓨터 안에서 읽고, 밖으로 보내지 않습니다.'),
+          note('보이는 모양은 그대로 두고, 스캔한 페이지 위에 읽어 낸 글자를 보이지 않게 얹습니다. 새 파일에서는 글을 찾고 복사할 수 있습니다.'),
+          note('한 페이지에 몇 초씩 걸립니다. 이미 글이 있는 페이지는 그대로 둡니다. 모두 이 컴퓨터 안에서 읽고, 밖으로 보내지 않습니다.'),
           note('흐리거나 손으로 쓴 글은 틀리게 읽을 수 있습니다. 숫자와 이름은 원본과 견주어 보세요.'),
         );
         break;
       case 'arrange': {
         const some = picked.length > 0;
         parts.push(
-          note('쪽을 끌어 옮기세요. 여러 쪽을 눌러 고르면 함께 움직입니다. Shift를 누르고 누르면 그 사이가 모두 골라집니다.'),
-          heading(some ? `고른 쪽 ${picked.length}개` : '고른 쪽 없음'),
+          note('페이지를 끌어 옮기세요. 여러 페이지를 눌러 고르면 함께 움직입니다. Shift를 누르고 누르면 그 사이가 모두 골라집니다.'),
+          heading(some ? `고른 페이지 ${picked.length}개` : '고른 페이지 없음'),
           row(act('왼쪽으로 돌리기', () => this.rotate(picked, 3), some), act('오른쪽으로 돌리기', () => this.rotate(picked, 1), some)),
           row(act('앞으로', () => this.step(-1), some), act('뒤로', () => this.step(1), some), act('지우기', () => this.erase(picked), some)),
           row(act('모두 고르기', () => this.sheets.choose(this.pages), this.pages.length > 0), act('고른 것 풀기', () => this.sheets.choose([]), some), undo),
@@ -1127,8 +1127,8 @@ export class Organizer {
           note(picture.kind === 'jpg' ? '용량이 작고 어디서나 열립니다.' : '글씨가 또렷하지만 용량이 큽니다.'),
           heading('선명도'),
           pills('선명도', [['화면용', 96], ['보통', 150], ['인쇄용', 300]], picture.dpi, (value) => (picture.dpi = value)),
-          heading('저장할 쪽'),
-          pills('저장할 쪽', [['모든 쪽', false], ['고른 쪽만', true]], picture.chosen, (value) => (picture.chosen = value)),
+          heading('저장할 페이지'),
+          pills('저장할 페이지', [['모든 페이지', false], ['고른 페이지만', true]], picture.chosen, (value) => (picture.chosen = value)),
         );
         break;
       case 'steps':
@@ -1168,7 +1168,7 @@ export class Organizer {
         break;
       }
       case 'split': {
-        const ways: [string, SplitBy][] = [['범위로', 'ranges'], ['몇 쪽씩', 'every'], ['고른 쪽만', 'chosen']];
+        const ways: [string, SplitBy][] = [['범위로', 'ranges'], ['몇 페이지씩', 'every'], ['고른 페이지만', 'chosen']];
         parts.push(
           element(
             'div',
@@ -1188,17 +1188,17 @@ export class Organizer {
         };
         if (this.by === 'ranges') {
           parts.push(
-            input('쪽 범위', this.rangeText, '예: 1-3, 4-10', (value) => (this.rangeText = value)),
+            input('페이지 범위', this.rangeText, '예: 1-3, 4-10', (value) => (this.rangeText = value)),
             note('쉼표로 나눈 것마다 파일이 하나씩 만들어집니다. 끝까지는 "11-"처럼 적습니다.'),
           );
         } else if (this.by === 'every') {
           parts.push(
-            input('나눌 크기', this.size, '1', (value) => (this.size = value.replace(/\D/g, '').slice(0, 5)), '쪽씩'),
-            note('1을 적으면 한 쪽마다 파일이 하나씩 만들어집니다.'),
+            input('나눌 크기', this.size, '1', (value) => (this.size = value.replace(/\D/g, '').slice(0, 5)), '페이지씩'),
+            note('1을 적으면 한 페이지마다 파일이 하나씩 만들어집니다.'),
           );
         } else {
           parts.push(
-            note('저장할 쪽을 누르세요. 고른 쪽을 모아 한 파일로 만듭니다.'),
+            note('저장할 페이지를 누르세요. 고른 페이지를 모아 한 파일로 만듭니다.'),
             row(
               act('모두 고르기', () => this.sheets.choose(this.pages), this.pages.length > 0),
               act('고른 것 풀기', () => this.sheets.choose([]), picked.length > 0),
@@ -1208,7 +1208,7 @@ export class Organizer {
         break;
       }
     }
-    if (this.tool === 'steps' || this.decors.length) parts.push(heading('처리 전후 비교'), row(act('한 쪽 크게 보기', () => this.preview(), this.pages.some(({ entry }) => entry.doc))), note('쪽을 눌러 고르면 그 쪽을 보여 줍니다.'));
+    if (this.tool === 'steps' || this.decors.length) parts.push(heading('처리 전후 비교'), row(act('한 페이지 크게 보기', () => this.preview(), this.pages.some(({ entry }) => entry.doc))), note('페이지를 눌러 고르면 그 페이지를 보여 줍니다.'));
     this.panel.replaceChildren(element('h2', {}, name), note(`${what}. 원본은 그대로 두고 새 파일을 만듭니다.`), ...parts);
   }
 
@@ -1228,8 +1228,8 @@ export class Organizer {
     if (this.tool === 'hide') {
       return [
         note('가릴 곳을 끌어서 칠하세요. 칠한 것은 끌어 옮기거나 모서리로 크기를 바꾸고, Delete로 지웁니다.'),
-        note('칠한 쪽은 그림으로 바뀌어 밑에 있던 글이 파일에 남지 않습니다. 대신 그 쪽에서는 글을 찾거나 복사할 수 없습니다.'),
-        note('같은 내용이 다른 쪽이나 파일 이름에 있으면 그대로 남습니다. 저장한 뒤 한 번 더 살펴보세요.'),
+        note('칠한 페이지는 그림으로 바뀌어 밑에 있던 글이 파일에 남지 않습니다. 대신 그 페이지에서는 글을 찾거나 복사할 수 없습니다.'),
+        note('같은 내용이 다른 페이지나 파일 이름에 있으면 그대로 남습니다. 저장한 뒤 한 번 더 살펴보세요.'),
         row(undo),
         ...view,
       ];
@@ -1355,9 +1355,9 @@ const LIGHTS: [string, string][] = [['노랑', '#ffe14d'], ['초록', '#a5ec8c']
 const INKS: [string, string][] = [['검정', '#111111'], ['빨강', '#d12828'], ['파랑', '#1a52c4'], ['초록', '#00836d']];
 const HOW: Record<MarkKind, string> = {
   light: '글 위를 끌면 글줄에 맞춰 칠합니다.',
-  text: '쪽을 누르고 글을 적으세요. 적은 글은 두 번 눌러 고칩니다.',
-  memo: '쪽을 누르고 메모를 적으세요. 다른 PDF 프로그램에서도 메모로 보입니다.',
-  image: '그림을 고른 뒤 쪽을 누르면 놓입니다. 모서리를 끌면 크기가 바뀝니다. 도장과 서명은 그림일 뿐 전자서명이 아닙니다.',
+  text: '페이지를 누르고 글을 적으세요. 적은 글은 두 번 눌러 고칩니다.',
+  memo: '페이지를 누르고 메모를 적으세요. 다른 PDF 프로그램에서도 메모로 보입니다.',
+  image: '그림을 고른 뒤 페이지를 누르면 놓입니다. 모서리를 끌면 크기가 바뀝니다. 도장과 서명은 그림일 뿐 전자서명이 아닙니다.',
   cover: '',
 };
 
@@ -1365,7 +1365,7 @@ async function placed({ kind, rect, text, color, size, image, turns }: Mark, now
   return { kind, rect, text, color, size, away: (now - turns + 4) % 4, png: await image?.arrayBuffer() };
 }
 
-/** 가린 쪽을 그림으로 만든다. 칠한 뒤에 그림 파일로 담으므로 밑에 있던 것은 남지 않는다. */
+/** 가린 페이지를 그림으로 만든다. 칠한 뒤에 그림 파일로 담으므로 밑에 있던 것은 남지 않는다. */
 async function covered({ entry, index, turns }: Page, marks: Mark[], signal: AbortSignal): Promise<PhotoPage> {
   const page = await entry.doc!.getPage(index + 1);
   const { width, height } = page.getViewport({ scale: 1, rotation: (page.rotate + turns * 90) % 360 });
@@ -1380,7 +1380,7 @@ async function covered({ entry, index, turns }: Page, marks: Mark[], signal: Abo
     }
   };
   const [png, jpg] = [await pictureOf(entry.doc!, index, turns, 'png', COVER_DPI, signal, over), await pictureOf(entry.doc!, index, turns, 'jpg', COVER_DPI, signal, over)];
-  const small = png.byteLength <= jpg.byteLength * 1.5; // 글이 많은 쪽은 PNG 가 또렷하다
+  const small = png.byteLength <= jpg.byteLength * 1.5; // 글이 많은 페이지는 PNG 가 또렷하다
   return { data: small ? png : jpg, kind: small ? 'png' : 'jpg', size: { width, height }, sheet: { width, height } };
 }
 

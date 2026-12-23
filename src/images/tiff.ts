@@ -1,7 +1,7 @@
 import * as UTIF from 'utif2';
 import type { Size } from './edit.ts';
 
-/** TIFF 는 화면 엔진이 읽지 못해 직접 푼다. 한 파일에 여러 쪽이 들 수 있다. */
+/** TIFF 는 화면 엔진이 읽지 못해 직접 푼다. 한 파일에 여러 페이지가 들 수 있다. */
 export class Tiff {
   private data: ArrayBuffer;
   private pages: UTIF.IFD[];

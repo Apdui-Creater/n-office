@@ -7,8 +7,8 @@ const KEYS: [group: string, keys: [key: string, what: string][]][] = [
     '문서',
     [
       ['Ctrl+O', '문서 열기'],
-      ['Page Up, Page Down', '이전 쪽, 다음 쪽'],
-      ['Home, End', '첫 쪽, 마지막 쪽'],
+      ['Page Up, Page Down', '이전 페이지, 다음 페이지'],
+      ['Home, End', '첫 페이지, 마지막 페이지'],
       ['Ctrl+마우스 휠', '확대, 축소'],
       ['Ctrl+F', '문서 안 검색'],
       ['F3, Shift+F3', '다음 결과, 이전 결과'],
@@ -30,10 +30,10 @@ const KEYS: [group: string, keys: [key: string, what: string][]][] = [
   [
     'PDF 도구',
     [
-      ['끌기', '쪽이나 파일의 순서 바꾸기'],
+      ['끌기', '페이지나 파일의 순서 바꾸기'],
       ['Shift+누르기', '그 사이를 모두 고르기'],
       ['Ctrl+A, Esc', '모두 고르기, 고른 것 풀기'],
-      ['Delete', '고른 쪽이나 얹은 표시 지우기'],
+      ['Delete', '고른 페이지나 얹은 표시 지우기'],
       ['←, →, ↑, ↓', '표시와 가리기에서 고른 것 옮기기'],
       ['Ctrl+Z', '되돌리기'],
     ],
@@ -45,11 +45,11 @@ const KEYS: [group: string, keys: [key: string, what: string][]][] = [
     '발표',
     [
       ['F5', '처음부터 발표'],
-      ['Shift+F5', '지금 쪽부터 발표'],
+      ['Shift+F5', '지금 페이지부터 발표'],
       ['Alt+F5', '발표자 화면으로 시작'],
       ['→, Space, Page Down', '다음'],
       ['←, Page Up', '이전'],
-      ['숫자, Enter', '그 쪽으로 가기'],
+      ['숫자, Enter', '그 페이지로 가기'],
       ['B, W', '검은 화면, 흰 화면'],
       ['Esc', '발표 끝내기'],
     ],
@@ -57,12 +57,12 @@ const KEYS: [group: string, keys: [key: string, what: string][]][] = [
 ];
 
 const FORMATS: [name: string, limits: string][] = [
-  ['한글 HWP, HWPX', '드물게 글이 겹치거나 빠질 수 있으며, 그런 쪽은 위쪽 줄에 알려 줍니다. Word로 바꾸면 메모, 차트, 글맵시처럼 옮기지 못한 것을 파일 옆에 적어 줍니다.'],
+  ['한글 HWP, HWPX', '드물게 글이 겹치거나 빠질 수 있으며, 그런 페이지는 위쪽 줄에 알려 줍니다. Word로 바꾸면 메모, 차트, 글맵시처럼 옮기지 못한 것을 파일 옆에 적어 줍니다.'],
   ['한쇼 SHOW', '일부만 열립니다. 열리지 않으면 한쇼에서 PPTX나 PDF로 저장해 열어 주세요.'],
   ['PowerPoint PPTX', '애니메이션과 동영상은 움직이지 않습니다. 예전 PPT 파일은 열 수 없습니다.'],
   ['PDF', '그림으로 스캔한 문서는 PDF 도구의 [글자 인식]으로 새 파일을 만들면 글을 찾고 복사할 수 있습니다. 한글, Word, PPT도 PDF로 바꿔 저장할 수 있습니다. PDF를 Word로 바꾸면 문단과 표를 짐작해 다시 짜므로 원본과 견주어 보세요. 편집을 막아 둔 문서는 다루지 않습니다.'],
   ['사진', 'JPG, PNG, GIF, WebP, BMP, SVG, AVIF, TIFF. 아이폰의 HEIC 사진은 아직 열 수 없습니다.'],
-  ['Word DOCX', '쪽 나눔이 Word와 조금 다를 수 있습니다. 예전 DOC 파일은 열 수 없습니다.'],
+  ['Word DOCX', '페이지 나눔이 Word와 조금 다를 수 있습니다. 예전 DOC 파일은 열 수 없습니다.'],
 ];
 
 /** 단축키, 지원 형식, 저장 위치, 오픈소스 고지 */

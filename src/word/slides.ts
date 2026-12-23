@@ -1,9 +1,9 @@
 import JSZip from 'jszip';
 
 export interface Slide {
-  /** 쪽을 그린 JPG */
+  /** 페이지를 그린 JPG */
   data: ArrayBuffer;
-  /** 쪽의 크기. 단위는 pt */
+  /** 페이지의 크기. 단위는 pt */
   width: number;
   height: number;
 }
@@ -16,7 +16,7 @@ const HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
 const NAMES = `xmlns:a="${MAIN}" xmlns:r="${LINKS}" xmlns:p="${DECK}"`;
 const EMPTY = '<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>';
 
-/** 쪽마다 그림 한 장을 꽉 채운 PPT 를 만든다. 슬라이드 크기는 첫 쪽을 따르고, 크기가 다른 쪽은 가운데에 맞춘다. */
+/** 페이지마다 그림 한 장을 꽉 채운 PPT 를 만든다. 슬라이드 크기는 첫 페이지를 따르고, 크기가 다른 페이지는 가운데에 맞춘다. */
 export async function writeSlides(slides: Slide[], signal?: AbortSignal): Promise<ArrayBuffer> {
   const zip = new JSZip();
   const put = (path: string, xml: string) => zip.file(path, HEAD + xml);
@@ -32,7 +32,7 @@ export async function writeSlides(slides: Slide[], signal?: AbortSignal): Promis
     zip.file(`ppt/media/page${n}.jpg`, slide.data, { compression: 'STORE' });
     put(
       `ppt/slides/slide${n}.xml`,
-      `<p:sld ${NAMES}><p:cSld><p:spTree>${EMPTY}<p:pic><p:nvPicPr><p:cNvPr id="2" name="${n}쪽"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="${Math.round((width - w) / 2)}" y="${Math.round((height - h) / 2)}"/><a:ext cx="${w}" cy="${h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`,
+      `<p:sld ${NAMES}><p:cSld><p:spTree>${EMPTY}<p:pic><p:nvPicPr><p:cNvPr id="2" name="${n}페이지"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="${Math.round((width - w) / 2)}" y="${Math.round((height - h) / 2)}"/><a:ext cx="${w}" cy="${h}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`,
     );
     put(`ppt/slides/_rels/slide${n}.xml.rels`, links([['slideLayout', '../slideLayouts/slideLayout1.xml'], ['image', `../media/page${n}.jpg`]]));
   }

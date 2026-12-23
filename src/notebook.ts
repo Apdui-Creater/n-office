@@ -23,9 +23,9 @@ interface Book {
   reviewed: boolean;
 }
 
-/** 화면이 쪽마다 노트를 보여 주고 고치는 데 쓰는 것. 묶음에서는 여러 문서의 노트가 하나처럼 보인다. */
+/** 화면이 페이지마다 노트를 보여 주고 고치는 데 쓰는 것. 묶음에서는 여러 문서의 노트가 하나처럼 보인다. */
 export interface Notes {
-  /** 노트를 불러와 쪽에 연결했는가 */
+  /** 노트를 불러와 페이지에 연결했는가 */
   readonly ready: boolean;
   /** 다른 창에서 고치고 있어 볼 수만 있다. */
   isLocked(page: number): boolean;
@@ -41,9 +41,9 @@ export interface Notes {
 
 export type SaveState = 'idle' | 'saving' | 'saved' | 'failed';
 
-/** 한 문서의 발표노트. 고치면 스스로 저장하고, 문서가 바뀌었으면 쪽을 다시 찾아 연결한다. */
+/** 한 문서의 발표노트. 고치면 스스로 저장하고, 문서가 바뀌었으면 페이지를 다시 찾아 연결한다. */
 export class Notebook implements Notes {
-  /** 노트를 불러와 쪽에 연결하기 전에는 고칠 수 없다. */
+  /** 노트를 불러와 페이지에 연결하기 전에는 고칠 수 없다. */
   ready = false;
   locked = false;
   state: SaveState = 'idle';
@@ -98,7 +98,7 @@ export class Notebook implements Notes {
     this.onChange?.();
   }
 
-  /** 쪽이 늘었을 때 부른다. */
+  /** 페이지가 늘었을 때 부른다. */
   pagesAdded(): void {
     this.wake?.();
   }
@@ -111,7 +111,7 @@ export class Notebook implements Notes {
     return this.book.notes;
   }
 
-  /** 문서가 바뀐 뒤 쪽이 달라졌거나 아직 연결하지 못한 노트 */
+  /** 문서가 바뀐 뒤 페이지가 달라졌거나 아직 연결하지 못한 노트 */
   get unsure(): Note[] {
     return this.book.notes.filter((note) => note.page === null || note.from !== undefined);
   }
@@ -150,7 +150,7 @@ export class Notebook implements Notes {
     this.replace(merge(others, [{ text, page, key: '', excerpt: '' }]));
   }
 
-  /** 연결하지 못한 노트를 모두 바뀌기 전의 쪽 번호로 연결한다. */
+  /** 연결하지 못한 노트를 모두 바뀌기 전의 페이지 번호로 연결한다. */
   linkAllByNumber(): void {
     const next = () => this.unsure.find((note) => note.page === null && this.fits(note.from));
     for (let note = next(); note; note = next()) this.link(note, note.from!);
@@ -181,7 +181,7 @@ export class Notebook implements Notes {
     );
   }
 
-  /** 파일에 든 노트를 노트가 없는 쪽에만 채운다. 채운 개수를 돌려준다. */
+  /** 파일에 든 노트를 노트가 없는 페이지에만 채운다. 채운 개수를 돌려준다. */
   async fillFromFile(): Promise<number> {
     const added = (await this.notesInFile()).filter(({ page }) => !this.textAt(page!));
     if (added.length) this.replace([...this.book.notes, ...added]);
@@ -305,7 +305,7 @@ export class Notebook implements Notes {
     }
   }
 
-  /** 새로 쓰거나 연결한 노트에, 그 쪽의 글을 나타내는 값을 붙인다. */
+  /** 새로 쓰거나 연결한 노트에, 그 페이지의 글을 나타내는 값을 붙인다. */
   private async fillMarks(): Promise<void> {
     for (const note of this.book.notes) {
       if (note.page === null || note.key || note.excerpt) continue;
@@ -318,7 +318,7 @@ export class Notebook implements Notes {
     return texts.flatMap((text, page) => (text ? [{ text, page, key: '', excerpt: '' }] : []));
   }
 
-  /** 연결된 쪽의 글이 노트를 쓸 때와 같은가. 내용이 같은 문서도 쪽 나눔이 달라질 수 있어 확인한다. */
+  /** 연결된 페이지의 글이 노트를 쓸 때와 같은가. 내용이 같은 문서도 페이지 나눔이 달라질 수 있어 확인한다. */
   private async stillMatches(notes: readonly Note[]): Promise<boolean> {
     for (const { page, key } of notes) {
       if (page === null || !key) continue;
@@ -334,7 +334,7 @@ export class Notebook implements Notes {
     return this.content.pages.map(({ source }) => markOf(source));
   }
 
-  /** 조건이 맞거나 쪽이 모두 정해질 때까지 기다린다. */
+  /** 조건이 맞거나 페이지가 모두 정해질 때까지 기다린다. */
   private async until(met: () => boolean): Promise<void> {
     while (!met() && !this.engine.complete && !this.content.cut) {
       await new Promise<void>((done) => (this.wake = done));

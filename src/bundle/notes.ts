@@ -18,7 +18,7 @@ export class JoinedNotes implements Notes {
     return this.books[this.engine.at(page).index];
   }
 
-  /** 노트 칸이 그 쪽이 든 문서만 보게 한다. */
+  /** 노트 칸이 그 페이지가 든 문서만 보게 한다. */
   placeAt(page: number, view: Place): Place {
     const { first } = this.engine.at(page).part;
     return {
@@ -29,7 +29,7 @@ export class JoinedNotes implements Notes {
     };
   }
 
-  /** 확인할 노트가 있는 첫 문서의 첫 쪽 */
+  /** 확인할 노트가 있는 첫 문서의 첫 페이지 */
   get reviewPage(): number | undefined {
     return this.engine.parts[this.books.findIndex((book) => book.needsReview)]?.first;
   }

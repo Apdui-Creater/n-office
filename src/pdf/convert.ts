@@ -33,14 +33,14 @@ export async function convert(data: ArrayBuffer, signal: AbortSignal, step: (tex
   const engine = await openDocument(data, { signal, askPassword: () => Promise.reject(new DocumentError('암호가 걸린 문서라 열 수 없음', '')) });
   try {
     await allPages(engine, signal);
-    if (!engine.pages.length) throw new DocumentError('쪽이 없는 문서', '');
+    if (!engine.pages.length) throw new DocumentError('페이지가 없는 문서', '');
     await engine.checked;
     signal.throwIfAborted();
     const content = new Content(engine);
     await content.read();
     const { headings } = await content.outline();
     const total = engine.pages.length;
-    const made = await print(engine, signal, (page) => step(`PDF로 바꾸는 중… ${page + 1} / ${total}쪽`)).catch((error) => {
+    const made = await print(engine, signal, (page) => step(`PDF로 바꾸는 중… ${page + 1} / ${total}페이지`)).catch((error) => {
       if (signal.aborted) throw error;
       console.error(error);
       throw new DocumentError('PDF로 바꾸지 못함', '');

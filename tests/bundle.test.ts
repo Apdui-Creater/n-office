@@ -21,10 +21,10 @@ function joined() {
   ]);
 }
 
-test('이어 놓은 쪽을 파일과 그 안의 쪽으로 가른다', () => {
+test('이어 놓은 페이지를 파일과 그 안의 페이지로 가른다', () => {
   const engine = joined();
   assert.equal(engine.pages.length, 8);
-  assert.deepEqual([0, 2, 3, 6, 7].map((page) => engine.placeOf(page)), ['규정.hwp 1쪽', '규정.hwp 3쪽', '발표.pptx 1쪽', '발표.pptx 4쪽', '사진.jpg']);
+  assert.deepEqual([0, 2, 3, 6, 7].map((page) => engine.placeOf(page)), ['규정.hwp 1페이지', '규정.hwp 3페이지', '발표.pptx 1페이지', '발표.pptx 4페이지', '사진.jpg']);
   assert.deepEqual(engine.limits.map(({ text, pages }) => [text, pages]), [['규정.hwp: 글꼴', [1]], ['규정.hwp: 전체', undefined]]);
 });
 
@@ -43,7 +43,7 @@ test('파일 이름 아래에 목차를 둔다', async () => {
   );
 });
 
-test('발표는 문서마다 정한 쪽에서 시작하고 숨긴 쪽을 건너뛴다', () => {
+test('발표는 문서마다 정한 페이지에서 시작하고 숨긴 페이지를 건너뛴다', () => {
   const deck = new Deck(joined(), 0, 'page', SCREEN);
   deck.goToFirst();
   const seen = [deck.position.page];

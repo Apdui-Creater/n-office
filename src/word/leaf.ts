@@ -1,4 +1,4 @@
-/** PDF 한 쪽에서 꺼낸 것. 왼쪽 위에서부터 잰 pt 이다. */
+/** PDF 한 페이지에서 꺼낸 것. 왼쪽 위에서부터 잰 pt 이다. */
 export interface Leaf {
   width: number;
   height: number;
@@ -8,9 +8,9 @@ export interface Leaf {
   images: Image[];
   /** 굽은 선이나 비스듬한 선처럼 표가 아닌 그림이 있는 자리 */
   art: Box[];
-  /** 쪽의 한 부분을 그림으로 떠낸다. */
+  /** 페이지의 한 부분을 그림으로 떠낸다. */
   shoot(box: Box): Promise<{ data: Uint8Array; type: string }>;
-  /** 누르면 열리는 주소. 문서 안의 다른 쪽으로 가는 것은 url 이 비었다. */
+  /** 누르면 열리는 주소. 문서 안의 다른 페이지로 가는 것은 url 이 비었다. */
   links?: (Box & { url: string })[];
   /** 무슨 글자인지 적혀 있지 않은 글자의 수 */
   unread?: number;

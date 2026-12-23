@@ -11,7 +11,7 @@ const HEIGHT = 176;
 /** 작은 그림에서도 글씨가 뭉개지지 않게 두 배로 그린다. */
 const DENSITY = Math.max(2, devicePixelRatio);
 
-/** 화면에 보이는 쪽만 한 장씩 그리고, 멀어지면 지운다. 천 쪽이 넘는 문서도 가볍다. */
+/** 화면에 보이는 페이지만 한 장씩 그리고, 멀어지면 지운다. 천 페이지가 넘는 문서도 가볍다. */
 export class Thumbs {
   private what = new Map<Element, Draw>();
   private seen: IntersectionObserver;
@@ -38,7 +38,7 @@ export class Thumbs {
   show(host: HTMLElement, draw: Draw): void {
     this.what.set(host, draw);
     this.seen.unobserve(host);
-    this.seen.observe(host); // 이미 보이는 자리도 다시 알려 주므로 돌린 쪽을 새로 그린다
+    this.seen.observe(host); // 이미 보이는 자리도 다시 알려 주므로 돌린 페이지를 새로 그린다
   }
 
   forget(host: HTMLElement): void {
@@ -73,7 +73,7 @@ function sheet(width: number, height: number): [HTMLCanvasElement, number] {
 
 type Over = (pen: CanvasRenderingContext2D, size: Size) => Promise<void>;
 
-/** `over` 는 다 그린 쪽 위에 pt 단위로 덧그린다. */
+/** `over` 는 다 그린 페이지 위에 pt 단위로 덧그린다. */
 export async function drawPage(doc: PDFDocumentProxy, index: number, turns: number, over?: Over): Promise<HTMLCanvasElement> {
   const page = await doc.getPage(index + 1);
   const rotation = (page.rotate + turns * 90) % 360;
@@ -127,7 +127,7 @@ export async function decorate(pen: CanvasRenderingContext2D, size: Size, { trim
   pen.fill('evenodd');
 }
 
-/** 크게 볼 쪽. width 는 화면에서의 너비다. bare 면 양식 칸을 그리지 않는다. */
+/** 크게 볼 페이지. width 는 화면에서의 너비다. bare 면 양식 칸을 그리지 않는다. */
 export async function drawSheet(doc: PDFDocumentProxy, index: number, turns: number, width: number, bare = false): Promise<HTMLCanvasElement> {
   const page = await doc.getPage(index + 1);
   const rotation = (page.rotate + turns * 90) % 360;

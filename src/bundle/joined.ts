@@ -11,21 +11,21 @@ export interface Member {
   name: string;
   file: Blob;
   password: string;
-  /** 발표를 시작할 쪽. 0부터 */
+  /** 발표를 시작할 페이지. 0부터 */
   start: number;
 }
 
 export interface Part {
   name: string;
   engine: Engine;
-  /** 이 파일의 첫 쪽이 전체에서 몇 번째인가 */
+  /** 이 파일의 첫 페이지가 전체에서 몇 번째인가 */
   first: number;
 }
 
-/** 이어 놓은 쪽의 너비. 문서와 사진의 크기가 제각각이라 파일마다 첫 쪽을 여기에 맞춘다. */
+/** 이어 놓은 페이지의 너비. 문서와 사진의 크기가 제각각이라 파일마다 첫 페이지를 여기에 맞춘다. */
 const WIDTH = 794;
 
-/** 문서와 사진을 끝까지 연다. 앞 문서의 쪽 수를 알아야 뒤 문서의 자리가 정해진다. */
+/** 문서와 사진을 끝까지 연다. 앞 문서의 페이지 수를 알아야 뒤 문서의 자리가 정해진다. */
 export async function openMember(file: Blob, options: OpenOptions): Promise<Engine> {
   const data = await file.arrayBuffer();
   const kind = detectImage(new Uint8Array(data));
@@ -33,7 +33,7 @@ export async function openMember(file: Blob, options: OpenOptions): Promise<Engi
   const engine = await openDocument(data, options);
   try {
     await allPages(engine, options.signal);
-    if (!engine.pages.length) throw new DocumentError('쪽이 없는 문서', '');
+    if (!engine.pages.length) throw new DocumentError('페이지가 없는 문서', '');
     return engine;
   } catch (error) {
     engine.close();
@@ -46,7 +46,7 @@ export class JoinedEngine implements Engine {
   readonly parts: readonly Part[];
   readonly pages: readonly PageSize[];
   readonly complete = true;
-  /** 문서마다 시작 쪽 앞과, 그 문서가 숨긴 쪽은 발표에서 건너뛴다. */
+  /** 문서마다 시작 페이지 앞과, 그 문서가 숨긴 페이지는 발표에서 건너뛴다. */
   readonly hidden: ReadonlySet<number>;
   onProgress?: (error?: unknown) => void;
   private scales: number[];
@@ -70,7 +70,7 @@ export class JoinedEngine implements Engine {
     this.pages = this.parts.flatMap(({ engine }, i) => engine.pages.map(({ width, height }) => ({ width: width * this.scales[i], height: height * this.scales[i] })));
   }
 
-  /** 그 쪽이 든 파일과, 그 파일에서 몇 번째 쪽인가 */
+  /** 그 페이지가 든 파일과, 그 파일에서 몇 번째 페이지인가 */
   at(page: number): { part: Part; index: number; page: number } {
     const index = this.parts.findLastIndex(({ first }) => first <= page);
     const part = this.parts[index];
@@ -79,7 +79,7 @@ export class JoinedEngine implements Engine {
 
   placeOf(page: number): string {
     const { part, page: own } = this.at(page);
-    return part.engine.pages.length > 1 ? `${part.name} ${own + 1}쪽` : part.name;
+    return part.engine.pages.length > 1 ? `${part.name} ${own + 1}페이지` : part.name;
   }
 
   get limits(): readonly Limit[] {

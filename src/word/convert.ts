@@ -37,7 +37,7 @@ function work(job: WordJob, signal: AbortSignal, transfer: Transferable[] = []):
 /** 한글 문서에 적힌 글, 표, 그림을 그대로 옮긴다. */
 export const hwpToWord = (data: ArrayBuffer, zipped: boolean, as: Editable, signal: AbortSignal): Promise<Made> => work({ data, zipped, as }, signal, [data]);
 
-/** PDF 는 글자의 자리만 알므로 문단과 표를 어림해 다시 짠다. scans 면 스캔한 쪽의 글자도 읽는다. doc 은 글꼴 이름을 남겨 연 것이어야 한다. */
+/** PDF 는 글자의 자리만 알므로 문단과 표를 어림해 다시 짠다. scans 면 스캔한 페이지의 글자도 읽는다. doc 은 글꼴 이름을 남겨 연 것이어야 한다. */
 export async function pdfToWord(doc: PDFDocumentProxy, pages: Turned[], scans: boolean, as: Editable, signal: AbortSignal, step: Step): Promise<Made> {
   const painter = new Painter(browser);
   const reader = new Reader(signal);
@@ -47,7 +47,7 @@ export async function pdfToWord(doc: PDFDocumentProxy, pages: Turned[], scans: b
   try {
     const writing = await layOut(pages.length, async (i) => {
       signal.throwIfAborted();
-      step(`글과 표를 찾는 중… ${i + 1} / ${pages.length}쪽`);
+      step(`글과 표를 찾는 중… ${i + 1} / ${pages.length}페이지`);
       const { index, turns } = pages[i];
       const leaf = await readLeaf(doc, index, turns, painter);
       const layer = scans && (await readScan(doc, index, turns, reader, signal, true));
@@ -75,12 +75,12 @@ export async function pdfToWord(doc: PDFDocumentProxy, pages: Turned[], scans: b
   }
 }
 
-/** 쪽마다 그림 한 장인 PPT 로 만든다. */
+/** 페이지마다 그림 한 장인 PPT 로 만든다. */
 export async function toSlides(doc: PDFDocumentProxy, pages: Turned[], dpi: number, signal: AbortSignal, step: Step): Promise<Made> {
   const slides: Slide[] = [];
   for (const [i, { index, turns }] of pages.entries()) {
     signal.throwIfAborted();
-    step(`쪽을 그리는 중… ${i + 1} / ${pages.length}쪽`);
+    step(`페이지를 그리는 중… ${i + 1} / ${pages.length}페이지`);
     const page = await doc.getPage(index + 1);
     const { width, height } = page.getViewport({ scale: 1, rotation: (page.rotate + turns * 90) % 360 });
     slides.push({ data: await pictureOf(doc, index, turns, 'jpg', dpi, signal), width, height });

@@ -14,7 +14,7 @@ import { shrink, type Encode, type Level } from './shrink.ts';
 /** 워터마크. 글도 그림으로 만들어 넣으므로 어느 글꼴이든 쓸 수 있다. */
 export interface Stamp {
   png: ArrayBuffer;
-  /** 쪽의 짧은 변에 대한 크기 */
+  /** 페이지의 짧은 변에 대한 크기 */
   width: number;
   height: number;
   /** 0~1 */
@@ -24,7 +24,7 @@ export interface Stamp {
 }
 
 export interface Numbers {
-  /** 쪽마다 적을 글. 빈 글이면 적지 않는다. */
+  /** 페이지마다 적을 글. 빈 글이면 적지 않는다. */
   texts: string[];
   /** 3×3 칸에서의 자리 */
   place: number;
@@ -32,18 +32,18 @@ export interface Numbers {
   size: number;
 }
 
-/** 모은 쪽에 마지막으로 할 일. 압축, 여백 자르기, 워터마크, 쪽 번호, 표시, 양식, 암호 차례로 한다. */
+/** 모은 페이지에 마지막으로 할 일. 압축, 여백 자르기, 워터마크, 페이지 번호, 표시, 양식, 암호 차례로 한다. */
 export interface Finish {
-  /** 쪽마다 남길 자리. 보이는 방향에서의 비율이다. */
+  /** 페이지마다 남길 자리. 보이는 방향에서의 비율이다. */
   trims?: (Rect | undefined)[];
   stamp?: Stamp;
   numbers?: Numbers;
   compress?: Level;
-  /** 쪽마다 얹을 표시 */
+  /** 페이지마다 얹을 표시 */
   marks?: Placed[][];
   /** 양식에 적은 값 */
   answers?: Answers;
-  /** 스캔한 쪽마다 읽어 낸 글 */
+  /** 스캔한 페이지마다 읽어 낸 글 */
   read?: (Layer | undefined)[];
   /** 새 파일을 여는 데 쓸 암호 */
   secret?: string;
@@ -58,10 +58,10 @@ export interface Aids {
 export type Matrix = [number, number, number, number, number, number];
 
 const MM = 72 / 25.4;
-/** 쪽 번호와 용지 끝 사이 */
+/** 페이지 번호와 용지 끝 사이 */
 const EDGE = 9 * MM;
 
-/** 보이는 쪽의 크기와, 보이는 쪽의 왼쪽 아래를 0으로 한 자리를 쪽 안의 자리로 옮기는 셈. away 는 그만큼 덜 돌린 방향에서 본다. */
+/** 보이는 페이지의 크기와, 보이는 페이지의 왼쪽 아래를 0으로 한 자리를 페이지 안의 자리로 옮기는 셈. away 는 그만큼 덜 돌린 방향에서 본다. */
 export function view(page: PDFPage, away = 0): Size & { matrix: Matrix } {
   const media = page.getMediaBox();
   const crop = page.getCropBox();
@@ -82,14 +82,14 @@ export function view(page: PDFPage, away = 0): Size & { matrix: Matrix } {
   }
 }
 
-/** 보이는 쪽에서 글 한 줄의 왼쪽 위 자리. 화면의 작은 그림도 같은 셈을 쓴다. */
+/** 보이는 페이지에서 글 한 줄의 왼쪽 위 자리. 화면의 작은 그림도 같은 셈을 쓴다. */
 export function numberSpot(place: number, page: Size, text: Size): { x: number; y: number } {
   const edge = Math.min(EDGE, page.width / 8, page.height / 8);
   const along = (step: number, room: number, own: number) => [edge, (room - own) / 2, room - own - edge][step];
   return { x: along(place % 3, page.width, text.width), y: along(Math.floor(place / 3), page.height, text.height) };
 }
 
-/** 보이는 쪽에서 워터마크가 놓일 자리 */
+/** 보이는 페이지에서 워터마크가 놓일 자리 */
 export function stampSpots({ width, height, place }: Pick<Stamp, 'width' | 'height' | 'place'>, page: Size): Rect[] {
   const short = Math.min(page.width, page.height);
   const [w, h] = [width * short, height * short];
@@ -157,7 +157,7 @@ const partsOf = (page: PDFPage) => {
   return contents instanceof PDFArray ? contents.asArray() : [page.node.get(PDFName.of('Contents'))!];
 };
 
-/** 쪽을 그리는 명령. 읽지 못하면 던진다. */
+/** 페이지를 그리는 명령. 읽지 못하면 던진다. */
 export function contentOf(page: PDFPage): string {
   let text = '';
   for (const part of partsOf(page)) {
@@ -167,7 +167,7 @@ export function contentOf(page: PDFPage): string {
   return text;
 }
 
-/** 상태를 되돌리지 않고 끝난 쪽에서는 새로 얹는 것의 크기와 자리가 틀어진다. 모자란 만큼 채운다. */
+/** 상태를 되돌리지 않고 끝난 페이지에서는 새로 얹는 것의 크기와 자리가 틀어진다. 모자란 만큼 채운다. */
 function balance(page: PDFPage): void {
   const { context } = page.doc;
   let text;

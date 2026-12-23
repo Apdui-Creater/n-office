@@ -24,7 +24,7 @@ const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships
 const PACKAGE = 'http://schemas.openxmlformats.org/package/2006';
 const WORD = 'application/vnd.openxmlformats-officedocument.wordprocessingml';
 const MIME: Record<string, string> = { png: 'image/png', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', tiff: 'image/tiff', emf: 'image/x-emf', wmf: 'image/x-wmf' };
-/** Word 의 쪽은 이보다 크거나 작을 수 없다. */
+/** Word 의 페이지는 이보다 크거나 작을 수 없다. */
 const LONGEST = 1584;
 
 /** 따로 적히는 파일 하나와 그 안에서 쓰는 다른 파일의 이름표 */

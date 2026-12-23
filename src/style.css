@@ -13,7 +13,7 @@
   --line: #dde6e3;
   --shadow: 0 1px 2px rgb(28 43 41 / 6%), 0 6px 20px rgb(28 43 41 / 7%);
 }
-/* 문서의 글꼴 자리는 화면 글꼴을 따르지 않는다. 쪽 나눔이 달라질 수 있다. */
+/* 문서의 글꼴 자리는 화면 글꼴을 따르지 않는다. 페이지 나눔이 달라질 수 있다. */
 .page, .stage, .sheet, .thumbnail { word-break: normal; font-family: 'Malgun Gothic', '맑은 고딕', sans-serif; }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -340,7 +340,7 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 .rename-list li > button { padding: 0 6px; border: 0; background: none; color: var(--muted); }
 .rename-old, .rename-list .same .rename-new { color: var(--muted); }
 .rename-arrow { color: var(--accent); }
-/* PDF 쪽 */
+/* PDF 페이지 */
 .cards { position: relative; flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); align-content: start; gap: 14px; padding: 6px 8px; }
 .cards.dragging { cursor: grabbing; }
 .card { position: relative; display: flex; flex-direction: column; align-items: center; padding: 10px 8px 8px; border: 2px solid transparent; border-radius: 12px; background: #fff; box-shadow: var(--shadow); cursor: grab; user-select: none; touch-action: pan-y; }
@@ -383,7 +383,7 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 .tasks .task-use { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-save { display: flex; gap: 6px; margin: 10px 0 0; }
 .task-save input { flex: 1; min-width: 0; font: inherit; padding: 6px 9px; }
-/* 크게 펼친 쪽. 겹 안의 자리는 쪽에 대한 비율이고, --pt 는 쪽에서의 1pt 다. */
+/* 크게 펼친 페이지. 겹 안의 자리는 페이지에 대한 비율이고, --pt 는 페이지에서의 1pt 다. */
 .sheets { --zoom: 1; flex: 1; min-height: 0; overflow: auto; padding: 4px 8px; }
 .sheets[data-pen='light'], .sheets[data-pen='cover'] { --cursor: crosshair; }
 .sheets[data-pen='text'] { --cursor: text; }
@@ -395,7 +395,7 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 .leaf-host canvas { display: block; width: 100% !important; height: 100%; }
 .leaf-layer { position: absolute; inset: 0; pointer-events: none; }
 .leaf-layer > * { pointer-events: auto; }
-/* 돌아간 겹만 따로 놓는다. 똑바른 겹은 쪽과 섞여야 형광펜 밑의 글이 보인다. */
+/* 돌아간 겹만 따로 놓는다. 똑바른 겹은 페이지와 섞여야 형광펜 밑의 글이 보인다. */
 .leaf-layer:is([data-away='1'], [data-away='2'], [data-away='3']) { inset: auto; left: 50%; top: 50%; width: 100cqw; height: calc(100cqw * var(--tall)); translate: -50% -50%; }
 .leaf-layer:not([data-away='0']) > [data-kind='light'] { opacity: 0.5; }
 .leaf-layer[data-away='1'] { rotate: 90deg; }
@@ -473,7 +473,7 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
   .tool-body > .tool-middle { height: 340px; }
   .tool-files { max-height: 160px; }
 }
-/* PDF 로 찍을 쪽. 화면 밖에 두되 그려지게는 해야 그림과 글꼴을 읽는다. */
+/* PDF 로 찍을 페이지. 화면 밖에 두되 그려지게는 해야 그림과 글꼴을 읽는다. */
 #print { position: absolute; top: 0; left: -200000px; }
 #print > div { position: relative; overflow: hidden; margin: 0; box-shadow: none; break-after: page; }
 @media print {

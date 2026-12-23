@@ -36,7 +36,7 @@ test('조문 번호를 붙이고, 같은 조의 예외를 함께 알린다', () 
   const { sentences } = summarize(LAW, 'long');
   const report = sentences.find(({ article }) => article === '제2조(보고)');
   assert.match(report?.exception ?? '', /^다만, 수익자가 동의한/);
-  assert.match(toText(summarize(LAW, 'long'), '규정.hwp'), /제2조\(보고\) .*\(2쪽\)\r\n {2}예외: 다만/);
+  assert.match(toText(summarize(LAW, 'long'), '규정.hwp'), /제2조\(보고\) .*\(2페이지\)\r\n {2}예외: 다만/);
 });
 
 test('짧은 문서에서 수를 억지로 채우지 않고, 비슷한 문장은 하나만 남긴다', () => {

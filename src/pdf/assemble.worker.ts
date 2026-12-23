@@ -11,14 +11,14 @@ export interface SourceFile {
   id: number;
   name: string;
   password: string;
-  /** 화면에서 센 쪽 수. 다르면 그사이 파일이 바뀐 것이다. */
+  /** 화면에서 센 페이지 수. 다르면 그사이 파일이 바뀐 것이다. */
   pages: number;
-  /** PDF 의 내용, 또는 한 쪽씩 만들 사진 */
+  /** PDF 의 내용, 또는 한 페이지씩 만들 사진 */
   data: ArrayBuffer | PhotoPage[];
   paper: Paper;
   /** 책갈피로 넣을 목차 */
   headings?: Heading[];
-  /** 가린 쪽을 대신할 그림 */
+  /** 가린 페이지를 대신할 그림 */
   cover?: boolean;
 }
 
@@ -38,7 +38,7 @@ async function run(job: Job): Promise<Answer> {
       console.error(error);
       return { problem: `${name}: 손상됐거나 지원하지 않는 방식으로 만든 파일입니다` };
     }
-    if (sources[id].doc.getPageCount() !== pages) return { problem: `${name}: 쪽 수가 맞지 않습니다. 파일을 빼고 다시 추가해 주세요` };
+    if (sources[id].doc.getPageCount() !== pages) return { problem: `${name}: 페이지 수가 맞지 않습니다. 파일을 빼고 다시 추가해 주세요` };
     return { opened: true };
   }
   const { data, losses } = await assemble(sources, job.make, job.finish && ((target) => finish(target, job.finish!, { encode, font })));

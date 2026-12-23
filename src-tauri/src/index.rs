@@ -59,7 +59,7 @@ pub struct Entry {
     source: Source,
     /// 글자가 하나도 없는 문서. 그림으로만 된 문서다.
     empty: bool,
-    /// 글을 읽지 못해 색인에서 빠진 쪽(0부터)
+    /// 글을 읽지 못해 색인에서 빠진 페이지(0부터)
     unread: Vec<u32>,
 }
 
@@ -102,7 +102,7 @@ pub struct Found {
     name: String,
     folder: String,
     source: Source,
-    /// 찾은 쪽의 전체 수. `pages` 에는 앞의 일부만 담는다.
+    /// 찾은 페이지의 전체 수. `pages` 에는 앞의 일부만 담는다.
     total: u32,
     pages: Vec<FoundPage>,
 }
@@ -403,7 +403,7 @@ impl Index {
         Ok(())
     }
 
-    /// 실패했거나 일부 쪽을 읽지 못한 문서를 다시 줄에 세운다.
+    /// 실패했거나 일부 페이지를 읽지 못한 문서를 다시 줄에 세운다.
     pub fn retry(&self, id: i64) -> Result<()> {
         self.database.lock().unwrap().execute("UPDATE documents SET state = 'waiting', error = NULL WHERE id = ?1", [id])?;
         Ok(())
@@ -482,7 +482,7 @@ impl Index {
             .map(|path| path.map(PathBuf::from))
     }
 
-    /// `wanted` 가 든 쪽을 문서별로 묶는다. `first` 가 든 쪽을 앞에 둔다(조문 제목).
+    /// `wanted` 가 든 페이지를 문서별로 묶는다. `first` 가 든 페이지를 앞에 둔다(조문 제목).
     pub fn search(&self, wanted: &str, first: &str) -> Result<Vec<Found>> {
         if wanted.is_empty() {
             return Ok(Vec::new());

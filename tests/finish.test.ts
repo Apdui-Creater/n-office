@@ -29,7 +29,7 @@ async function seen(data: Uint8Array, number: number) {
   };
 }
 
-test('돌아간 쪽과 잘린 쪽에도 보이는 방향으로 번호를 적는다', async () => {
+test('돌아간 페이지와 잘린 페이지에도 보이는 방향으로 번호를 적는다', async () => {
   const doc = await PDFDocument.create();
   for (const turn of [0, 90, 180, 270]) {
     const page = doc.addPage([400, 600]);
@@ -62,7 +62,7 @@ test('보이는 방향에서 고른 만큼 여백을 자른다', async () => {
   assert.deepEqual(boxes, [[40, 180, 200, 300], [80, 60, 200, 300], [160, 120, 200, 300], [0, 0, 400, 600]]);
 });
 
-test('워터마크는 그림 하나를 모든 쪽이 함께 쓴다', async () => {
+test('워터마크는 그림 하나를 모든 페이지가 함께 쓴다', async () => {
   const doc = await PDFDocument.create();
   for (let i = 0; i < 5; i++) doc.addPage([400, 600]);
   const file = readFileSync('tests/fixtures/photos/10 투명.png');
@@ -116,7 +116,7 @@ test('담아 둔 상태와 되돌린 상태를 센다. 글과 그림 속의 글�
   same('q[(Q)3(q)]TJ/a<</MCID 0>>BDC EMC Q', 0, 0);
 });
 
-test('상태를 되돌리지 않고 끝난 쪽에도 제자리에 번호를 적는다', async () => {
+test('상태를 되돌리지 않고 끝난 페이지에도 제자리에 번호를 적는다', async () => {
   for (const content of ['q 0.1 0 0 0.1 5 5 cm q 2 0 0 2 0 0 cm q', 'Q Q 0.1 0 0 0.1 0 0 cm', '0.1 0 0 0.1 0 0 cm q']) {
     const doc = await PDFDocument.create();
     const page = doc.addPage([400, 600]);

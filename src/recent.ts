@@ -29,7 +29,7 @@ function row(entry: RecentDocument, redraw: () => void): HTMLLIElement {
       'span',
       { className: 'recent-text' },
       element('span', { className: 'recent-name' }, entry.name),
-      element('span', { className: 'recent-place' }, isPhoto(entry.name) ? entry.folder : `${entry.page + 1}쪽까지 봄 · ${entry.folder}`),
+      element('span', { className: 'recent-place' }, isPhoto(entry.name) ? entry.folder : `${entry.page + 1}페이지까지 봄 · ${entry.folder}`),
     ),
   );
   const remove = button('×', () => void removeRecent(entry.path).then(redraw), {
@@ -54,7 +54,7 @@ function clearing(redraw: () => void): HTMLElement {
   const box = element('p', { className: 'recent-clear' });
   const ask = () =>
     box.replaceChildren(
-      '문서 목록과 마지막으로 본 쪽, 확대율을 지웁니다. 원본 파일은 지워지지 않습니다. ',
+      '문서 목록과 마지막으로 본 페이지, 확대율을 지웁니다. 원본 파일은 지워지지 않습니다. ',
       button('지우기', () => void clearRecent().then(redraw)),
       ' ',
       button('취소', reset),

@@ -46,7 +46,7 @@ let measureFont = '';
 
 /** 한 번에 배치할 문단 수. 그사이 들어온 그리기 요청이 오래 기다리지 않을 만큼만 한다. */
 const PARAGRAPHS_PER_STEP = 200;
-/** 한 번에 검사할 쪽 수 */
+/** 한 번에 검사할 페이지 수 */
 const PAGES_PER_STEP = 10;
 
 let doc: HwpDocument | undefined;
@@ -54,7 +54,7 @@ let known = 0;
 const canvas = new OffscreenCanvas(1, 1);
 const post = (reply: HwpReply, transfer: Transferable[] = []) => self.postMessage(reply, transfer);
 
-/** 배치를 조금 진행하고 새로 정해진 쪽을 알린다. 다 끝나면 true. */
+/** 배치를 조금 진행하고 새로 정해진 페이지를 알린다. 다 끝나면 true. */
 function advance(throughPage: number): boolean {
   const state = JSON.parse(doc!.advanceViewportLayout(throughPage, PARAGRAPHS_PER_STEP));
   const sizes = [];
@@ -90,7 +90,7 @@ const missingFonts = (families: Iterable<string>): string[] =>
     .filter((names) => names.length && !names.some(installed))
     .map((names) => names[0]);
 
-/** 쪽을 모두 정한 뒤, 잘못 그려질 쪽과 없는 글꼴을 뒤에서 찾는다. 실패해도 문서를 보는 데는 지장이 없다. */
+/** 페이지를 모두 정한 뒤, 잘못 그려질 페이지와 없는 글꼴을 뒤에서 찾는다. 실패해도 문서를 보는 데는 지장이 없다. */
 function check(): void {
   const work = new HwpCheck(doc!);
   let page = 0;
@@ -133,7 +133,7 @@ self.onmessage = async ({ data: request }: MessageEvent<HwpRequest>) => {
       let complete = false;
       while (known === 0 && !complete) complete = advance(0);
       post({ kind: 'done', id: request.id, result: undefined });
-      // 첫 쪽을 먼저 그리게 하고 나머지 배치는 그 뒤에 한다.
+      // 첫 페이지를 먼저 그리게 하고 나머지 배치는 그 뒤에 한다.
       setTimeout(complete ? check : layoutRest, 100);
     } else if (request.op === 'render') {
       doc!.renderViewportPageToCanvas(request.page, canvas, request.scale);

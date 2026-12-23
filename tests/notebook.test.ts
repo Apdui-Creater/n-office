@@ -20,7 +20,7 @@ function store() {
 }
 
 async function open(): Promise<Notebook> {
-  const engine = fakeEngine(['첫째 쪽', '둘째 쪽']);
+  const engine = fakeEngine(['첫째 페이지', '둘째 페이지']);
   const notebook = new Notebook(engine, new Content(engine), 'a.hwp', 'hash');
   await notebook.open();
   return notebook;
@@ -70,7 +70,7 @@ test('지운 뒤에 새로 쓴 노트는 저장한다', async () => {
 test('노트를 불러오는 도중에 지우면 앞서 읽은 노트를 버린다', async () => {
   const disk = store();
   disk.saved = { hash: 'hash', notes: [{ text: '지울 노트', page: 0, key: '', excerpt: '' }], reviewed: true };
-  const engine = fakeEngine(['첫째 쪽']);
+  const engine = fakeEngine(['첫째 페이지']);
   const notebook = new Notebook(engine, new Content(engine), 'a.hwp', 'hash');
   const opening = notebook.open();
   disk.saved = undefined;

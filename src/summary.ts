@@ -5,7 +5,7 @@ export interface Sentence {
   text: string;
   /** 0부터 */
   page: number;
-  /** 쪽 글에서의 범위 */
+  /** 페이지 글에서의 범위 */
   from: number;
   to: number;
   /** 들어 있는 조문. "제15조(신규상장)" */
@@ -18,7 +18,7 @@ export interface Summary {
   /** 문서 차례대로 */
   sentences: Sentence[];
   keywords: string[];
-  /** 쪽마다 대표 문장. 고를 문장이 없는 쪽은 undefined */
+  /** 페이지마다 대표 문장. 고를 문장이 없는 페이지는 undefined */
   pages: (Sentence | undefined)[];
 }
 
@@ -73,7 +73,7 @@ interface Line {
   to: number;
 }
 
-/** 여러 쪽에 되풀이되는 줄은 머리말이나 꼬리말이다. 쪽 번호가 달라도 같은 줄로 본다. */
+/** 여러 페이지에 되풀이되는 줄은 머리말이나 꼬리말이다. 페이지 번호가 달라도 같은 줄로 본다. */
 function repeatedLines(pages: readonly string[]): Set<string> {
   const seen = new Map<string, number>();
   for (const page of pages) {
@@ -141,9 +141,9 @@ function candidatesOf(pages: readonly string[]): Candidate[] {
   let cut = false;
   pages.forEach((source, page) => {
     const lines = paragraphs(source, skip);
-    // 차례 쪽은 대부분의 줄이 점선이나 쪽 번호로 끝난다.
+    // 차례 페이지는 대부분의 줄이 점선이나 페이지 번호로 끝난다.
     if (lines.filter(({ text }) => LEADER.test(text)).length > lines.length / 2) return;
-    // 앞 쪽에서 문장이 끝나지 않았으면 이 쪽의 첫 문장은 뒷부분뿐이다.
+    // 앞 페이지에서 문장이 끝나지 않았으면 이 페이지의 첫 문장은 뒷부분뿐이다.
     let tail = cut && !STARTS.test(lines[0]?.text ?? '');
     if (lines.length) cut = !/[.!?。]["”'’)）]*\s*$/.test(lines.at(-1)!.text);
     for (const line of lines) {
@@ -225,7 +225,7 @@ export function summarize(pages: readonly string[], length: Length): Summary {
     if (/다음 각|다음과 같/.test(text)) candidate.score *= 0.5;
     if (/\(목적\)/.test(candidate.article ?? '') && !annex) candidate.score *= 2;
     if (annex || /개정규정|적용례|경과조치|종전의?\s/.test(text)) candidate.score *= 0.3;
-    // 표지나 법령의 개정 이력처럼 문장이 드문 첫 쪽은 낮춘다.
+    // 표지나 법령의 개정 이력처럼 문장이 드문 첫 페이지는 낮춘다.
     if (page === 0 && pages.length > 3 && candidates.filter((c) => c.page === 0).length < 3) candidate.score *= 0.5;
     if (words.size < 3) candidate.score *= 0.6;
     // 앞 문장을 가리키는 말로 시작하면 따로 떼어 읽을 수 없다.
@@ -253,7 +253,7 @@ export function summarize(pages: readonly string[], length: Length): Summary {
 
 const plain = ({ text, page, from, to, article, exception }: Candidate): Sentence => ({ text, page, from, to, article, exception });
 
-/** 첫 쪽의 짧은 줄은 대개 문서 제목이다. */
+/** 첫 페이지의 짧은 줄은 대개 문서 제목이다. */
 function titleWords(pages: readonly string[]): Set<string> {
   const lines = (pages[0] ?? '').split('\n').filter((line) => line.trim() && line.length < 50);
   return new Set(lines.slice(0, 5).flatMap(wordsOf));
@@ -285,6 +285,6 @@ function keywordsOf(
 /** 다른 곳에 붙여 넣을 글 */
 export function toText({ sentences, keywords }: Summary, name: string): string {
   const line = ({ text, page, article, exception }: Sentence) =>
-    `- ${article ? `${article} ` : ''}${text} (${page + 1}쪽)${exception ? `\r\n  예외: ${exception}` : ''}`;
+    `- ${article ? `${article} ` : ''}${text} (${page + 1}페이지)${exception ? `\r\n  예외: ${exception}` : ''}`;
   return [name, '', ...sentences.map(line), '', ...(keywords.length ? [`핵심어: ${keywords.join(', ')}`] : [])].join('\r\n');
 }

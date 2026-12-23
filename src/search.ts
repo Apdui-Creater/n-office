@@ -8,7 +8,7 @@ export interface Folded {
 
 export interface Match {
   page: number;
-  /** 쪽 글에서의 범위 */
+  /** 페이지 글에서의 범위 */
   from: number;
   to: number;
   /** 찾는 조문의 제목인가 */
@@ -35,7 +35,7 @@ export function fold(text: string): Folded {
 
 const ARTICLE = /^제?(\d+)조(?:의(\d+))?$/;
 
-/** 색인에서 쪽을 추릴 때 쓰는 글. 조문이면 제목에 나오는 꼴도 함께 준다. */
+/** 색인에서 페이지를 추릴 때 쓰는 글. 조문이면 제목에 나오는 꼴도 함께 준다. */
 export function indexTerms(query: string): { wanted: string; first: string } {
   const wanted = fold(query).text;
   const article = ARTICLE.exec(wanted);

@@ -12,14 +12,14 @@ const THUMBNAIL_WIDTH = 132;
 /** 목록이 너무 길면 화면이 느려진다. 넘는 결과도 다음·이전으로는 갈 수 있다. */
 const MAX_LISTED = 300;
 const TYPING_DELAY = 200;
-const PANES: Record<Pane, string> = { outline: '목차', pages: '쪽', search: '검색', summary: '요약' };
+const PANES: Record<Pane, string> = { outline: '목차', pages: '페이지', search: '검색', summary: '요약' };
 
 /** 왼쪽 칸. 한 창은 문서 하나만 보여 주므로 창이 닫힐 때까지 그대로 쓴다. */
 export class Side {
   /** 닫혀 있으면 undefined */
   pane: Pane | undefined;
   onChange?: () => void;
-  /** 미리보기에서 표시할, 노트가 있는 쪽 */
+  /** 미리보기에서 표시할, 노트가 있는 페이지 */
   set noted(has: (page: number) => boolean) {
     this.thumbnails.markNotes(has);
   }
@@ -94,13 +94,13 @@ export class Side {
     if (pane !== 'pages') void this.content.read();
   }
 
-  /** 쪽이 늘었거나 보는 쪽이 바뀌었을 때 부른다. */
+  /** 페이지가 늘었거나 보는 페이지가 바뀌었을 때 부른다. */
   update(): void {
     if (this.pane === 'pages') this.thumbnails.update();
     if (this.pane === 'outline') this.outline.markCurrent();
   }
 
-  /** 새로 정해진 쪽의 글도 읽는다. 왼쪽 칸을 쓰지 않으면 읽지 않는다. */
+  /** 새로 정해진 페이지의 글도 읽는다. 왼쪽 칸을 쓰지 않으면 읽지 않는다. */
   pagesAdded(): void {
     this.update();
     if (this.content.pages.length || (this.pane && this.pane !== 'pages')) void this.content.read();
@@ -160,7 +160,7 @@ class OutlinePane {
   private async go({ title, page }: Heading): Promise<void> {
     const text = this.content.pages[page];
     const wanted = fold(title).text;
-    // 줄 첫머리에 있는 것을 먼저 고른다. 같은 쪽의 앞 글이 이 제목을 인용할 수 있다.
+    // 줄 첫머리에 있는 것을 먼저 고른다. 같은 페이지의 앞 글이 이 제목을 인용할 수 있다.
     const places = [...allIndexes(text?.text ?? '', wanted)].map((at) => text.starts[at]);
     const from = places.find((at) => /(^|\n)\s*$/.test(text.source.slice(0, at))) ?? places[0];
     const box = from === undefined ? undefined : (await this.content.textOf(page)).boxes(from, from + 1)[0];
@@ -199,7 +199,7 @@ class ThumbnailPane {
       const { width, height } = this.engine.pages[page];
       const picture = element('div', { className: 'thumbnail' });
       picture.style.height = `${(THUMBNAIL_WIDTH * height) / width}px`;
-      const item = button('', () => this.view.goTo(page), { ariaLabel: `${page + 1}쪽` });
+      const item = button('', () => this.view.goTo(page), { ariaLabel: `${page + 1}페이지` });
       item.classList.toggle('noted', this.noted(page));
       item.append(picture, String(page + 1));
       this.items.push(item);
@@ -263,7 +263,7 @@ class SearchPane {
     this.input.select();
   }
 
-  /** near 를 주면 그 쪽에 있는 결과부터 보여 준다. */
+  /** near 를 주면 그 페이지에 있는 결과부터 보여 준다. */
   find(query: string, near?: number): void {
     this.input.value = query;
     this.near = near;
@@ -294,7 +294,7 @@ class SearchPane {
     this.view.refreshMarks();
   }
 
-  /** 지금 보는 쪽부터 가장 가까운 결과로 간다. 조문은 제목으로 간다. */
+  /** 지금 보는 페이지부터 가장 가까운 결과로 간다. 조문은 제목으로 간다. */
   private selectFirst(): void {
     const heading = this.near === undefined ? this.matches.findIndex((m) => m.heading) : -1;
     const from = this.near ?? this.view.current;
@@ -359,7 +359,7 @@ class SearchPane {
   private message(): string {
     const { content, matches } = this;
     if (!this.query.trim()) return '';
-    if (!content.complete) return `아직 읽는 중입니다. ${content.pages.length}쪽까지 찾았습니다.`;
+    if (!content.complete) return `아직 읽는 중입니다. ${content.pages.length}페이지까지 찾았습니다.`;
     if (content.empty) return NO_TEXT;
     if (content.unread.length) {
       const missing = `${pageList(content.unread)}의 글을 읽지 못해 결과가 빠졌을 수 있습니다.`;

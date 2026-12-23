@@ -2,12 +2,12 @@ import { element } from './dom.ts';
 import type { Engine } from './engines/types.ts';
 import { printPage } from './platform.ts';
 
-/** 화면이 멈춘 것처럼 보이지 않게 쉬어 가는 쪽 수 */
+/** 화면이 멈춘 것처럼 보이지 않게 쉬어 가는 페이지 수 */
 const REST = 10;
 
 const rest = () => new Promise((done) => setTimeout(done));
 
-/** 뒤쪽 쪽까지 모두 정해질 때까지 기다린다. */
+/** 뒤쪽 페이지까지 모두 정해질 때까지 기다린다. */
 export function allPages(engine: Engine, signal: AbortSignal): Promise<void> {
   if (engine.complete) return Promise.resolve();
   return new Promise((resolve, reject) => {
@@ -17,7 +17,7 @@ export function allPages(engine: Engine, signal: AbortSignal): Promise<void> {
 }
 
 /**
- * 모든 쪽을 보이지 않는 자리에 늘어놓고 브라우저의 인쇄 기능으로 PDF 를 만든다.
+ * 모든 페이지를 보이지 않는 자리에 늘어놓고 브라우저의 인쇄 기능으로 PDF 를 만든다.
  * 글과 선이 그대로 들어가, 확대해도 또렷하고 글을 찾을 수 있다.
  */
 export async function print(engine: Engine, signal: AbortSignal, step: (page: number) => void): Promise<ArrayBuffer> {

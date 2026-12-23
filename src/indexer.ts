@@ -27,7 +27,7 @@ export class Indexer {
     onIndexCleared(() => (this.own = undefined));
   }
 
-  /** 이 창에 연 문서. 쪽이 모두 정해진 뒤에 부른다. */
+  /** 이 창에 연 문서. 페이지가 모두 정해진 뒤에 부른다. */
   opened(content: Content, hash: string, locked: boolean): void {
     this.own = { content, hash, locked };
     void this.work();
@@ -117,7 +117,7 @@ export class Indexer {
   }
 }
 
-/** 일부 쪽을 읽지 못했으면 그 쪽을 함께 남기고, 한 쪽도 읽지 못했으면 실패로 남긴다. */
+/** 일부 페이지를 읽지 못했으면 그 페이지를 함께 남기고, 한 페이지도 읽지 못했으면 실패로 남긴다. */
 function store(id: number, hash: string, content: Content): Promise<void> {
   if (content.unread.length && content.unread.length === content.pages.length) return failIndex(id, UNREADABLE);
   return saveIndex(

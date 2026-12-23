@@ -1,4 +1,4 @@
-/** 스캔한 쪽에서 글자를 읽는다. 모델을 돌리는 일은 밖에서 넣어 준다. */
+/** 스캔한 페이지에서 글자를 읽는다. 모델을 돌리는 일은 밖에서 넣어 준다. */
 
 import type { Photo, Tensor } from '../ai/photo.ts';
 
@@ -20,7 +20,7 @@ export interface Spot {
 
 export interface Found {
   spots: Spot[];
-  /** 쪽이 오른쪽 아래로 기운 각도(라디안) */
+  /** 페이지가 오른쪽 아래로 기운 각도(라디안) */
   tilt: number;
 }
 

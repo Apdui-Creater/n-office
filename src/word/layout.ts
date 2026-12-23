@@ -21,7 +21,7 @@ interface Piece {
   gap?: number;
   /** 글이 끝까지 갈 수 있는 오른쪽 */
   right: number;
-  /** 다음 쪽으로 넘어가지 않으려면 있어야 하는 높이 */
+  /** 다음 페이지로 넘어가지 않으려면 있어야 하는 높이 */
   room: number;
   /** 문단이면 이어질 수 있는지 볼 마지막 줄과 첫 줄 */
   lines?: Line[];
@@ -72,7 +72,7 @@ export async function layOut(count: number, read: (index: number) => Promise<Lea
   const known = vocabulary(leaves);
 
   for (let from = 0; from < count; ) {
-    // 크기가 같은 쪽끼리 한 구역으로 묶는다.
+    // 크기가 같은 페이지끼리 한 구역으로 묶는다.
     const { width, height } = leaves[from];
     let to = from;
     while (to < count && near(leaves[to].width, width, 2) && near(leaves[to].height, height, 2)) to++;
@@ -147,7 +147,7 @@ export async function layOut(count: number, read: (index: number) => Promise<Lea
 }
 
 interface Settled extends Leaf {
-  /** 쪽 전체에 깔린 그림. 글 뒤의 제자리에 둔다. */
+  /** 페이지 전체에 깔린 그림. 글 뒤의 제자리에 둔다. */
   backs: Image[];
 }
 
@@ -160,25 +160,25 @@ async function settle(raw: Leaf, lose: (what: string) => void): Promise<Settled>
   const { width, height } = leaf;
   const hidden = leaf.words.filter((word) => word.hidden);
   let words = leaf.words.filter((word) => !word.hidden);
-  // 스캔 한 쪽을 가로로 긴 띠 여러 장으로 나눠 넣기도 한다.
+  // 스캔 한 페이지를 가로로 긴 띠 여러 장으로 나눠 넣기도 한다.
   const wide = leaf.images.filter(({ w }) => w > width * 0.85);
   let backs = wide.reduce((sum, { h }) => sum + h, 0) > height * 0.85 ? wide : [];
   const scans = [...new Set([...backs, ...leaf.images.filter((image) => image.w * image.h > width * height * 0.3 && hidden.some((word) => inside(spot(word), image)))])];
   const heights = hidden.map(({ y }) => y);
   const enough = hidden.reduce((sum, { text }) => sum + text.trim().length, 0) >= ENOUGH && Math.max(...heights) - Math.min(...heights) > height / 3;
-  // 계약서의 마지막 쪽처럼 글이 몇 줄뿐이어도, 나머지가 빈 종이면 그림이 없어도 된다.
+  // 계약서의 마지막 페이지처럼 글이 몇 줄뿐이어도, 나머지가 빈 종이면 그림이 없어도 된다.
   if (scans.length && (enough || leaf.scan?.bare)) {
     lose('스캔한 그림은 빼고 읽어 둔 글자만 옮김');
     return { ...leaf, ...dressed(leaf, leaf.words, lose), images: [...leaf.images.filter((image) => !scans.includes(image)), ...(leaf.scan?.missed ?? [])], backs: [] };
   }
-  if (hidden.length) lose(leaf.scan ? '글이 적고 다른 그림이 있어, 읽은 글은 빼고 쪽을 그림으로 옮김' : '보이지 않게 넣은 글은 뺌');
+  if (hidden.length) lose(leaf.scan ? '글이 적고 다른 그림이 있어, 읽은 글은 빼고 페이지를 그림으로 옮김' : '보이지 않게 넣은 글은 뺌');
   if (!words.length && !leaf.images.length && leaf.unread) {
     const box = { x: 0, y: 0, w: width, h: height };
     lose('글자를 읽을 수 없어 그림으로만 옮김');
     return { ...leaf, words, rules: [], fills: [], art: [], backs: [{ ...box, ...(await leaf.shoot(box)) }] };
   }
   if (leaf.unread) lose('읽을 수 없는 글자는 뺌');
-  if (backs.length && !leaf.scan) lose(words.length ? '쪽 전체에 깔린 그림은 글 뒤에 둠' : '글자가 없어 그림으로만 옮김');
+  if (backs.length && !leaf.scan) lose(words.length ? '페이지 전체에 깔린 그림은 글 뒤에 둠' : '글자가 없어 그림으로만 옮김');
   return { ...leaf, ...dressed(leaf, words, lose), images: leaf.images.filter((image) => !backs.includes(image)), backs };
 }
 
@@ -243,17 +243,17 @@ const clamp = (value: number, low: number, high: number) => Math.min(high, Math.
 const round = (size: number) => Math.round(size * 2) / 2;
 const pageNumbers = (pages: number[]) => {
   const own = [...new Set(pages)].map((page) => page + 1);
-  return own.length > 5 ? `${own.slice(0, 5).join(', ')}쪽 등 ${own.length}쪽` : `${own.join(', ')}쪽`;
+  return own.length > 5 ? `${own.slice(0, 5).join(', ')}페이지 등 ${own.length}페이지` : `${own.join(', ')}페이지`;
 };
 const pageBreak = (): Para => ({ kind: 'para', style: 0, para: { newPage: true, line: { exact: 1 } }, look: { size: 1 }, inside: [] });
 
-/** 쪽이 바뀌는 자리. 문단이나 표가 이어지면 잇고, 앞쪽이 일찍 끝났으면 쪽을 나눈다. */
+/** 페이지가 바뀌는 자리. 문단이나 표가 이어지면 잇고, 앞쪽이 일찍 끝났으면 페이지를 나눈다. */
 function join(blocks: Block[], before: Piece, next: Piece, early: boolean, known: Known): void {
   const last = blocks.at(-1);
   const [first] = next.blocks;
   if (last?.kind === 'table' && first?.kind === 'table' && before.columns && next.columns && before.columns.length === next.columns.length && before.columns.every((x, i) => near(x, next.columns![i], 3))) {
     const rows = [...first.rows];
-    // 쪽마다 되풀이한 제목 줄은 하나만 남긴다.
+    // 페이지마다 되풀이한 제목 줄은 하나만 남긴다.
     if (rows.length > 1 && plain(rows[0].cells.flatMap(({ blocks }) => blocks)) === plain(last.rows[0].cells.flatMap(({ blocks }) => blocks))) {
       rows.shift();
       last.rows[0].header = true;
@@ -271,7 +271,7 @@ function join(blocks: Block[], before: Piece, next: Piece, early: boolean, known
   if (early) next.blocks = broken(next.blocks);
 }
 
-/** 새 쪽에서 시작하게 */
+/** 새 페이지에서 시작하게 */
 function broken(blocks: Block[]): Block[] {
   const [first, ...rest] = blocks;
   return first?.kind === 'para' ? [{ ...first, para: { ...first.para, newPage: true } }, ...rest] : [pageBreak(), ...blocks];
@@ -284,7 +284,7 @@ const plain = (blocks: Block[]): string =>
 const SMALL = 12;
 const TRIMMED = '작은 선 그림과 꾸민 선은 뺌';
 
-/** 한 쪽을 위에서부터 차례로 늘어놓는다. */
+/** 한 페이지를 위에서부터 차례로 늘어놓는다. */
 async function piecesOf(leaf: Leaf, body: Span, base: Omit<Setting, 'underlines'>, lose: (what: string) => void): Promise<Piece[]> {
   const { width, height } = leaf;
   const whole = (box: Box) => box.w > width * 0.85 && box.h > height * 0.85;
@@ -747,7 +747,7 @@ function tablesOf(rules: Rule[], page: { width: number; height: number }): Grid[
     const grid = gridOf(own.upright, own.level);
     if (!grid || grid.cells.length > 5000) continue;
     const { w, h } = grid.box;
-    // 쪽 전체를 두른 테두리는 표가 아니다.
+    // 페이지 전체를 두른 테두리는 표가 아니다.
     if (grid.cells.length === 1 && w > page.width * 0.8 && h > page.height * 0.7) continue;
     grids.push(grid);
   }
@@ -845,7 +845,7 @@ interface Margin {
   blocks: Block[];
 }
 
-/** 쪽마다 되풀이되는 위아래 글과 쪽 번호를 찾는다. */
+/** 페이지마다 되풀이되는 위아래 글과 페이지 번호를 찾는다. */
 function findMargins(leaves: Leaf[]): { words: Set<Word>; sections(from: number, font: string): { header?: Margin; footer?: Margin; start?: number } } {
   const words = new Set<Word>();
   const seen = new Map<string, { page: number; line: Line; top: boolean }[]>();

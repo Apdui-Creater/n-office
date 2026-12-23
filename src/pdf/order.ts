@@ -1,8 +1,8 @@
-/** 저장할 쪽 묶음 하나. 쪽은 화면에 놓인 순서로 센다. */
+/** 저장할 페이지 묶음 하나. 페이지는 화면에 놓인 순서로 센다. */
 export interface Group {
-  /** 0부터. 화면에 놓인 쪽의 자리 */
+  /** 0부터. 화면에 놓인 페이지의 자리 */
   at: number[];
-  /** 파일 이름에 붙일 쪽 번호. 고른 쪽을 모았을 때처럼 이어지지 않으면 없다. */
+  /** 파일 이름에 붙일 페이지 번호. 고른 페이지를 모았을 때처럼 이어지지 않으면 없다. */
   range?: [from: number, to: number];
 }
 
@@ -14,7 +14,7 @@ export function moved<T>(items: readonly T[], chosen: ReadonlySet<T>, to: number
 
 const span = (from: number, to: number): Group => ({ at: Array.from({ length: to - from + 1 }, (_, i) => from - 1 + i), range: [from, to] });
 
-/** `size` 쪽씩 나눈다. 마지막 묶음은 모자랄 수 있다. */
+/** `size` 페이지씩 나눈다. 마지막 묶음은 모자랄 수 있다. */
 export function every(size: number, total: number): Group[] {
   const groups: Group[] = [];
   for (let from = 1; from <= total; from += size) groups.push(span(from, Math.min(total, from + size - 1)));
@@ -31,7 +31,7 @@ export function ranges(text: string, total: number): Group[] | string {
     if (!found) return `"${part}"는 읽을 수 없습니다. 1-3처럼 적어 주세요.`;
     const from = Number(found[1]);
     const to = found[3] ? Number(found[3]) : found[2] ? total : from;
-    if (from < 1 || to > total) return `쪽은 1부터 ${total}까지 있습니다.`;
+    if (from < 1 || to > total) return `페이지는 1부터 ${total}까지 있습니다.`;
     if (from > to) return `"${part}"는 앞 숫자가 더 큽니다.`;
     groups.push(span(from, to));
   }

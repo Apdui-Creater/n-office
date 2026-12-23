@@ -48,13 +48,13 @@ async function draw(dialog: HTMLElement, close: () => void): Promise<void> {
     element('h3', {}, '처음 여는 문서'),
     choice('확대율', 'fit', [
       ['width', '폭 맞춤'],
-      ['page', '쪽 맞춤'],
+      ['page', '페이지 맞춤'],
       ['actual', '100%'],
     ]),
     choice('왼쪽 칸', 'pane', [
       [null, '닫아 두기'],
       ['outline', '목차'],
-      ['pages', '쪽 미리보기'],
+      ['pages', '페이지 미리보기'],
       ['summary', '요약'],
     ]),
     element('p', { className: 'side-note' }, '본 적이 있는 문서는 지난번에 보던 대로 열립니다.'),
@@ -71,7 +71,7 @@ async function draw(dialog: HTMLElement, close: () => void): Promise<void> {
     ),
     element('h3', {}, '발표'),
     choice('화면에 맞추기', 'showFit', [
-      ['page', '쪽 전체'],
+      ['page', '페이지 전체'],
       ['width', '폭 맞춤'],
     ]),
     toggle('모니터가 두 대면 발표자 화면 함께 쓰기', now.presenter, (presenter) => savePrefs({ presenter })),

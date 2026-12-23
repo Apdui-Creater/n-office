@@ -42,7 +42,7 @@ export interface PresenterActions {
   toggleFit(): void;
 }
 
-/** 발표자 화면: 현재 쪽, 다음 쪽, 노트, 시간 */
+/** 발표자 화면: 현재 페이지, 다음 페이지, 노트, 시간 */
 export class PresenterView {
   private watch = new Stopwatch();
   private elapsed = element('span', { className: 'elapsed' });
@@ -145,14 +145,14 @@ export class PresenterView {
     this.showNote();
 
     const total = `${engine.pages.length}${engine.complete ? '' : '…'}`;
-    const within = deck.stops > 1 ? ` · 쪽 안 ${stop + 1}/${deck.stops}` : '';
-    this.place.textContent = [engine.placeOf?.(page), `${page + 1} / ${total}쪽${within}`].filter(Boolean).join(' · ');
-    this.fitButton.textContent = fit === 'page' ? '폭 맞춤' : '쪽 맞춤';
+    const within = deck.stops > 1 ? ` · 페이지 안 ${stop + 1}/${deck.stops}` : '';
+    this.place.textContent = [engine.placeOf?.(page), `${page + 1} / ${total}페이지${within}`].filter(Boolean).join(' · ');
+    this.fitButton.textContent = fit === 'page' ? '폭 맞춤' : '페이지 맞춤';
     this.swapButton.hidden = !this.audience;
     this.covers.black.ariaPressed = String(cover === 'black');
     this.covers.white.ariaPressed = String(cover === 'white');
     this.nextTitle.textContent =
-      next !== undefined ? `다음 ${engine.placeOf?.(next) ?? `${next + 1}쪽`}` : ended ? '끝 화면을 보여 주는 중' : engine.complete ? '마지막 쪽' : '다음 쪽을 불러오는 중';
+      next !== undefined ? `다음 ${engine.placeOf?.(next) ?? `${next + 1}페이지`}` : ended ? '끝 화면을 보여 주는 중' : engine.complete ? '마지막 페이지' : '다음 페이지를 불러오는 중';
     this.report();
   }
 
@@ -204,7 +204,7 @@ export class PresenterView {
             : cover
               ? `청중 화면을 ${cover === 'black' ? '검게' : '희게'} 가림`
               : waiting
-                ? '다음 쪽을 그리는 중'
+                ? '다음 페이지를 그리는 중'
                 : '';
   }
 

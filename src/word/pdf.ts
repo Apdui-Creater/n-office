@@ -19,7 +19,7 @@ export async function readLeaf(doc: PDFDocumentProxy, index: number, turns: numb
     if (!font) fonts.set(name, (font = fontOf(name, page.commonObjs.has(name) ? page.commonObjs.get(name) : undefined)));
     return font;
   });
-  // 종이를 돌려 쓴 쪽은 바로 돌려서 읽는다.
+  // 종이를 돌려 쓴 페이지는 바로 돌려서 읽는다.
   if (across && !again) return readLeaf(doc, index, turns + across, painter, true);
   const { rules, fills, art, pictures, words } = found;
   const nameless = words.filter((word) => word.nameless);
@@ -407,7 +407,7 @@ function drawn(fns: number[], args: unknown[][], start: Matrix, page: { width: n
       }
     }
   }
-  // 글이 거의 다 한쪽으로 누웠으면 쪽을 돌려야 바로 읽힌다.
+  // 글이 거의 다 한쪽으로 누웠으면 페이지를 돌려야 바로 읽힌다.
   // 스캔은 읽어 둔 글만 본다. 옆면에 찍은 문서번호나 워터마크를 따라 돌리지 않는다.
   const scanned = pictures.some(({ seen }) => seen.w * seen.h > page.width * page.height * 0.5);
   const own = facing[1].map((count, i) => count + (scanned ? 0 : facing[0][i]));

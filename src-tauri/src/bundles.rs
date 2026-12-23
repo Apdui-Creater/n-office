@@ -22,7 +22,7 @@ struct Bundle {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Member {
     path: PathBuf,
-    /// 발표를 시작할 쪽. 0부터
+    /// 발표를 시작할 페이지. 0부터
     start: u32,
 }
 
@@ -147,7 +147,7 @@ pub fn open_bundle(window: WebviewWindow, bundles: State<Bundles>, benches: Stat
     Opened { name, files }
 }
 
-/// `files` 는 이 창에 담은 파일의 번호와 시작 쪽이다. 저장한 묶음의 번호를 돌려준다.
+/// `files` 는 이 창에 담은 파일의 번호와 시작 페이지다. 저장한 묶음의 번호를 돌려준다.
 #[tauri::command(async)]
 pub fn save_bundle(
     window: WebviewWindow,

@@ -9,33 +9,33 @@
     <header id="toolbar">
       <div class="tools">
         <button id="open" type="button" data-icon="open" title="문서 열기 (Ctrl+O)"><span>열기</span></button>
-        <button id="side-toggle" type="button" data-icon="side" title="목차, 쪽 미리보기, 검색, 요약" hidden><span>탐색</span></button>
+        <button id="side-toggle" type="button" data-icon="side" title="목차, 페이지 미리보기, 검색, 요약" hidden><span>탐색</span></button>
       </div>
       <img id="brand" src="/src/logo.png" alt="" /><b id="brand-name">N-Vkit</b>
       <div class="reading">
         <span id="page-box" class="pill" hidden>
-          <button id="page-previous" type="button" data-icon="previous" aria-label="이전 쪽" title="이전 쪽 (Page Up)"></button>
-          <input id="page" type="text" inputmode="numeric" aria-label="쪽 번호" /><span class="of">/ <span id="page-count"></span></span>
-          <button id="page-next" type="button" data-icon="next" aria-label="다음 쪽" title="다음 쪽 (Page Down)"></button>
+          <button id="page-previous" type="button" data-icon="previous" aria-label="이전 페이지" title="이전 페이지 (Page Up)"></button>
+          <input id="page" type="text" inputmode="numeric" aria-label="페이지 번호" /><span class="of">/ <span id="page-count"></span></span>
+          <button id="page-next" type="button" data-icon="next" aria-label="다음 페이지" title="다음 페이지 (Page Down)"></button>
         </span>
         <span id="zoom-box" class="pill" hidden>
           <button id="zoom-out" type="button" data-icon="out" aria-label="축소" title="축소"></button>
           <span id="zoom"></span>
           <button id="zoom-in" type="button" data-icon="in" aria-label="확대" title="확대"></button>
           <button id="fit-width" type="button" data-icon="width" aria-label="폭 맞춤" title="폭 맞춤"></button>
-          <button id="fit-page" type="button" data-icon="page" aria-label="쪽 맞춤" title="쪽 맞춤"></button>
+          <button id="fit-page" type="button" data-icon="page" aria-label="페이지 맞춤" title="페이지 맞춤"></button>
         </span>
       </div>
       <div class="tools">
         <span id="tool-box" hidden>
           <button id="search-open" type="button" data-icon="search" title="문서 안 검색 (Ctrl+F)"><span>검색</span></button>
           <button id="library-open" type="button" data-icon="library" title="열었던 문서 전체에서 찾기 (Ctrl+Shift+F)"><span>전체 검색</span></button>
-          <button id="notes-toggle" type="button" data-icon="notes" title="쪽마다 발표노트를 씁니다"><span>노트</span></button>
-          <button id="pdf-edit" type="button" data-icon="arrange" title="쪽을 옮기고, 돌리고, 지우고, 나눕니다" hidden><span>쪽 정리</span></button>
+          <button id="notes-toggle" type="button" data-icon="notes" title="페이지마다 발표노트를 씁니다"><span>노트</span></button>
+          <button id="pdf-edit" type="button" data-icon="arrange" title="페이지를 옮기고, 돌리고, 지우고, 나눕니다" hidden><span>페이지 정리</span></button>
           <button id="to-pdf" type="button" data-icon="document" title="보이는 모양대로 PDF로 저장합니다. 다른 문서나 사진과 묶을 수도 있습니다" hidden><span>PDF로</span></button>
-          <button id="to-word" type="button" data-icon="word" title="고칠 수 있는 Word나, 쪽마다 그림 한 장인 PPT로 저장합니다" hidden><span>Word로</span></button>
-          <button id="bundle-edit" type="button" data-icon="bundle" title="묶음의 순서와 시작 쪽을 고칩니다" hidden><span>묶음</span></button>
-          <button id="copy" type="button" data-icon="copy" title="지금 보는 쪽의 글을 복사합니다"><span id="copy-label">글 복사</span></button>
+          <button id="to-word" type="button" data-icon="word" title="고칠 수 있는 Word나, 페이지마다 그림 한 장인 PPT로 저장합니다" hidden><span>Word로</span></button>
+          <button id="bundle-edit" type="button" data-icon="bundle" title="묶음의 순서와 시작 페이지를 고칩니다" hidden><span>묶음</span></button>
+          <button id="copy" type="button" data-icon="copy" title="지금 보는 페이지의 글을 복사합니다"><span id="copy-label">글 복사</span></button>
         </span>
         <span id="photo-box" hidden>
           <button id="photo-edit" type="button" data-icon="edit" title="크기 조절, 자르기, 압축, 변환 등"><span>편집</span></button>
@@ -44,7 +44,7 @@
         </span>
         <button id="settings" type="button" data-icon="settings" title="환경 설정"><span>설정</span></button>
         <button id="help" type="button" data-icon="help" title="단축키와 지원 형식 (F1)"><span>도움말</span></button>
-        <button id="show-start" class="primary" type="button" data-icon="show" title="발표 시작 (F5 처음부터, Shift+F5 지금 쪽부터, Alt+F5 발표자 화면)" hidden>발표</button>
+        <button id="show-start" class="primary" type="button" data-icon="show" title="발표 시작 (F5 처음부터, Shift+F5 지금 페이지부터, Alt+F5 발표자 화면)" hidden>발표</button>
       </div>
     </header>
     <div id="body">

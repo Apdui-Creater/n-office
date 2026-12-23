@@ -8,16 +8,16 @@ interface Layer {
   release: () => void;
 }
 
-/** 한 쪽을 자리에 꽉 차게 보여 준다. 다음 쪽을 미리 그려 두고, 다 그릴 때까지는 앞의 쪽을 남겨 둔다. */
+/** 한 페이지를 자리에 꽉 차게 보여 준다. 다음 페이지를 미리 그려 두고, 다 그릴 때까지는 앞의 페이지를 남겨 둔다. */
 export class Slide {
-  /** 보여 달라고 한 쪽이 화면에 나타날 때마다 불린다. */
+  /** 보여 달라고 한 페이지가 화면에 나타날 때마다 불린다. */
   onShown?: (page: number) => void;
   private layers = new Map<number, Layer>();
   private position: Position | undefined;
   private visible: number | undefined;
   private host: HTMLElement;
   private engine: Engine;
-  /** 앞뒤 쪽을 미리 그려 둔다. */
+  /** 앞뒤 페이지를 미리 그려 둔다. */
   private ahead: boolean;
   private resize: ResizeObserver;
 
@@ -30,7 +30,7 @@ export class Slide {
     this.resize.observe(host);
   }
 
-  /** 보여 달라고 한 쪽이 이미 나타났는가 */
+  /** 보여 달라고 한 페이지가 이미 나타났는가 */
   get settled(): boolean {
     return this.visible === this.position?.page;
   }
@@ -42,7 +42,7 @@ export class Slide {
     else this.update();
   }
 
-  /** 쪽이 늘어나기를 기다리던 중이면 이어서 그린다. */
+  /** 페이지가 늘어나기를 기다리던 중이면 이어서 그린다. */
   pagesAdded(): void {
     this.update();
   }
@@ -66,7 +66,7 @@ export class Slide {
     if (!wanted.includes(page)) return;
     if (this.layers.get(page)?.ready) this.reveal(page);
     for (const old of [...this.layers.keys()]) if (!wanted.includes(old) && old !== this.visible) this.drop(old);
-    // 지금 보여 줄 쪽을 다 그린 뒤에 이웃을 그린다.
+    // 지금 보여 줄 페이지를 다 그린 뒤에 이웃을 그린다.
     const next = this.layers.get(page)?.ready ? wanted.find((p) => !this.layers.has(p)) : page;
     if (next !== undefined && !this.layers.has(next)) void this.draw(next, position.fit);
   }
@@ -114,7 +114,7 @@ export class Slide {
     } catch (error) {
       console.error(error);
       if (gone) return;
-      inner.replaceChildren(element('p', { className: 'page-error' }, '이 쪽을 표시하지 못했습니다.'));
+      inner.replaceChildren(element('p', { className: 'page-error' }, '이 페이지를 표시하지 못했습니다.'));
     }
     layer.ready = true;
     this.update();
@@ -127,7 +127,7 @@ export class Slide {
   }
 }
 
-/** 청중이 보는 자리. 쪽 위에 가리기와 끝 화면을 덮는다. */
+/** 청중이 보는 자리. 페이지 위에 가리기와 끝 화면을 덮는다. */
 export class AudienceStage {
   readonly slide: Slide;
   private cover = element('div', { className: 'cover' });

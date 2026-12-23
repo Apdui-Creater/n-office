@@ -53,7 +53,7 @@ export function later<T = void>(): { promise: Promise<T>; done: (value: T) => vo
 /** 기다리던 일이 모두 돌 만큼 쉰다. */
 export const settle = (ms = 20): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
-/** 쪽마다 글을 주는 문서. Error 를 넣은 쪽은 읽지 못한다. */
+/** 페이지마다 글을 주는 문서. Error 를 넣은 페이지는 읽지 못한다. */
 export function fakeEngine(texts: (string | Error)[]): any {
   return {
     pages: texts.map(() => ({ width: 100, height: 100 })),

@@ -150,7 +150,7 @@ pub fn search_index(index: State<Index>, wanted: String, first: String) -> Answe
     plain(index.search(&wanted, &first))
 }
 
-/// 찾은 문서를 그 쪽에서 연다. 파일이 없으면 false.
+/// 찾은 문서를 그 페이지에서 연다. 파일이 없으면 false.
 #[tauri::command(async)]
 pub fn open_indexed(app: AppHandle, index: State<Index>, jumps: State<Jumps>, id: i64, jump: Jump) -> Answer<bool> {
     let Some(path) = plain(index.path(id))?.filter(|path| path.is_file()) else { return Ok(false) };

@@ -1,4 +1,4 @@
-/** 화면에 그릴 때 쓴 수식 글자 하나. 자리는 쪽 왼쪽 위에서 잰다(px). */
+/** 화면에 그릴 때 쓴 수식 글자 하나. 자리는 페이지 왼쪽 위에서 잰다(px). */
 export interface Letter {
   text: string;
   font: string;
@@ -15,11 +15,11 @@ export const EDGE = 0.998;
 
 export const hasEquation = (svg: string): boolean => svg.includes(`"${HANCOM}"`);
 
-/** 한 쪽의 SVG 를 붙인다. 화면에 그린 것과 다르게 나오는 데를 맞춘다. */
+/** 한 페이지의 SVG 를 붙인다. 화면에 그린 것과 다르게 나오는 데를 맞춘다. */
 export function placeSvg(host: HTMLElement, svg: string, page: number, letters: readonly Letter[]): void {
   const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement;
-  if (root.localName !== 'svg') throw new Error(`${page + 1}쪽을 그리지 못함`);
-  // 쪽마다 같은 이름을 쓰므로, 그대로 모으면 앞 쪽의 오려 낼 자리를 가져다 쓴다.
+  if (root.localName !== 'svg') throw new Error(`${page + 1}페이지를 그리지 못함`);
+  // 페이지마다 같은 이름을 쓰므로, 그대로 모으면 앞 페이지의 오려 낼 자리를 가져다 쓴다.
   const named = root.querySelectorAll('[id]');
   if (named.length) {
     for (const element of named) element.id = `${page}-${element.id}`;

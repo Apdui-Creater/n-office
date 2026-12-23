@@ -14,7 +14,7 @@ function titleOf(xml: string): string {
   return words.join('').replace(/\s+/g, ' ').trim();
 }
 
-/** 노트 쪽에서 사용자가 쓴 글. 쪽 번호나 머리말 칸은 뺀다. */
+/** 노트 페이지에서 사용자가 쓴 글. 페이지 번호나 머리말 칸은 뺀다. */
 function noteIn(xml: string): string {
   const notes = new DOMParser().parseFromString(xml, 'application/xml');
   const shape = [...notes.getElementsByTagName('p:sp')].find(
@@ -45,7 +45,7 @@ async function notesOf(file: Blob, slides: readonly SlideData[]): Promise<string
 export async function openPptx(data: ArrayBuffer): Promise<Engine> {
   const file = new Blob([data]);
   const files = await parseZipLazyMedia(data, RECOMMENDED_ZIP_LIMITS);
-  // 이 엔진은 붙일 자리가 있어야 만들어진다. 실제 쪽은 render 가 받은 자리에 그린다.
+  // 이 엔진은 붙일 자리가 있어야 만들어진다. 실제 페이지는 render 가 받은 자리에 그린다.
   const viewer = new PptxViewer(document.createElement('div'), { pdfjs: false });
   const presentation = buildPresentation(files, { lazySlides: true });
   // 그리고 나면 원본 XML 이 비워질 수 있어 제목은 먼저 읽는다.

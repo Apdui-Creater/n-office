@@ -6,28 +6,28 @@ interface Part {
   /** 노드 안에서 보이는 범위 */
   from: number;
   to: number;
-  /** 쪽 글에서 시작하는 자리 */
+  /** 페이지 글에서 시작하는 자리 */
   offset: number;
 }
 
 const BLOCK = 'p, li, td, th, div, text';
 
 /**
- * 글만 남기고 그린 쪽은 버린다. 큰 문서의 모든 쪽을 붙잡아 두지 않으려는 것이다.
- * 자리를 물으면 draw 로 그 쪽을 다시 그려 잰다.
+ * 글만 남기고 그린 페이지는 버린다. 큰 문서의 모든 페이지를 붙잡아 두지 않으려는 것이다.
+ * 자리를 물으면 draw 로 그 페이지를 다시 그려 잰다.
  */
 export function stagedText(draw: () => DomText): PageText {
   const { text } = draw();
   return { text, boxes: (from, to) => draw().boxes(from, to) };
 }
 
-/** HTML 로 그린 쪽의 글. 화면에 붙어 있는 동안에만 자리를 잴 수 있다. */
+/** HTML 로 그린 페이지의 글. 화면에 붙어 있는 동안에만 자리를 잴 수 있다. */
 export class DomText {
   readonly text: string;
   private parts: Part[] = [];
   private root: HTMLElement;
 
-  /** clip 을 주면 그 안에 보이는 글만 모은다. 두 쪽에 걸친 문단이 두 번 나오지 않게 한다. */
+  /** clip 을 주면 그 안에 보이는 글만 모은다. 두 페이지에 걸친 문단이 두 번 나오지 않게 한다. */
   constructor(root: HTMLElement, clip?: HTMLElement) {
     this.root = root;
     const bounds = clip?.getBoundingClientRect();
@@ -91,7 +91,7 @@ function visiblePart(node: Text, { top, bottom }: DOMRect): [number, number] {
   return [first((middle) => middle > top), first((middle) => middle > bottom)];
 }
 
-/** 자리를 재려고 쪽을 잠시 붙여 두는, 보이지 않는 곳 */
+/** 자리를 재려고 페이지를 잠시 붙여 두는, 보이지 않는 곳 */
 export function createStage(): HTMLElement {
   const stage = document.createElement('div');
   stage.className = 'stage';

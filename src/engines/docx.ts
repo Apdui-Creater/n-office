@@ -3,17 +3,17 @@ import type { Heading } from '../outline.ts';
 import { DomText, createStage, stagedText } from './dom-text.ts';
 import type { Engine, PageSize } from './types.ts';
 
-/** 한 쪽에 들어갈 조각. 문단이 두 쪽에 걸치면 같은 문단이 두 쪽에 모두 들어간다. */
+/** 한 페이지에 들어갈 조각. 문단이 두 페이지에 걸치면 같은 문단이 두 페이지에 모두 들어간다. */
 type Block = { element: HTMLElement; rows?: HTMLTableRowElement[] };
 
 interface Page extends PageSize {
   section: HTMLElement;
   blocks: Block[];
-  /** 첫 조각의 위에서 이만큼은 앞 쪽에 이미 나왔다(px) */
+  /** 첫 조각의 위에서 이만큼은 앞 페이지에 이미 나왔다(px) */
   skip: number;
   /** 본문에 보여 줄 높이(px) */
   visible: number;
-  /** 이 쪽이 시작할 때의 번호 매기기 값 */
+  /** 이 페이지가 시작할 때의 번호 매기기 값 */
   counters: string;
 }
 
@@ -28,7 +28,7 @@ function lastLineAbove(element: HTMLElement, limit: number): number | undefined 
   return bottom;
 }
 
-/** 번호 매기기는 CSS 카운터라서, 쪽을 따로 그리면 1부터 다시 센다. 쪽마다 시작 값을 구해 둔다. */
+/** 번호 매기기는 CSS 카운터라서, 페이지를 따로 그리면 1부터 다시 센다. 페이지마다 시작 값을 구해 둔다. */
 class Counters {
   private values = new Map<string, number>();
   pass(root: HTMLElement): void {
@@ -87,7 +87,7 @@ function paginate(section: HTMLElement, counters: Counters): Page[] {
       if (bottom - start > room && page!.blocks.length && lastLineAbove(element, start + room) === undefined) breakAt(top, top);
       page!.blocks.push({ element });
       while (bottom - start > room + 1) {
-        // 한 줄도 못 들어가는 큰 그림은 쪽 높이만큼 잘라 이어 보여 준다.
+        // 한 줄도 못 들어가는 큰 그림은 페이지 높이만큼 잘라 이어 보여 준다.
         const line = lastLineAbove(element, start + room);
         const y = line !== undefined && line > start + 1 ? line : start + room;
         breakAt(y, top);
@@ -195,7 +195,7 @@ export async function openDocx(data: ArrayBuffer): Promise<Engine> {
     return {
       pages,
       complete: true,
-      limits: [{ text: '쪽 나눔이 Word와 다를 수 있습니다' }],
+      limits: [{ text: '페이지 나눔이 Word와 다를 수 있습니다' }],
       async render(index, host, scale) {
         const { section } = build(pages[index]);
         section.style.transform = `scale(${scale})`;

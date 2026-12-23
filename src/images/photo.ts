@@ -29,7 +29,7 @@ export class Photo {
   /** 앞서 부른 사진이 나중에 준비되면 버린다. */
   private turn = 0;
   scale = 1;
-  /** 0부터. 여러 쪽이 든 TIFF 에서만 바뀐다. */
+  /** 0부터. 여러 페이지가 든 TIFF 에서만 바뀐다. */
   page = 0;
   onChange?: () => void;
 

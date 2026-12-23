@@ -75,7 +75,7 @@ test('실패조차 남기지 못하면 되풀이하지 않고 멈춘다', async 
   assert.equal(of('save_index').length, 1);
 });
 
-test('읽지 못한 쪽은 번호를 남기고, 한 쪽도 못 읽으면 실패로 남긴다', async () => {
+test('읽지 못한 페이지는 번호를 남기고, 한 페이지도 못 읽으면 실패로 남긴다', async () => {
   const { of } = record({});
   new Indexer().opened(content(['글', new Error('x'), '']), 'hash', false);
   await settle();

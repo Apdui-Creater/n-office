@@ -87,7 +87,7 @@ function choose(all: Screen[], first: number, current: number, fromStart: boolea
     useNotes.input.onchange = draw;
     const starts = [
       button('처음부터', () => start(first), { title: 'F5' }),
-      button(`지금 쪽부터 (${current + 1}쪽)`, () => start(current), { title: 'Shift+F5' }),
+      button(`지금 페이지부터 (${current + 1}페이지)`, () => start(current), { title: 'Shift+F5' }),
     ];
     dialog.append(
       element('h2', {}, '발표 시작'),
@@ -115,7 +115,7 @@ function choose(all: Screen[], first: number, current: number, fromStart: boolea
 
 /** 발표 한 번. 이 창이 발표를 이끌고, 끝나면 원래 화면으로 돌아온다. */
 export class Show {
-  /** 발표를 끝낸 뒤 마지막으로 보여 준 쪽과 함께 불린다. */
+  /** 발표를 끝낸 뒤 마지막으로 보여 준 페이지와 함께 불린다. */
   onEnd?: (page: number) => void;
   private root = element('div', { id: 'show' });
   private deck: Deck;
@@ -141,7 +141,7 @@ export class Show {
     if (notebook.needsReview) {
       const answer = await ask(
         '확인하지 않은 노트가 있습니다',
-        `문서가 바뀌어 노트 ${notebook.unsureCount}개의 연결을 확인해야 합니다. 그대로 발표하면 노트가 빠지거나 다른 쪽에 나올 수 있습니다.`,
+        `문서가 바뀌어 노트 ${notebook.unsureCount}개의 연결을 확인해야 합니다. 그대로 발표하면 노트가 빠지거나 다른 페이지에 나올 수 있습니다.`,
         '먼저 확인하기',
         '그대로 발표',
       );
@@ -227,7 +227,7 @@ export class Show {
     if (dialogOpen()) return;
     event.stopPropagation();
     const writing = event.target instanceof HTMLTextAreaElement;
-    // 노트를 쓰는 중에도 리모컨은 쪽을 넘긴다. 나머지 키는 글을 쓰는 데 쓴다.
+    // 노트를 쓰는 중에도 리모컨은 페이지를 넘긴다. 나머지 키는 글을 쓰는 데 쓴다.
     if (writing && !['PageDown', 'PageUp', 'Escape'].includes(event.key)) return;
     if (writing && event.key === 'Escape') {
       event.preventDefault();
@@ -316,7 +316,7 @@ export class Show {
     const nextAudience = again(audience);
     if (audience && !nextAudience) {
       this.plan = { ...this.plan, main: nextMain ?? now[0], audience: undefined };
-      this.presenter?.notify('청중 화면 모니터가 분리되었습니다. 쪽과 시간은 그대로 이어집니다.');
+      this.presenter?.notify('청중 화면 모니터가 분리되었습니다. 페이지와 시간은 그대로 이어집니다.');
     } else if (audience && !nextMain) {
       // 남은 화면은 청중이 보고 있으므로 발표자 화면을 띄우지 않는다.
       this.plan = { ...this.plan, main: nextAudience!, audience: undefined, presenter: false };

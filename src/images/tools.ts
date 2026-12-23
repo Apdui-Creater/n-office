@@ -112,7 +112,7 @@ interface Entry {
   cut?: { of: string; mask: Promise<ImageBitmap | null>; done?: boolean };
   /** 움직이는 사진이라 첫 장면만 저장된다. */
   moving?: boolean;
-  /** 여러 쪽인 TIFF 의 쪽 수. 읽기 전에는 모른다. */
+  /** 여러 페이지인 TIFF 의 페이지 수. 읽기 전에는 모른다. */
   pages?: number;
   /** 자를 자리를 정하는 데 쓴다. 한 번이라도 보여 준 사진에만 있다. */
   size?: Size;
@@ -120,7 +120,7 @@ interface Entry {
   small?: Promise<{ blob: Blob; size: Size }>;
 }
 
-/** 여러 쪽인 사진을 앞의 몇 쪽만 저장하고 끝났다. */
+/** 여러 페이지인 사진을 앞의 몇 페이지만 저장하고 끝났다. */
 class PartSaved extends DocumentError {}
 
 const failSaving = (): never => {
@@ -323,17 +323,17 @@ export class Tools {
   /** 원본 형식으로 저장할 수 없는 사진은 무엇으로 저장되는지 목록에서 미리 알려 준다. */
   private noteFor(entry: Entry): string {
     const { file } = entry;
-    if (this.tool === 'join') return [bytes(file.size), entry.moving ? '첫 장면만' : (entry.pages ?? 1) > 1 ? '첫 쪽만' : ''].filter(Boolean).join(' · ');
+    if (this.tool === 'join') return [bytes(file.size), entry.moving ? '첫 장면만' : (entry.pages ?? 1) > 1 ? '첫 페이지만' : ''].filter(Boolean).join(' · ');
     const own = file.name.split('.').pop()!.toLowerCase().replace(/^(jpeg|jfif)$/, 'jpg');
     const made = kindFor(own, this.outputFor().kind);
     return [bytes(file.size), own === made ? '' : `${made === 'webp' ? 'WebP' : made.toUpperCase()}로 저장`, this.partNote(entry), this.tool === 'hide' && entry.hidden.length ? `가릴 곳 ${entry.hidden.length}곳` : ''].filter(Boolean).join(' · ');
   }
 
-  /** 여러 쪽인 사진은 쪽마다 저장한다. 자리를 정하는 도구는 첫 쪽만 보고 정하므로 첫 쪽만 저장한다. */
+  /** 여러 페이지인 사진은 페이지마다 저장한다. 자리를 정하는 도구는 첫 페이지만 보고 정하므로 첫 페이지만 저장한다. */
   private partNote({ moving, pages = 1 }: Entry): string {
     if (moving) return '첫 장면만 저장';
     if (pages < 2) return '';
-    return this.pagesOf(pages) > 1 ? `${pages}쪽 모두 저장` : `${pages}쪽 중 첫 쪽만 저장`;
+    return this.pagesOf(pages) > 1 ? `${pages}페이지 모두 저장` : `${pages}페이지 중 첫 페이지만 저장`;
   }
 
   private pagesOf(pages = 1): number {
@@ -732,9 +732,9 @@ export class Tools {
     this.stopSaving();
     this.choose(this.tool);
     const parts = saved ? [`${saved}장을 새 파일로 저장했습니다.`] : partly ? [] : ['저장한 사진이 없습니다.'];
-    if (partly) parts.push(`${partly}장은 여러 쪽 가운데 일부만 저장했습니다.`);
+    if (partly) parts.push(`${partly}장은 여러 페이지 가운데 일부만 저장했습니다.`);
     if (skipped) parts.push(`${skipped}장은 저장하지 않았습니다. 까닭은 목록에 적었습니다.`);
-    if (firstOnly) parts.push(`움직이거나 여러 쪽인 사진 ${firstOnly}장은 첫 장면이나 첫 쪽만 저장했습니다.`);
+    if (firstOnly) parts.push(`움직이거나 여러 페이지인 사진 ${firstOnly}장은 첫 장면이나 첫 페이지만 저장했습니다.`);
     if (stopped) parts.push('나머지는 그만두었습니다.');
     this.result.replaceChildren(parts.join(' '));
     if (saved || partly) this.result.append(' ', button('폴더에서 보기', () => void showSaved().catch(console.error)));
@@ -750,7 +750,7 @@ export class Tools {
       const made = await this.joinAll(this.saver, entries, signal);
       name = await this.write(entries[0], made, signal);
       const firstOnly = entries.filter(({ moving, pages = 1 }) => moving || pages > 1).length;
-      text = `${name}로 저장했습니다. ${made.width} × ${made.height}, ${bytes(made.blob.size)}.${firstOnly ? ` 움직이거나 여러 쪽인 사진 ${firstOnly}장은 첫 장면이나 첫 쪽만 넣었습니다.` : ''}`;
+      text = `${name}로 저장했습니다. ${made.width} × ${made.height}, ${bytes(made.blob.size)}.${firstOnly ? ` 움직이거나 여러 페이지인 사진 ${firstOnly}장은 첫 장면이나 첫 페이지만 넣었습니다.` : ''}`;
     } catch (error) {
       if (!signal.aborted) {
         if (!(error instanceof DocumentError)) console.error(error);
@@ -862,18 +862,18 @@ export class Tools {
     try {
       for (; page < count; page++) {
         const made = await this.saver.run(blob, kind, edit, output, page);
-        if ('problem' in made) throw new DocumentError(`${page + 1}쪽: ${made.problem}`, '');
+        if ('problem' in made) throw new DocumentError(`${page + 1}페이지: ${made.problem}`, '');
         const name = await this.write(entry, made, signal, page + 1);
         first ||= name;
       }
     } catch (error) {
       if (!page) throw error;
       const why = signal.aborted ? '그만둠' : error instanceof DocumentError ? error.title : (console.error(error), '저장하지 못함');
-      throw new PartSaved(`${count}쪽 중 앞의 ${page}쪽만 저장함 · ${why}`, '');
+      throw new PartSaved(`${count}페이지 중 앞의 ${page}페이지만 저장함 · ${why}`, '');
     } finally {
       if (folder) await endBatch().catch(console.error);
     }
-    return folder ? `새 폴더 ${folder}에 ${count}쪽` : `${first} 등 ${count}쪽`;
+    return folder ? `새 폴더 ${folder}에 ${count}페이지` : `${first} 등 ${count}페이지`;
   }
 
   private async write(entry: Entry, made: Extract<Answer, { blob: Blob }>, signal: AbortSignal, page?: number): Promise<string> {

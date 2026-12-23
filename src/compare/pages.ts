@@ -13,7 +13,7 @@ export interface Version {
   ranges: Range[];
 }
 
-/** 원본 쪽에 바뀐 자리를 칠해 보여 준다. */
+/** 원본 페이지에 바뀐 자리를 칠해 보여 준다. */
 class Leaf {
   readonly root: HTMLElement;
   private version: Version;
@@ -35,13 +35,13 @@ class Leaf {
     this.root = element(
       'section',
       { ariaLabel: version.title },
-      element('header', {}, element('b', {}, version.title), ...(this.pages.length ? [step('previous', '이전 쪽', -1), this.label, step('next', '다음 쪽', 1)] : [])),
+      element('header', {}, element('b', {}, version.title), ...(this.pages.length ? [step('previous', '이전 페이지', -1), this.label, step('next', '다음 페이지', 1)] : [])),
       this.stage,
     );
     if (!this.pages.length) this.stage.append(element('p', {}, '이 문서에는 없습니다.'));
   }
 
-  /** 처음 바뀐 곳이 있는 쪽부터 보여 준다. */
+  /** 처음 바뀐 곳이 있는 페이지부터 보여 준다. */
   start(): Promise<void> {
     const first = this.version.ranges[0]?.[0] ?? 0;
     const page = this.version.clause?.pieces.findLast(({ at }) => at <= first)?.page;
@@ -58,7 +58,7 @@ class Leaf {
     if (page === undefined) return;
     this.at = at;
     const { engine, content, clause, ranges } = this.version;
-    this.label.textContent = `${page + 1}쪽`;
+    this.label.textContent = `${page + 1}페이지`;
     const { width, height } = engine.pages[page];
     const scale = Math.max(0.3, (this.stage.clientWidth - 32) / width);
     const inner = element('div', { className: 'versus-page' });
@@ -90,12 +90,12 @@ class Leaf {
     } catch (error) {
       if (this.closed) return;
       console.error(error);
-      inner.replaceChildren(element('p', { className: 'page-error' }, '이 쪽을 표시하지 못했습니다.'));
+      inner.replaceChildren(element('p', { className: 'page-error' }, '이 페이지를 표시하지 못했습니다.'));
     }
   }
 }
 
-/** 조문이 있는 원본 쪽을 나란히 띄운다. */
+/** 조문이 있는 원본 페이지를 나란히 띄운다. */
 export function showPages(title: string, versions: Version[]): void {
   const leaves = versions.map((version) => new Leaf(version));
   const close = () => {

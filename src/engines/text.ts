@@ -1,4 +1,4 @@
-/** 쪽 왼쪽 위를 기준으로 한 자리(확대율 100%일 때의 px) */
+/** 페이지 왼쪽 위를 기준으로 한 자리(확대율 100%일 때의 px) */
 export interface Box {
   x: number;
   y: number;
@@ -15,7 +15,7 @@ export interface Piece extends Box {
   starts?: boolean;
 }
 
-/** 조각을 이어 붙인 쪽 글. 문단 사이에는 줄바꿈을 넣는다. */
+/** 조각을 이어 붙인 페이지 글. 문단 사이에는 줄바꿈을 넣는다. */
 export class PieceText {
   readonly text: string;
   private pieces: readonly Piece[];
