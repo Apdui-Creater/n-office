@@ -84,7 +84,7 @@ function follow(tab: HTMLElement, face: HTMLElement, id: string, down: PointerEv
     hint.hidden = !out;
   };
   const end = (event?: PointerEvent) => {
-    for (const [name, listener] of Object.entries(listeners)) face.removeEventListener(name, listener as EventListener);
+    for (const [name, listener] of Object.entries(listeners)) removeEventListener(name, listener as EventListener);
     removeEventListener('keydown', escape, true);
     if (!dragging) return;
     // 끌고 나서 놓을 때의 누름은 탭을 고르는 것이 아니다.
@@ -106,7 +106,8 @@ function follow(tab: HTMLElement, face: HTMLElement, id: string, down: PointerEv
     end();
   };
   const listeners = { pointermove: move, pointerup: end, pointercancel: () => end() };
-  for (const [name, listener] of Object.entries(listeners)) face.addEventListener(name, listener as EventListener);
+  // 빠르게 끌면 첫 움직임부터 탭 밖이라, 탭이 아니라 화면 전체에서 듣는다.
+  for (const [name, listener] of Object.entries(listeners)) addEventListener(name, listener as EventListener);
   addEventListener('keydown', escape, true);
 }
 

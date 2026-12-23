@@ -571,9 +571,7 @@ fn keep_title(y: i32, top: i32, height: u32, scale: f64) -> i32 {
 
 /// 탭을 빼내 다른 창에 붙이거나 새 창으로 만든다. 화면을 그대로 옮기므로 보던 자리와 하던 일이 남는다.
 fn detach(app: &AppHandle, label: &str, at: Option<PhysicalPosition<f64>>) -> tauri::Result<()> {
-    eprintln!("TRACE detach {label} at {at:?}");
     building(app, || {
-        eprintln!("TRACE locked");
         let tabs = app.state::<Tabs>();
         let (Some(from), Some(webview)) = (tabs.frame_of(label), app.get_webview(label)) else { return Ok(()) };
         let Some(old) = app.get_window(&from).filter(|_| label != HOME) else { return Ok(()) };
@@ -582,7 +580,6 @@ fn detach(app: &AppHandle, label: &str, at: Option<PhysicalPosition<f64>>) -> ta
         let onto = at.and_then(|at| frame_under(app, at, &from));
         if alone && onto.is_none() {
             let Some(at) = at else { return Ok(()) };
-            eprintln!("TRACE move {:?}", corner(app, at, old.scale_factor()?));
             return old.set_position(corner(app, at, old.scale_factor()?));
         }
         let fresh = onto.is_none();
