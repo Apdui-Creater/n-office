@@ -96,3 +96,36 @@ test('고치는 차례대로 바꾸면 앞 글이 뒤 글이 되고, 토막끼�
     assert.equal(tight(made + a.slice(at)), tight(b), `${a} / ${b}`);
   }
 });
+
+const sdt = (inside: string) => `<w:sdt><w:sdtPr><w:id w:val="7"/></w:sdtPr><w:sdtContent>${inside}</w:sdtContent></w:sdt>`;
+
+test('콘텐츠 컨트롤에 든 행과 칸도 견주고 잃지 않음', async () => {
+  const cell = (text: string) => `<w:tc><w:tcPr/>${p(text)}</w:tc>`;
+  const form = (name: string, ...more: string[]) => table(sdt(row('구분', '금액') + `<w:tr>${cell('담당')}${sdt(cell(name))}</w:tr>` + more.join('')));
+  const { xml } = await marked(await docx(form('홍길동 과장', row('비고', '없음')) + p('끝')), await docx(form('김영희 과장') + p('끝')));
+  assert.equal(brief(xml), '구분\n금액\n담당\n-[홍길동]+[김영희] 과장\n-행 -¶-[비고]\n-¶-[없음]\n끝');
+});
+
+const field = (...texts: string[]) => `<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>HYPERLINK</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>${texts.map((text) => run(text)).join('')}<w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+
+test('필드 가운데를 지우면 필드의 글을 통째로 바꾼 것으로 적음', async () => {
+  const line = (title: string) => `<w:p>${run('목차: ')}${field(title, ' 3')}${run(' 끝')}</w:p>`;
+  const { xml, count } = await marked(await docx(line('제1장 일반 총칙')), await docx(line('제1장 총칙')));
+  assert.equal(brief(xml).replace('HYPERLINK', ''), '목차: -[제1장 일반 총칙 3]+[제1장 총칙 3] 끝');
+  assert.equal(count, 1);
+});
+
+test('여러 문단에 걸친 목차에서도 지운 글이 제자리에 남음', async () => {
+  const mark = (kind: string) => `<w:r><w:fldChar w:fldCharType="${kind}"/></w:r>`;
+  const toc = (title: string) => `<w:p>${mark('begin')}${mark('separate')}${run(title)}</w:p><w:p>${run('제2장 여신')}${mark('end')}</w:p>`;
+  const { xml } = await marked(await docx(toc('제1장 일반 총칙')), await docx(toc('제1장 총칙')));
+  assert.equal(brief(xml), '제1장 -[일반 ]총칙\n제2장 여신');
+});
+
+test('새로 넣은 빈 표를 표시하고, 수식과 기호가 다르면 알림', async () => {
+  const added = await marked(await docx(p('가') + p('나')), await docx(p('가') + table(row('', '')) + p('나')));
+  assert.equal(added.count, 1);
+  assert.match(added.xml, /<w:trPr><w:ins /);
+  const sign = (char: string) => `<w:p><w:r><w:sym w:font="Wingdings" w:char="${char}"/></w:r></w:p>`;
+  await assert.rejects(redline(await docx(sign('F0A8') + p('가')), await docx(sign('F0FE') + p('가')), DATE), /수식이나 기호만 다름/);
+});

@@ -36,6 +36,15 @@ const GONE = /^w:(del|moveFrom|cellIns|cellDel|cellMerge|\w+Change|(?:moveFrom|m
 const ADDED = /^w:(ins|moveTo)$/;
 const isGone = (properties: Tag | undefined): boolean => !!child(properties, 'w:del') || !!child(properties, 'w:moveFrom');
 
+/** 본문의 표와 행과 칸은 콘텐츠 컨트롤로 감싸여 있기도 하다. */
+const isShell = ({ name }: Tag): boolean => name === 'w:sdt' || name === 'w:sdtContent' || name === 'w:customXml';
+
+/** 감싼 것 안에 있는 것까지, 그것이 들어 있는 목록과 함께 차례로 모은다. */
+const placed = (home: Piece[], name: string): { node: Tag; home: Piece[] }[] =>
+  home.flatMap((node) => (!isTag(node) ? [] : node.name === name ? [{ node, home }] : isShell(node) ? placed(node.inside, name) : []));
+const rowsOf = (table: Tag): Tag[] => placed(table.inside, 'w:tr').map(({ node }) => node);
+const cellsOf = (row: Tag): Tag[] => placed(row.inside, 'w:tc').map(({ node }) => node);
+
 /** 문서에 남아 있던 변경 내용을 모두 적용한다. 있었는지를 돌려준다. */
 function settle(parent: Tag): boolean {
   const kept: Piece[] = [];
@@ -63,8 +72,10 @@ function settle(parent: Tag): boolean {
     }
     const properties = child(piece, 'w:pPr');
     const joins = piece.name === 'w:p' && isGone(child(properties, 'w:rPr')) && !child(properties, 'w:sectPr');
+    const rows = piece.name === 'w:tbl' && rowsOf(piece).length;
     if (settle(piece)) found = true;
-    if (piece.name === 'w:tbl' && !children(piece, 'w:tr').length) continue;
+    // 행이 모두 지워진 표는 남지 않는다.
+    if (rows && !rowsOf(piece).length) continue;
     if (piece.name === 'w:p') {
       if (held) piece.inside.splice(properties ? piece.inside.indexOf(properties) + 1 : 0, 0, ...held.inside.filter((each) => !isTag(each) || each.name !== 'w:pPr'));
       held = undefined;
@@ -118,6 +129,17 @@ function parasIn(from: Tag): Tag[] {
 /** 변경 내용을 모두 적용하거나(after) 모두 되돌린(before) 글 */
 const allText = (from: Tag, side: Side): string => squeeze(parasIn(from).map((para) => paraText(para, side === 'after' ? 'w:del' : 'w:ins')).join('')).text;
 
+/** 남아 있던 변경 내용을 모두 적용한 글. settle 이 잃은 것이 없는지 보려고 따로 읽는다. */
+function settledText(from: Tag, inPara = false): string {
+  return from.inside
+    .map((each) => {
+      if (!isTag(each) || GONE.test(each.name) || (each.name === 'w:tr' && isGone(child(each, 'w:trPr')))) return '';
+      if (inPara) return each.name === 'w:r' ? runText(each) : WRAPS.has(each.name) || ADDED.test(each.name) ? settledText(each, true) : '';
+      return settledText(each, each.name === 'w:p');
+    })
+    .join('');
+}
+
 // ── 짝 찾기 ────────────────────────────────────────────────
 
 interface Block {
@@ -127,14 +149,16 @@ interface Block {
   text: string;
 }
 
-/** 글이 있는 문단과 표. 빈 문단은 줄을 띄운 것이라 견주지 않는다. */
+/** 글이 있는 문단과 모든 표. 빈 문단은 줄을 띄운 것이라 견주지 않는다. */
 function blocksIn(home: Piece[]): Block[] {
   return home.flatMap((node): Block[] => {
     if (!isTag(node)) return [];
-    if (node.name === 'w:sdt' || node.name === 'w:sdtContent' || node.name === 'w:customXml') return blocksIn(node.inside);
+    if (isShell(node)) return blocksIn(node.inside);
     if (node.name !== 'w:p' && node.name !== 'w:tbl') return [];
     const text = squeeze(node.name === 'w:p' ? paraText(node) : parasIn(node).map((para) => paraText(para)).join('\n')).text;
-    return text ? [{ node, home, text }] : [];
+    // 빈 표는 칸의 모양으로 견준다.
+    const known = text || (node.name === 'w:tbl' ? `\u0001${rowsOf(node).map(shapeOf).join('|')}` : '');
+    return known ? [{ node, home, text: known }] : [];
   });
 }
 
@@ -217,11 +241,11 @@ const isTable = ({ node }: Block): boolean => node.name === 'w:tbl';
 /** 닮지는 않았지만 같은 자리에 하나씩 남은 문단이나 표가 고친 것인가 */
 function isSwapped(before: Block, after: Block): boolean {
   if (!isTable(before)) return before.text.length <= SHORT && after.text.length <= SHORT;
-  const shapes = new Set(children(before.node, 'w:tr').map(shapeOf));
-  return children(after.node, 'w:tr').some((row) => shapes.has(shapeOf(row)));
+  const shapes = new Set(rowsOf(before.node).map(shapeOf));
+  return rowsOf(after.node).some((row) => shapes.has(shapeOf(row)));
 }
 
-const shapeOf = (row: Tag): string => children(row, 'w:tc').map((cell) => attr(child(child(cell, 'w:tcPr'), 'w:gridSpan') ?? tag(''), 'w:val') ?? '1').join();
+const shapeOf = (row: Tag): string => cellsOf(row).map((cell) => attr(child(child(cell, 'w:tcPr'), 'w:gridSpan') ?? tag(''), 'w:val') ?? '1').join();
 
 // ── 표시하기 ────────────────────────────────────────────────
 
@@ -289,7 +313,7 @@ class Marker {
         this.count++;
       },
       added: (block) => {
-        if (isTable(block)) for (const row of children(block.node, 'w:tr')) this.addRow(row);
+        if (isTable(block)) for (const row of rowsOf(block.node)) this.addRow(row);
         else {
           this.addPara(block.node);
           this.states.set(block.node, 'ins');
@@ -330,8 +354,9 @@ class Marker {
   }
 
   private table(before: Tag, after: Tag): void {
-    const [old, now] = [before, after].map((table) => children(table, 'w:tr'));
-    const texts = new Map([...old, ...now].map((row) => [row, squeeze(children(row, 'w:tc').map((cell) => parasIn(cell).map((para) => paraText(para)).join('')).join('|')).text]));
+    const [old, now] = [before, after].map(rowsOf);
+    const homes = new Map(placed(after.inside, 'w:tr').map(({ node, home }) => [node, home]));
+    const texts = new Map([...old, ...now].map((row) => [row, squeeze(cellsOf(row).map((cell) => parasIn(cell).map((para) => paraText(para)).join('')).join('|')).text]));
     const pairs = pair(old, now, {
       text: (row) => `${shapeOf(row)}|${texts.get(row)}`,
       least: (a, b) => (shapeOf(a) === shapeOf(b) ? ALIKE_ROW : Infinity),
@@ -342,7 +367,9 @@ class Marker {
       gone: (row) => {
         const made = this.deadRow(row);
         const next = last ?? now[0];
-        after.inside.splice(next ? after.inside.indexOf(next) + (last ? 1 : 0) : after.inside.length, 0, made);
+        const home = (next && homes.get(next)) ?? after.inside;
+        home.splice(next ? home.indexOf(next) + (last ? 1 : 0) : home.length, 0, made);
+        homes.set(made, home);
         last = made;
         this.count++;
       },
@@ -352,8 +379,8 @@ class Marker {
         this.count++;
       },
       both: (a, b) => {
-        const cells = children(b, 'w:tc');
-        if (texts.get(a) !== texts.get(b)) children(a, 'w:tc').forEach((cell, i) => this.blocks(cell.inside, cells[i].inside, true));
+        const cells = cellsOf(b);
+        if (texts.get(a) !== texts.get(b)) cellsOf(a).forEach((cell, i) => this.blocks(cell.inside, cells[i].inside, true));
         last = b;
       },
     });
@@ -361,13 +388,15 @@ class Marker {
 
   private changePara(before: Tag, after: Tag): void {
     const [old, now] = [paraText(before), paraText(after)];
-    let changes: { removed: Range; added: Range }[] = edits(old, now);
+    let changes: Change[] = edits(old, now);
     if (changes.length > 1 && likeness(pairsOf(old), pairsOf(now)) < REWRITTEN) changes = [{ removed: [0, old.length], added: [0, now.length] }];
+    const fields = fieldsIn(after);
+    changes = aroundFields(changes, fields.ranges);
     this.count += changes.length;
     const cuts = [...new Set(changes.flatMap(({ added }) => added))].sort((a, b) => a - b);
     const waiting = changes.filter(({ removed: [from, to] }) => from < to).map(({ removed: [from, to], added: [at] }) => ({ at, text: old.slice(from, to) }));
     let at = 0;
-    /** 필드 안에서는 지운 글을 넣지 않는다. 필드를 새로 고치면 사라진다. */
+    /** 필드 안에는 지운 글을 넣지 않는다. 필드를 새로 고치면 사라진다. */
     let depth = 0;
     let look: Tag | undefined;
     const removed = (list: Piece[], own?: Tag) => {
@@ -395,7 +424,7 @@ class Marker {
           else made.push(part);
           at += length;
           if (length) look = own ?? tag('w:rPr');
-          for (const mark of children(part, 'w:fldChar')) depth += { begin: 1, end: -1 }[attr(mark, 'w:fldCharType') ?? ''] ?? 0;
+          for (const mark of children(part, 'w:fldChar')) depth += fields.steps.get(mark) ?? 0;
         }
       }
       parent.inside = made;
@@ -427,7 +456,7 @@ class Marker {
       this.addPara(para);
       this.markEnd(para, 'ins');
     }
-    for (const each of [row, ...tablesIn(row).flatMap((table) => children(table, 'w:tr'))]) this.markRow(each, 'ins');
+    for (const each of [row, ...tablesIn(row).flatMap(rowsOf)]) this.markRow(each, 'ins');
   }
 
   private markRow(row: Tag, state: State): void {
@@ -459,7 +488,7 @@ class Marker {
   private deadRow(row: Tag): Tag {
     const height = child(child(row, 'w:trPr'), 'w:trHeight');
     const made = tag('w:tr', '', tag('w:trPr', '', ...(height ? [copy(height)] : [])));
-    for (const cell of children(row, 'w:tc')) {
+    for (const cell of cellsOf(row)) {
       const look = (child(cell, 'w:tcPr')?.inside ?? []).filter((each): each is Tag => isTag(each) && KEPT_CELL.has(each.name)).map(copy);
       const inside = cell.inside.flatMap((each) => (!isTag(each) ? [] : each.name === 'w:tbl' ? [this.deadTable(each)] : each.name === 'w:p' ? [this.deadPara(each)] : parasIn(each).map((para) => this.deadPara(para))));
       for (const each of inside) if (each.name === 'w:p') this.markEnd(each, 'del');
@@ -472,7 +501,7 @@ class Marker {
   private deadTable(table: Tag): Tag {
     const properties = (child(table, 'w:tblPr')?.inside ?? []).filter((each): each is Tag => isTag(each) && !LOST_TABLE.has(each.name)).map(copy);
     const grid = child(table, 'w:tblGrid');
-    return tag('w:tbl', '', tag('w:tblPr', '', ...properties), grid ? copy(grid) : tag('w:tblGrid'), ...children(table, 'w:tr').map((row) => this.deadRow(row)));
+    return tag('w:tbl', '', tag('w:tblPr', '', ...properties), grid ? copy(grid) : tag('w:tblGrid'), ...rowsOf(table).map((row) => this.deadRow(row)));
   }
 
   /** 문단 끝을 넣거나 지운 것으로 적는다. */
@@ -512,6 +541,47 @@ class Marker {
     }
     items.slice(from).forEach((para, i) => this.markEnd(items[from - 1 + i], this.states.get(para)!));
   }
+}
+
+interface Change {
+  removed: Range;
+  added: Range;
+}
+
+/** 문단 안에서 시작하고 끝나는 필드의 글 자리. 목차처럼 여러 문단에 걸친 필드의 끝은 세지 않는다. */
+function fieldsIn(para: Tag): { ranges: Range[]; steps: Map<Tag, number> } {
+  const ranges: Range[] = [];
+  const steps = new Map<Tag, number>();
+  const open: { mark: Tag; at: number }[] = [];
+  let at = 0;
+  for (const run of runsOf(para)) {
+    for (const part of run.inside) {
+      if (!isTag(part)) continue;
+      at += written(part).length;
+      if (part.name !== 'w:fldChar') continue;
+      const kind = attr(part, 'w:fldCharType');
+      if (kind === 'begin') open.push({ mark: part, at });
+      if (kind !== 'end' || !open.length) continue;
+      const begun = open.pop()!;
+      steps.set(begun.mark, 1).set(part, -1);
+      ranges.push([begun.at, at]);
+    }
+  }
+  return { ranges, steps };
+}
+
+/** 필드 가운데에서 글을 지웠으면, 지운 글을 놓을 자리가 없으므로 그 필드의 글을 통째로 바꾼 것으로 넓힌다. */
+function aroundFields(changes: Change[], fields: Range[]): Change[] {
+  let made = changes;
+  for (const [from, to] of [...fields].sort((a, b) => b[1] - b[0] - (a[1] - a[0]))) {
+    if (!made.some(({ removed, added }) => removed[0] < removed[1] && added[0] > from && added[0] < to)) continue;
+    const touched = made.filter(({ added }) => added[1] >= from && added[0] <= to);
+    const [first, last] = [touched[0], touched[touched.length - 1]];
+    const [start, end] = [Math.min(from, first.added[0]), Math.max(to, last.added[1])];
+    const whole: Change = { removed: [first.removed[0] - (first.added[0] - start), last.removed[1] + (end - last.added[1])], added: [start, end] };
+    made = made.flatMap((each) => (each === first ? [whole] : touched.includes(each) ? [] : [each]));
+  }
+  return made;
 }
 
 const tablesIn = (from: Tag): Tag[] => from.inside.flatMap((each) => (!isTag(each) ? [] : each.name === 'w:tbl' ? [each, ...tablesIn(each)] : tablesIn(each)));
@@ -574,11 +644,17 @@ async function open(data: ArrayBuffer): Promise<Opened> {
   const locked = child((await read('word/settings.xml'))?.root, 'w:documentProtection');
   if (locked && isOn(attr(locked, 'w:enforcement'))) throw new NoRedline('편집을 제한해 둔 Word 문서라 다루지 않음');
   const body = child(root, 'w:body')!;
+  const text = squeeze(settledText(body)).text;
   const tracked = settle(body);
+  if (allText(body, 'after') !== text) throw new Error('변경 내용을 적용하다가 글을 잃음');
   const known = (await read('word/styles.xml'))?.root;
   const styles = new Map((known ? children(known, 'w:style') : []).map((style) => [attr(style, 'w:styleId') ?? '', attr(child(style, 'w:name') ?? tag(''), 'w:val') ?? '']));
   return { zip, head, root, body, styles, tracked };
 }
+
+/** 글로 견주지 못하는 수식의 글과, 글꼴의 번호로 적은 기호 */
+const signs = (from: Tag): string =>
+  from.inside.map((each) => (!isTag(each) || each.name === 'mc:Fallback' ? '' : each.name === 'm:t' ? textIn(each) : each.name === 'w:sym' ? `[${attr(each, 'w:font')} ${attr(each, 'w:char')}]` : signs(each))).join('');
 
 /** 본문에 적지 못한 데에서 글이 달라진 곳 */
 async function elsewhere(before: Opened, after: Opened): Promise<string[]> {
@@ -597,6 +673,7 @@ async function elsewhere(before: Opened, after: Opened): Promise<string[]> {
   const found: string[] = [];
   for (const [name, names] of places) if ((await textOf(before, names)) !== (await textOf(after, names))) found.push(name);
   if (boxes(before) !== boxes(after)) found.push('글상자');
+  if (signs(before.body) !== signs(after.body)) found.push('수식이나 기호');
   return found;
 }
 
