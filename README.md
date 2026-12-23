@@ -30,7 +30,7 @@ PDF에 형광펜, 글, 메모, 도장 그림을 얹고, 양식을 채우고, 보
 - `src/images/photo.ts` 사진 한 장을 보여 주는 화면. 넘겨 보기와 저장은 `src-tauri/src/images.rs` 가 합니다.
 - `src/images/tools.ts` 사진 도구 화면. 처리는 `edit.worker.ts` 가 화면과 따로 하고, 크기와 자리 계산은 `edit.ts` 에 있습니다.
 - `src/ai/` 배경과 얼굴을 찾고 사진을 늘립니다. `helper.ts` 가 일을 나눠 맡기고, `ai.worker.ts` 가 `public/ai/` 의 모델을 돌리고, 모델에 넣고 꺼내는 셈은 `photo.ts` 에 있습니다. 글자 인식도 여기의 `pool.ts` 와 `ort.ts` 를 씁니다.
-- `src-tauri/src/assoc.rs` 파일 형식마다 제 아이콘이 보이게 Windows 에 등록합니다. 설치할 때 `--register`, 제거할 때 `--unregister` 로 부릅니다. 직접 그린 아이콘은 `src-tauri/file-icons`, 안내 화면은 `src/default-apps.ts` 에 있습니다.
+- `src-tauri/src/assoc.rs` 파일 형식마다 제 아이콘이 보이게 Windows 에 등록합니다. 설치할 때 `--register`, 제거할 때 `--unregister` 로 부르고, 설치 창에서 고른 종류를 기본 앱으로 이을 때 `--defaults` 로 부릅니다. 사용자가 이미 고른 기본 앱은 Windows 가 막아 두므로 바꾸지 않고 Windows 설정으로 안내합니다. 직접 그린 아이콘은 `src-tauri/file-icons`, 안내 화면은 `src/default-apps.ts` 에 있습니다.
 - `src/compare/comparer.ts` 두 문서 비교 화면. `clauses.ts` 가 글을 조문이나 문단으로 나누고, `diff.ts` 가 짝을 찾아 바뀐 자리를 셈하고, `pages.ts` 가 원본 페이지에 칠해 보여 줍니다. 마크업 버전은 `markup.ts` 가 두 문서를 Word 로 맞추고 `redline.ts` 가 변경 내용 추적으로 적습니다(XML 은 `tree.ts` 가 읽고 씁니다).
 - `src/pdf/organizer.ts` PDF 도구 화면. `grid.ts` 가 끌어서 순서를 바꾸는 판, `thumbs.ts` 가 보이는 페이지만 그리는 그림, `order.ts` 가 나눌 범위 계산입니다.
 - `src/pdf/assemble.ts` 고른 페이지만 새 PDF 로 옮깁니다. 뺀 페이지는 링크나 양식을 거쳐서도 새 파일에 들어가지 않습니다. 화면과 따로 `assemble.worker.ts` 에서 돕니다.
@@ -39,7 +39,7 @@ PDF에 형광펜, 글, 메모, 도장 그림을 얹고, 양식을 채우고, 보
 - `src/word/` Word 와 PPT 로 바꾸기. 한글은 `hwpx.ts` 가 문서에 적힌 그대로 읽고, PDF 는 `pdf.ts` 가 글자와 선의 자리를 모으고 `layout.ts` 가 문단과 표를 짐작해 짭니다. 둘 다 `model.ts` 의 모양으로 모아 `docx.ts` 가 저장합니다. `markdown.ts` 는 같은 것을 Markdown 으로 적고, `slides.ts` 는 페이지 그림 PPT 를 만듭니다.
 - `src/hwp/` 한글 도구. `bench.ts` 가 화면이고, 일은 `work.ts` 가 화면과 따로(`hwp-tools.worker.ts`) 합니다. 합치기(`join.ts`)와 나누기(`split.ts`)는 HWPX 꾸러미(`package.ts`)를 고쳐서 하고, 만든 파일은 다시 열어 글이 그대로인지 본 뒤에 저장합니다. 배포용 문서의 제한은 풀지 않습니다. `roster.ts` 가 엑셀 명단을 읽습니다.
 - `src/rename/` 이름 한꺼번에 바꾸기. `plan.ts` 가 새 이름을 셈하고, `src-tauri/src/rename.rs` 가 바꾸고 되돌립니다.
-- `src-tauri/hooks.nsh` 설치할 때 옛 이름(N-office)의 프로그램을 지웁니다. `identifier` 는 노트와 기록이 이어지도록 옛 이름 그대로 둡니다.
+- `src-tauri/hooks.nsh` 설치할 때 옛 이름(N-office)의 프로그램을 지우고, 기본 앱으로 쓸 파일 종류를 고르는 화면을 넣습니다(시험은 `tests/installer.ps1`). `identifier` 는 노트와 기록이 이어지도록 옛 이름 그대로 둡니다.
 - `src/viewer.ts` 페이지를 이어 보여 주는 화면. 보이는 페이지만 그립니다.
 
 ## 색인 끄기(관리자)

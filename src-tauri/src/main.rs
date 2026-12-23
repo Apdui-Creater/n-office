@@ -327,8 +327,8 @@ fn open_or_home(app: &AppHandle, paths: Vec<PathBuf>) {
 }
 
 fn main() {
-    if assoc::asked_by_installer() {
-        return;
+    if let Some(code) = assoc::asked_by_installer() {
+        std::process::exit(code);
     }
     tauri::Builder::default()
         // 두 번째로 실행하면 파일만 먼저 켜진 프로그램에 넘기고 끝난다.

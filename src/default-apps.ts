@@ -4,7 +4,7 @@ import { prefs, savePrefs } from './prefs.ts';
 
 const names = (extensions: string[]): string => extensions.map((it) => it.toUpperCase()).join(', ');
 
-/** Windows 설정의 기본 앱 화면을 연다. 기본 앱은 사용자만 바꿀 수 있다. */
+/** Windows 설정의 기본 앱 화면을 연다. 한 번 정해진 기본 앱은 사용자만 바꿀 수 있다. */
 function chooser(label: string, failed: HTMLElement): HTMLButtonElement {
   return button(label, () => {
     openOutside('defaults').catch((error) => {
@@ -16,13 +16,14 @@ function chooser(label: string, failed: HTMLElement): HTMLButtonElement {
 
 /** 설정 창의 "기본 앱" 부분 */
 export async function defaultsPart(): Promise<HTMLElement[]> {
-  const { own, plain } = await defaultTypes().catch((error) => (console.error(error), { own: [], plain: [] }));
+  const { own, plain, waiting } = await defaultTypes().catch((error) => (console.error(error), { own: [], plain: [], waiting: [] }));
   const note = element('p', { className: 'side-note' });
   note.setAttribute('role', 'alert');
   return [
     element('h2', {}, '기본 앱'),
     element('p', {}, own.length + plain.length ? `두 번 누르면 N-Vkit로 열리는 파일: ${names([...own, ...plain])}` : '파일을 두 번 눌렀을 때 N-Vkit로 열리게 할 수 있습니다. 파일 아이콘은 형식마다 그대로 보입니다.'),
     ...(plain.length ? [element('p', { className: 'default-plain' }, `${names(plain)} 파일은 아직 모두 N-Vkit 아이콘으로 보입니다. 아래에서 N-Vkit를 한 번 더 고르면 형식마다 제 아이콘으로 바뀝니다.`)] : []),
+    ...(waiting.length ? [element('p', { className: 'default-waiting' }, `${names(waiting)} 파일은 다른 프로그램이 기본 앱으로 정해져 있습니다. 아래에서 N-Vkit를 골라 주세요.`)] : []),
     element('div', { className: 'buttons' }, chooser('Windows에서 기본 앱 고르기', note)),
     note,
   ];

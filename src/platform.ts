@@ -190,8 +190,8 @@ export const openPanel = async (kind: 'help' | 'settings' | 'about'): Promise<vo
 export const latestVersion = async (now: boolean): Promise<{ version: string | null; newer: boolean }> =>
   isTauri() ? invoke('latest_version', { now }) : { version: null, newer: false };
 
-/** 이 프로그램이 기본 앱인 확장자. plain 은 예전에 골라 아이콘이 모두 같게 보이는 것이다. */
-export const defaultTypes = async (): Promise<{ own: string[]; plain: string[] }> => (isTauri() ? invoke('default_types') : { own: [], plain: [] });
+/** 이 프로그램이 기본 앱인 확장자. plain 은 예전에 골라 아이콘이 모두 같게 보이는 것, waiting 은 설치할 때 골랐지만 Windows 설정에서 한 번 골라야 하는 것이다. */
+export const defaultTypes = async (): Promise<{ own: string[]; plain: string[]; waiting: string[] }> => (isTauri() ? invoke('default_types') : { own: [], plain: [], waiting: [] });
 
 /** 내려받는 곳, 메일 쓰는 창, Windows 의 기본 앱 설정을 연다. */
 export const openOutside = (what: 'download' | 'report' | 'suggest' | 'defaults'): Promise<void> => invoke('open_outside', { what });

@@ -90,6 +90,9 @@ jobs:
             if ($what -eq 2 -and $text.ToString() -notmatch 'n-vkit\.exe') { throw 'HWP 를 여는 프로그램이 다름' }
           }
           Clear-Item "$classes/.hwp"
+      - name: 설치 창에서 기본 앱 고르기
+        shell: pwsh
+        run: ./tests/installer.ps1 -Setup (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe)
       - name: 문서 열기
         shell: pwsh
         run: |
@@ -112,11 +115,13 @@ jobs:
           if (-not (Test-Path "$data/window.json")) { throw '창 자리가 저장되지 않음' }
           Start-Process (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe) -ArgumentList '/S' -Wait
           if (Compare-Object $before @(Get-Records)) { throw '덮어 설치한 뒤 기록이 달라짐' }
+          if ((Get-Item 'HKCU:/Software/Classes/.pdf').GetValue('') -ne 'NVkit.pdf' -or (Get-Item 'HKCU:/Software/Classes/.show').GetValue('') -ne 'Other.Show') { throw '조용히 덮어 설치하면서 고른 기본 앱이 달라짐' }
           Start-Process "$env:LOCALAPPDATA/N-Vkit/uninstall.exe" -ArgumentList '/S' -Wait
           Start-Sleep 5
           if (Test-Path "$env:LOCALAPPDATA/N-Vkit/n-vkit.exe") { throw '제거 뒤에도 프로그램이 남아 있음' }
           $left = Get-ChildItem 'HKCU:/Software/Classes' | Where-Object { $_.PSChildName -like 'NVkit.*' }
           if ($left -or (Test-Path 'HKCU:/Software/N-Vkit') -or (Get-Item 'HKCU:/Software/RegisteredApplications').Property -contains 'N-Vkit') { throw '제거 뒤에도 파일 형식 등록이 남아 있음' }
+          foreach ($type in '.pdf', '.hwp', '.hwpx') { if ((Get-Item "HKCU:/Software/Classes/$type").GetValue('')) { throw "제거 뒤에도 $type 가 이어져 있음" } }
           if (Compare-Object $before @(Get-Records)) { throw '지우겠다고 고르지 않았는데 제거한 뒤 기록이 달라짐' }
       - uses: actions/upload-artifact@v4
         if: always()

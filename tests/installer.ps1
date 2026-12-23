@@ -1,0 +1,106 @@
+# 설치 창을 사람처럼 넘기며 기본 앱으로 쓸 파일을 고르는 화면을 확인한다. 설치된 Windows 에서만 돈다.
+param([string]$Setup)
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+public static class Win {
+  delegate bool Each(IntPtr window, IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, Each each, IntPtr data);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr window);
+  [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr window);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, StringBuilder text, int size);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeoutW(IntPtr window, int message, IntPtr size, StringBuilder text, int flags, int wait, out IntPtr result);
+  [DllImport("user32.dll")] static extern IntPtr SendMessageTimeoutW(IntPtr window, int message, IntPtr a, IntPtr b, int flags, int wait, out IntPtr result);
+  [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr window, int message, IntPtr a, IntPtr b);
+  public static string Text(IntPtr window) { var text = new StringBuilder(1024); IntPtr r; SendMessageTimeoutW(window, 0x0D, (IntPtr)1024, text, 2, 2000, out r); return text.ToString(); }
+  public static bool Checked(IntPtr window) { IntPtr r; SendMessageTimeoutW(window, 0xF0, IntPtr.Zero, IntPtr.Zero, 2, 2000, out r); return r == (IntPtr)1; }
+  public static void Click(IntPtr window) { PostMessageW(window, 0xF5, IntPtr.Zero, IntPtr.Zero); }
+  public static IntPtr[] Dialogs() { var found = new List<IntPtr>(); EnumWindows((w, d) => { var name = new StringBuilder(64); GetClassNameW(w, name, 64); if (name.ToString() == "#32770" && IsWindowVisible(w) && Text(w).StartsWith("N-Vkit")) found.Add(w); return true; }, IntPtr.Zero); return found.ToArray(); }
+  public static IntPtr[] Children(IntPtr parent) { var found = new List<IntPtr>(); EnumChildWindows(parent, (w, d) => { if (IsWindowVisible(w)) found.Add(w); return true; }, IntPtr.Zero); return found.ToArray(); }
+}
+'@
+New-Item smoke-out -ItemType Directory -Force | Out-Null
+
+function Save-Screen($name) {
+  $size = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $image = [Drawing.Bitmap]::new($size.Width, $size.Height)
+  [Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
+  $image.Save("$PWD/smoke-out/$name.png")
+}
+
+# 설치를 끝까지 넘긴다. 고르는 화면에서 미리 골라져 있던 것을 확인하고 $flip 을 뒤집는다.
+function Install($name, $expected, $flip) {
+  $process = Start-Process $Setup -PassThru
+  $script:seen = $false; $script:asked = ''
+  $until = (Get-Date).AddMinutes(6)
+  while (-not $process.HasExited) {
+    if ((Get-Date) -gt $until) { Save-Screen "$name-stuck"; Stop-Process $process; throw "$name 설치 창이 끝나지 않음" }
+    Start-Sleep -Milliseconds 700
+    foreach ($dialog in [Win]::Dialogs()) {
+      $children = [Win]::Children($dialog)
+      $no = $children | Where-Object { [Win]::GetDlgCtrlID($_) -eq 7 }
+      $next = $children | Where-Object { [Win]::GetDlgCtrlID($_) -eq 1 -and [Win]::IsWindowEnabled($_) }
+      $boxes = @($children | Where-Object { [Win]::Text($_) -match '^(PDF|한글|한쇼|PowerPoint|Word|Excel|사진) \(' })
+      if ($no) {
+        $script:asked = ($children | ForEach-Object { [Win]::Text($_) }) -join ' '
+        Save-Screen "$name-ask"
+        [Win]::Click($no)
+      } elseif ($boxes.Count -and -not $script:seen) {
+        if ($boxes.Count -ne 7) { throw "고를 종류가 $($boxes.Count)개" }
+        $picked = @($boxes | Where-Object { [Win]::Checked($_) } | ForEach-Object { [Win]::Text($_).Split(' ')[0] }) -join ' '
+        "$name 미리 고른 것: $picked"
+        [Win]::SetForegroundWindow($dialog) | Out-Null
+        Start-Sleep 1
+        Save-Screen "$name-kinds"
+        if ($picked -ne $expected) { throw "미리 고른 것이 다름: $picked" }
+        $boxes | Where-Object { $flip -contains [Win]::Text($_).Split(' ')[0] } | ForEach-Object { [Win]::Click($_) }
+        Start-Sleep 1
+        $script:seen = $true
+        [Win]::Click($next)
+        Start-Sleep 2
+      } elseif ($boxes.Count) {
+        continue # 고른 것을 적용하는 중
+      } elseif ($next) {
+        # 마지막 화면에서 프로그램을 켜지 않는다.
+        $children | Where-Object { [Win]::GetDlgCtrlID($_) -eq 1203 -and [Win]::Checked($_) } | ForEach-Object { [Win]::Click($_); Start-Sleep -Milliseconds 300 }
+        [Win]::Click($next)
+      }
+    }
+  }
+  if (-not $script:seen) { throw "$name 파일 종류를 고르는 화면이 나오지 않음" }
+}
+
+function Get-Default($type) { $key = Get-Item "HKCU:/Software/Classes/$type" -ErrorAction Ignore; if ($key) { $key.GetValue('') } }
+function Assert-Defaults($name, $wanted) {
+  foreach ($type in $wanted.Keys) {
+    $now = Get-Default $type
+    "$name $type → $now"
+    if ("$now" -ne $wanted[$type]) { throw "$name 뒤 $type 가 $now (기대: $($wanted[$type]))" }
+  }
+}
+
+$choices = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Explorer/FileExts'
+foreach ($type in '.pdf', '.hwp', '.show', '.pptx', '.docx', '.jpg') { "$type 처음: $((Get-ItemProperty "$choices/$type/UserChoice" -ErrorAction Ignore).ProgId)" }
+# 원래 다른 프로그램에 이어져 있던 형식과, 사용자가 기본 앱을 골라 둔 형식
+New-Item 'HKCU:/Software/Classes/Other.Show/shell/open/command' -Value 'notepad.exe "%1"' -Force | Out-Null
+Set-Item 'HKCU:/Software/Classes/.show' 'Other.Show'
+New-Item "$choices/.pptx/UserChoice" -Force | Out-Null
+Set-ItemProperty "$choices/.pptx/UserChoice" ProgId 'Other.Pptx'
+
+Install '1-first' 'PDF 한글 한쇼' @('PowerPoint')
+Assert-Defaults '첫 설치' @{ '.pdf' = 'NVkit.pdf'; '.hwp' = 'NVkit.hwp'; '.hwpx' = 'NVkit.hwpx'; '.show' = 'NVkit.show'; '.docx' = ''; '.xlsx' = ''; '.jpg' = '' }
+"물은 것: $asked"
+if ($asked -notmatch 'PowerPoint') { throw '이미 기본 앱이 있는 형식을 알리지 않음' }
+if ($asked -match '한글|한쇼') { throw '바로 정한 형식도 Windows 설정에서 고르라고 함' }
+if ((Get-ItemProperty "$choices/.pptx/UserChoice").ProgId -ne 'Other.Pptx') { throw '사용자가 고른 기본 앱을 건드림' }
+Remove-Item "$choices/.pptx/UserChoice" -Recurse
+
+# 옛 판이 있으면 설치 프로그램이 그것을 먼저 지운다. 그래도 전에 고른 것이 남아야 한다.
+Set-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/N-Vkit' DisplayVersion '0.1.0'
+Install '2-update' 'PDF 한글 한쇼 PowerPoint' @('한쇼', 'PowerPoint')
+Assert-Defaults '다시 설치' @{ '.pdf' = 'NVkit.pdf'; '.hwp' = 'NVkit.hwp'; '.show' = 'Other.Show'; '.pptx' = '' }
+if ((Get-ItemProperty 'HKCU:/Software/N-Vkit').DefaultKinds -ne 'pdf hwp') { throw '고른 것을 기억하지 않음' }

@@ -1,6 +1,10 @@
 //! 기본 앱으로 골라도 파일이 저마다의 아이콘으로 보이게, 형식마다 따로 Windows 에 등록한다.
 //! 등록하지 않으면 Windows 가 모든 형식에 이 프로그램의 아이콘을 씌워 Word 인지 PDF 인지 알아볼 수 없다.
-//! 지금 사용자(HKCU)에만 적고, 무엇이 기본 앱인지는 건드리지 않는다.
+//! 지금 사용자(HKCU)에만 적는다.
+//!
+//! 설치할 때 고른 종류는 확장자의 기본 이름(`Software\Classes\.pdf`)에 이어 두 번 누르면 바로 이 프로그램으로 열린다.
+//! 사용자가 이미 기본 앱을 고른 확장자는 Windows 가 그 선택(UserChoice)을 앞세우고 프로그램이 바꾸지 못하게 막는다.
+//! 그 선택은 건드리지 않고, Windows 설정에서 직접 고르도록 알린다.
 
 use serde::Serialize;
 
@@ -27,6 +31,25 @@ const TYPES: &[(&str, &str, &str)] = &[
     ("tif", "TIFF 사진", "photo"),
     ("tiff", "TIFF 사진", "photo"),
 ];
+
+/// 설치 창에서 고르는 종류. `TYPES` 의 아이콘 이름이고, 자리 번호가 hooks.nsh 와 주고받는 비트다.
+#[cfg(any(windows, test))]
+const KINDS: &[&str] = &["pdf", "hwp", "show", "pptx", "docx", "xlsx", "photo"];
+
+/// 처음 설치할 때 미리 골라 두는 종류
+#[cfg(any(windows, test))]
+const FIRST: &[&str] = &["pdf", "hwp", "show"];
+
+#[cfg(any(windows, test))]
+fn bits(kinds: impl Fn(&str) -> bool) -> i32 {
+    KINDS.iter().enumerate().filter(|(_, kind)| kinds(kind)).map(|(at, _)| 1 << at).sum()
+}
+
+/// 설치 프로그램이 넘기거나 적어 둔 "pdf hwp show" 를 읽는다. 하나도 고르지 않은 것은 "-" 이다.
+#[cfg(any(windows, test))]
+fn kinds_in(text: &str) -> Vec<&'static str> {
+    KINDS.iter().copied().filter(|kind| text.split_whitespace().any(|it| it == *kind)).collect()
+}
 
 /// 확장자에 등록된 이름이 비어 있을 때 찾아볼, 그 형식의 원래 프로그램이 쓰는 이름
 #[cfg(any(windows, test))]
@@ -70,6 +93,8 @@ pub struct Defaults {
     own: Vec<&'static str>,
     /// 등록하기 전에 골라 모두 같은 아이콘으로 보이는 형식. 한 번 더 골라야 바뀐다.
     plain: Vec<&'static str>,
+    /// 설치할 때 골랐지만 다른 기본 앱이 정해져 있어 Windows 설정에서 골라야 하는 형식
+    waiting: Vec<&'static str>,
 }
 
 #[tauri::command(async)]
@@ -80,18 +105,28 @@ pub fn default_types() -> Defaults {
     Defaults::default()
 }
 
-/// 설치·제거 프로그램이 부른 것이면 그 일만 하고 true. 창은 띄우지 않는다.
-pub fn asked_by_installer() -> bool {
-    let Some(asked) = std::env::args().nth(1) else { return false };
+/// 설치 프로그램에 실패를 알리는 끝냄 번호. 종류의 비트와 겹치지 않는다.
+const FAILED: i32 = 256;
+
+/// 설치·제거 프로그램이 부른 것이면 그 일만 하고 끝냄 번호를 준다. 창은 띄우지 않는다.
+///
+/// - `--kinds [종류…]`: 설치 창에서 미리 골라 둘 종류의 비트. 종류를 주면 전에 고른 것으로 본다.
+/// - `--defaults 종류…`: 고른 종류를 기본 앱으로 잇고, Windows 설정에서 직접 골라야 하는 종류의 비트를 준다.
+pub fn asked_by_installer() -> Option<i32> {
+    let mut args = std::env::args().skip(1);
+    let asked = args.next()?;
+    let rest = args.collect::<Vec<_>>().join(" ");
     let done = match asked.as_str() {
-        "--register" => register(),
-        "--unregister" => unregister(),
-        _ => return false,
+        "--register" => register().map(|()| 0),
+        "--unregister" => unregister().map(|()| 0),
+        "--kinds" => Ok(first_kinds(&rest)),
+        "--defaults" => set_defaults(&rest),
+        _ => return None,
     };
-    if let Err(error) = done {
+    Some(done.unwrap_or_else(|error| {
         eprintln!("파일 형식을 등록하지 못함: {error}");
-    }
-    true
+        FAILED
+    }))
 }
 
 /// Word 를 새로 깔거나 지우면 아이콘의 자리가 달라지므로 켤 때마다 맞춘다. 설치한 프로그램에서만 한다.
@@ -107,7 +142,7 @@ pub fn refresh() {
 }
 
 #[cfg(windows)]
-use registry::{register, unregister};
+use registry::{first_kinds, register, set_defaults, unregister};
 #[cfg(not(windows))]
 fn register() -> Result<(), String> {
     Ok(())
@@ -115,6 +150,14 @@ fn register() -> Result<(), String> {
 #[cfg(not(windows))]
 fn unregister() -> Result<(), String> {
     Ok(())
+}
+#[cfg(not(windows))]
+fn first_kinds(_: &str) -> i32 {
+    0
+}
+#[cfg(not(windows))]
+fn set_defaults(_: &str) -> Result<i32, String> {
+    Ok(0)
 }
 
 #[cfg(windows)]
@@ -124,11 +167,15 @@ mod registry {
     use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
     use windows_registry::{Key, CLASSES_ROOT, CURRENT_USER};
 
-    use super::{makers, split_icon, tells_type, Defaults, TYPES};
+    use super::{bits, kinds_in, makers, split_icon, tells_type, Defaults, FIRST, TYPES};
 
     const CLASSES: &str = r"Software\Classes";
     const APP: &str = r"Software\N-Vkit";
     const CAPABILITIES: &str = r"Software\N-Vkit\Capabilities";
+    /// 우리가 이어 놓기 전에 확장자마다 적혀 있던 이름. 되돌릴 때 쓴다.
+    const BEFORE: &str = r"Software\N-Vkit\Before";
+    /// 설치할 때 고른 종류가 적히는 이름. 하나도 고르지 않았으면 "-" 이다. hooks.nsh 도 읽는다.
+    const WANTED: &str = "DefaultKinds";
     const APPS: &str = r"Software\RegisteredApplications";
     const CHOICES: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts";
 
@@ -153,6 +200,73 @@ mod registry {
     fn chosen(extension: &str) -> Option<String> {
         let path = format!(r"{CHOICES}\.{extension}");
         read(CURRENT_USER, &format!(r"{path}\UserChoiceLatest\ProgId"), "ProgId").or_else(|| read(CURRENT_USER, &format!(r"{path}\UserChoice"), "ProgId"))
+    }
+
+    fn is_ours(program: &str, extension: &str) -> bool {
+        program == id(extension) || is_plain(program)
+    }
+
+    /// 등록하기 전에 "연결 프로그램"에서 고르면 Windows 가 붙이는 이름
+    fn is_plain(program: &str) -> bool {
+        program.eq_ignore_ascii_case(r"Applications\n-vkit.exe")
+    }
+
+    /// 두 번 누르면 열리는 프로그램의 이름. 사용자가 고른 것이 먼저다.
+    fn current(extension: &str) -> Option<String> {
+        chosen(extension).or_else(|| read(CLASSES_ROOT, &format!(".{extension}"), ""))
+    }
+
+    fn extensions(kind: &str) -> impl Iterator<Item = &'static str> + '_ {
+        TYPES.iter().filter(move |it| it.2 == kind).map(|it| it.0)
+    }
+
+    /// 확장자를 이 프로그램에 잇는다. 적혀 있던 이름은 남겨 둔다.
+    fn take(extension: &str) -> windows_registry::Result<()> {
+        let path = format!(r"{CLASSES}\.{extension}");
+        let before = read(CURRENT_USER, &path, "").unwrap_or_default();
+        if before != id(extension) {
+            CURRENT_USER.create(BEFORE)?.set_string(extension, &before)?;
+            CURRENT_USER.create(path)?.set_string("", id(extension))?;
+        }
+        Ok(())
+    }
+
+    /// 이어 둔 것을 되돌린다. 그사이 다른 프로그램이 가져갔으면 그대로 둔다.
+    fn give_back(extension: &str) -> windows_registry::Result<()> {
+        let path = format!(r"{CLASSES}\.{extension}");
+        if read(CURRENT_USER, &path, "").as_deref() != Some(&id(extension)) {
+            return Ok(());
+        }
+        let key = CURRENT_USER.options().read().write().open(path)?;
+        // 그사이 지워진 프로그램의 이름으로는 되돌리지 않는다.
+        match read(CURRENT_USER, BEFORE, extension).filter(|it| CLASSES_ROOT.open(it).is_ok()) {
+            Some(before) => key.set_string("", before),
+            None => key.remove_value(""),
+        }
+    }
+
+    pub fn first_kinds(before: &str) -> i32 {
+        let before = Some(before.to_owned()).filter(|it| !it.is_empty()).or_else(|| read(CURRENT_USER, APP, WANTED));
+        let before = before.map_or(FIRST.to_vec(), |it| kinds_in(&it));
+        // 그 뒤에 Windows 설정으로 고른 것도 골라진 것으로 보인다.
+        bits(|kind| before.contains(&kind) || extensions(kind).any(|it| current(it).is_some_and(|program| is_ours(&program, it))))
+    }
+
+    pub fn set_defaults(asked: &str) -> Result<i32, String> {
+        let wanted = kinds_in(asked);
+        let text = if wanted.is_empty() { "-".to_owned() } else { wanted.join(" ") };
+        let apply = || -> windows_registry::Result<()> {
+            CURRENT_USER.create(APP)?.set_string(WANTED, &text)?;
+            for (extension, _, kind) in TYPES {
+                if wanted.contains(kind) { take(extension)? } else { give_back(extension)? }
+            }
+            Ok(())
+        };
+        let done = apply();
+        announce();
+        done.map_err(|e| e.to_string())?;
+        // 골랐는데 다른 앱이 열거나, 고르지 않았는데 이 프로그램이 여는 것은 사용자가 Windows 설정에서 바꿔야 한다.
+        Ok(bits(|kind| extensions(kind).any(|it| chosen(it).is_some_and(|program| is_ours(&program, it) != wanted.contains(&kind)))))
     }
 
     /// "%SystemRoot%\a.dll" 의 % 부분을 채운다. 모르는 이름이 있으면 없다.
@@ -182,11 +296,11 @@ mod registry {
     /// 지금까지 보이던 아이콘을 그대로 쓰고, 없으면 그 형식의 원래 프로그램, 그것도 없으면 직접 그린 것을 쓴다.
     fn icon(extension: &str, drawn: &Path) -> String {
         let mine = id(extension);
-        let chosen = chosen(extension);
+        let current = current(extension);
         // 기본 앱이 된 뒤에는 바꾸기 전의 아이콘을 알 수 없으므로 적어 둔 것을 지킨다.
-        let kept = chosen.as_deref().is_some_and(|it| it == mine).then(|| icon_of(&mine)).flatten();
+        let kept = current.as_deref().is_some_and(|it| it == mine).then(|| icon_of(&mine)).flatten();
         let kept = kept.filter(|icon| Path::new(split_icon(icon).0) != drawn);
-        let named = [chosen, read(CLASSES_ROOT, &format!(".{extension}"), "")];
+        let named = [current, read(CLASSES_ROOT, &format!(".{extension}"), ""), read(CURRENT_USER, BEFORE, extension)];
         let programs = named.iter().flatten().map(String::as_str).chain(makers(extension).iter().copied());
         kept.or_else(|| programs.filter(|it| *it != mine).find_map(icon_of)).unwrap_or_else(|| format!("{},0", drawn.display()))
     }
@@ -230,6 +344,7 @@ mod registry {
     pub fn unregister() -> Result<(), String> {
         for (extension, ..) in TYPES {
             let mine = id(extension);
+            let _ = give_back(extension);
             let _ = CURRENT_USER.remove_tree(format!(r"{CLASSES}\{mine}"));
             if let Ok(with) = CURRENT_USER.options().read().write().open(format!(r"{CLASSES}\.{extension}\OpenWithProgids")) {
                 let _ = with.remove_value(&mine);
@@ -250,10 +365,12 @@ mod registry {
 
     pub fn defaults() -> Defaults {
         let mut found = Defaults::default();
-        for (extension, ..) in TYPES {
-            match chosen(extension) {
+        let wanted = kinds_in(&read(CURRENT_USER, APP, WANTED).unwrap_or_default());
+        for (extension, _, kind) in TYPES {
+            match current(extension) {
                 Some(it) if it == id(extension) => found.own.push(extension),
-                Some(it) if it.eq_ignore_ascii_case(r"Applications\n-vkit.exe") => found.plain.push(extension),
+                Some(it) if is_plain(&it) => found.plain.push(extension),
+                _ if wanted.contains(kind) => found.waiting.push(extension),
                 _ => {}
             }
         }
@@ -273,6 +390,24 @@ mod tests {
             let drawn = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("file-icons/{picture}.ico"));
             assert!(drawn.is_file(), "{picture}");
         }
+    }
+
+    #[test]
+    fn every_type_belongs_to_a_kind_in_the_installer() {
+        let hooks = include_str!("../hooks.nsh");
+        for (at, kind) in KINDS.iter().enumerate() {
+            assert!(TYPES.iter().any(|it| it.2 == *kind), "{kind}");
+            assert!(hooks.contains(&format!("{} {kind} ", 1 << at)), "{kind}");
+        }
+        assert!(TYPES.iter().all(|it| KINDS.contains(&it.2)));
+        assert_eq!(bits(|kind| FIRST.contains(&kind)), 7);
+    }
+
+    #[test]
+    fn kinds_are_read_as_the_installer_writes_them() {
+        assert_eq!(kinds_in(" show pdf"), ["pdf", "show"]);
+        assert!(kinds_in("-").is_empty());
+        assert!(kinds_in("").is_empty());
     }
 
     #[test]
