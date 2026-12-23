@@ -163,8 +163,10 @@ export class HwpWork {
    */
   private sameText(doc: Doc, again: Doc, kind: HwpKind): boolean {
     const [before, after] = [textsOf(doc), textsOf(again)];
-    if ([...before].some(([place, text]) => !after.get(place)?.startsWith(text))) return false;
-    if (before.size === after.size && [...before].every(([place, text]) => text === after.get(place))) return true;
+    // 저장하면 표의 번호가 바뀌는 문서가 있어, 그려진 차례대로 이은 글이 같으면 자리는 따지지 않는다.
+    if (before.drawn === after.drawn) return true;
+    if ([...before.texts].some(([place, text]) => !after.texts.get(place)?.startsWith(text))) return false;
+    if (before.texts.size === after.texts.size && [...before.texts].every(([place, text]) => text === after.texts.get(place))) return true;
     const other = kind === 'hwp' ? 'hwpx' : 'hwp';
     const twin = this.open({ data: this.bytesOf(doc, other).buffer, kind: other, password: '' });
     try {
@@ -264,7 +266,20 @@ export class HwpWork {
     }
     // 빠짐없이 이어 나눴으면 글도 빠짐없이 들어 있어야 한다.
     const whole = ranges.every(([first], i) => first === (ranges[i - 1]?.[1] ?? 0)) && ranges.at(-1)?.[1] === doc.pageCount();
-    if (whole && text !== letters(doc).length) throw new Refused('differs');
+    if (whole && text !== letters(doc).length) {
+      // 나눈 자리에 따라 엔진이 글을 가려 놓을 때가 있다. 파일에 적힌 글이 모두 이어지면 빠진 것은 아니다.
+      let written = '';
+      for (const { data } of files) {
+        const part = this.open({ data: data.buffer, kind, password: this.password });
+        try {
+          written += writtenIn(await unpack(this.bytesOf(part, 'hwpx')));
+        } finally {
+          part.free();
+        }
+      }
+      if (written !== writtenIn(from)) throw new Refused('differs');
+      notes.push('글은 모두 들어 있지만 N-Vkit 화면에서는 일부가 가려 보일 수 있음. 한글에서 확인해 주세요');
+    }
     if (moved) notes.push('페이지를 넘어 이어지는 문단과 표는 시작한 페이지의 파일에 통째로 넣음');
     return { files, notes };
   }
@@ -348,6 +363,13 @@ export class HwpWork {
 /** 머리말과 꼬리말에 엔진이 붙이는 문단 번호 */
 const REPEATED = 0xffffffff;
 
+/** 파일에 적힌 글. 나눈 파일마다 다시 넣는 머리말과 꼬리말은 뺀다. */
+const writtenIn = ({ sections }: Package): string =>
+  sections
+    .flatMap((xml) => xml.replace(/<hp:(header|footer)\s[\s\S]*?<\/hp:\1>/g, '').match(/<hp:t(?=[\s>])[^>]*>[\s\S]*?<\/hp:t>/g) ?? [])
+    .join('')
+    .replace(/<[^>]*>|\s/g, '');
+
 interface Run {
   text: string;
   charStart?: number;
@@ -362,11 +384,13 @@ interface Run {
  * 문서에 적힌 글. 빈칸과 엔진이 매긴 번호, 페이지마다 되풀이하는 머리말은 뺀다.
  * 페이지를 넘는 표는 칸이 놓이는 차례가 달라지고 제목 줄도 되풀이하므로, 그려진 차례가 아니라 문단마다 모아 적는다.
  */
-function textsOf(doc: Doc): Map<string, string> {
+function textsOf(doc: Doc): { drawn: string; texts: Map<string, string> } {
+  let drawn = '';
   const paragraphs = new Map<string, Map<string, Run>>();
   for (let page = 0; page < doc.pageCount(); page++) {
     for (const run of parsed<{ runs: Run[] }>(doc.getPageTextLayout(page)).runs) {
       if (run.charStart === undefined || run.paraIdx === REPEATED) continue;
+      drawn += run.text;
       const place = JSON.stringify([run.secIdx, run.parentParaIdx, run.controlIdx, run.cellPath, run.paraIdx]);
       const own = paragraphs.get(place) ?? new Map<string, Run>();
       // 되풀이하는 것은 표의 제목 줄뿐이다. 각주는 서로 자리가 같게 나오므로 모두 센다.
@@ -378,10 +402,10 @@ function textsOf(doc: Doc): Map<string, string> {
     const text = [...runs.values()].sort((a, b) => a.charStart! - b.charStart!).map((run) => run.text).join('').replace(/\s/g, '');
     if (text) texts.set(place, text);
   }
-  return texts;
+  return { drawn: drawn.replace(/\s/g, ''), texts };
 }
 
-const letters = (doc: Doc): string => [...textsOf(doc)].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, text]) => text).join('');
+const letters = (doc: Doc): string => [...textsOf(doc).texts].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, text]) => text).join('');
 
 /** 문단이 놓인 페이지. 앞 문단에 묻혀 자리가 없는 빈 문단이면 undefined */
 function pageOf(doc: Doc, section: number, paragraph: number): number | undefined {

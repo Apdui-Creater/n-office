@@ -132,6 +132,20 @@ test('암호를 건 HWP 의 미리보기에 그림이 남지 않는다', async (
   assert.ok(after.includes('GIF89a'));
 });
 
+test('다시 연 파일에서 표 칸의 글이 빠지거나 바뀌면 저장하지 않는다', async () => {
+  for (const [find, replace] of [['1행 1열', ''], ['1행 1열', '1행 9열'], ['3행 4열', '3행4열덤']]) {
+    let opened = 0;
+    class Spoiled extends HwpDocument {
+      constructor(bytes: Uint8Array) {
+        super(bytes);
+        // 견줄 두 번째 문서만 망친다.
+        if (++opened === 2) assert.equal(JSON.parse(this.replaceAll(find, replace, true)).count, 1);
+      }
+    }
+    await assert.rejects(new HwpWork(Spoiled as unknown as typeof HwpDocument).run({ op: 'convert', from: given(HWPX, 'hwpx'), to: 'hwp' }), { problem: 'differs' }, `${find}→${replace}`);
+  }
+});
+
 test('배포용 문서는 다루지 않는다', async () => {
   const bytes = new Uint8Array(HWP);
   bytes[Buffer.from(bytes).indexOf('HWP Document File\0') + 36] |= 4;
