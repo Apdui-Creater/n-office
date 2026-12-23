@@ -579,6 +579,9 @@ async function versus(start: Target, folder: string): Promise<void> {
   await until('원본 페이지', async () => (await evaluate<number>(start, `document.querySelectorAll('.versus-pages .mark').length`)) >= 6 || undefined);
   await shoot(start, 'versus-pages');
   await press(start, '닫기');
+  // 클립보드는 앞에 보이는 탭에서만 쓸 수 있다. 프로그램을 다시 켜면 홈 탭이 앞에 나온다.
+  run([]);
+  await until('홈 탭의 입력', async () => (await evaluate<boolean>(start, 'document.hasFocus()')) || undefined);
   await press(start, '대비표 복사');
   await until('대비표 복사', async () => (await evaluate<string>(start, `document.querySelector('#versus .tool-result').textContent`)).includes('복사했습니다') || undefined);
   check(true, '대비표를 복사함');
