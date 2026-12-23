@@ -18,7 +18,9 @@ public static class Win {
   [DllImport("user32.dll")] static extern bool PostMessageW(IntPtr window, int message, IntPtr a, IntPtr b);
   public static string Text(IntPtr window) { var text = new StringBuilder(1024); IntPtr r; SendMessageTimeoutW(window, 0x0D, (IntPtr)1024, text, 2, 2000, out r); return text.ToString(); }
   public static bool Checked(IntPtr window) { IntPtr r; SendMessageTimeoutW(window, 0xF0, IntPtr.Zero, IntPtr.Zero, 2, 2000, out r); return r == (IntPtr)1; }
-  public static void Click(IntPtr window) { PostMessageW(window, 0xF5, IntPtr.Zero, IntPtr.Zero); }
+  // BM_CLICK 은 창이 앞에 있지 않으면 듣지 않을 때가 있어, 눌렀다는 알림을 창에 바로 보낸다.
+  public static void Press(IntPtr dialog, IntPtr button) { PostMessageW(dialog, 0x111, (IntPtr)GetDlgCtrlID(button), button); }
+  public static void Check(IntPtr window, bool on) { IntPtr r; SendMessageTimeoutW(window, 0xF1, (IntPtr)(on ? 1 : 0), IntPtr.Zero, 2, 2000, out r); }
   public static IntPtr[] Dialogs() { var found = new List<IntPtr>(); EnumWindows((w, d) => { var name = new StringBuilder(64); GetClassNameW(w, name, 64); if (name.ToString() == "#32770" && IsWindowVisible(w) && Text(w).StartsWith("N-Vkit")) found.Add(w); return true; }, IntPtr.Zero); return found.ToArray(); }
   public static IntPtr[] Children(IntPtr parent) { var found = new List<IntPtr>(); EnumChildWindows(parent, (w, d) => { if (IsWindowVisible(w)) found.Add(w); return true; }, IntPtr.Zero); return found.ToArray(); }
 }
@@ -30,25 +32,32 @@ function Save-Screen($name) {
   $image = [Drawing.Bitmap]::new($size.Width, $size.Height)
   [Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
   $image.Save("$PWD/smoke-out/$name.png")
+  # 결과 파일을 받지 못하는 곳에서도 볼 수 있게 기록에 남긴다.
+  $memory = [IO.MemoryStream]::new()
+  $image.Save($memory, [Drawing.Imaging.ImageFormat]::Jpeg)
+  Write-Host "$name screen: $([Convert]::ToBase64String($memory.ToArray()))"
 }
 
 # 설치를 끝까지 넘긴다. 고르는 화면에서 미리 골라져 있던 것을 확인하고 $flip 을 뒤집는다.
 function Install($name, $expected, $flip) {
   $process = Start-Process $Setup -PassThru
   $script:seen = $false; $script:asked = ''
-  $until = (Get-Date).AddMinutes(6)
+  $until = (Get-Date).AddMinutes(3)
+  $last = ''
   while (-not $process.HasExited) {
     if ((Get-Date) -gt $until) { Save-Screen "$name-stuck"; Stop-Process $process; throw "$name 설치 창이 끝나지 않음" }
     Start-Sleep -Milliseconds 700
     foreach ($dialog in [Win]::Dialogs()) {
       $children = [Win]::Children($dialog)
+      $shown = ($children | ForEach-Object { [Win]::Text($_) } | Where-Object { $_ }) -join ' / '
+      if ($shown -ne $last) { Write-Host "$name 화면: $($shown.Substring(0, [Math]::Min(160, $shown.Length)) -replace '\s+', ' ')"; $last = $shown }
       $no = $children | Where-Object { [Win]::GetDlgCtrlID($_) -eq 7 }
       $next = $children | Where-Object { [Win]::GetDlgCtrlID($_) -eq 1 -and [Win]::IsWindowEnabled($_) }
       $boxes = @($children | Where-Object { [Win]::Text($_) -match '^(PDF|한글|한쇼|PowerPoint|Word|Excel|사진) \(' })
       if ($no) {
         $script:asked = ($children | ForEach-Object { [Win]::Text($_) }) -join ' '
         Save-Screen "$name-ask"
-        [Win]::Click($no)
+        [Win]::Press($dialog, $no)
       } elseif ($boxes.Count -and -not $script:seen) {
         if ($boxes.Count -ne 7) { throw "고를 종류가 $($boxes.Count)개" }
         $picked = @($boxes | Where-Object { [Win]::Checked($_) } | ForEach-Object { [Win]::Text($_).Split(' ')[0] }) -join ' '
@@ -57,17 +66,16 @@ function Install($name, $expected, $flip) {
         Start-Sleep 1
         Save-Screen "$name-kinds"
         if ($picked -ne $expected) { throw "미리 고른 것이 다름: $picked" }
-        $boxes | Where-Object { $flip -contains [Win]::Text($_).Split(' ')[0] } | ForEach-Object { [Win]::Click($_) }
-        Start-Sleep 1
+        $boxes | Where-Object { $flip -contains [Win]::Text($_).Split(' ')[0] } | ForEach-Object { [Win]::Check($_, -not [Win]::Checked($_)) }
         $script:seen = $true
-        [Win]::Click($next)
+        [Win]::Press($dialog, $next)
         Start-Sleep 2
       } elseif ($boxes.Count) {
         continue # 고른 것을 적용하는 중
       } elseif ($next) {
         # 마지막 화면에서 프로그램을 켜지 않는다.
-        $children | Where-Object { [Win]::GetDlgCtrlID($_) -eq 1203 -and [Win]::Checked($_) } | ForEach-Object { [Win]::Click($_); Start-Sleep -Milliseconds 300 }
-        [Win]::Click($next)
+        $children | Where-Object { [Win]::GetDlgCtrlID($_) -eq 1203 -and [Win]::Checked($_) } | ForEach-Object { [Win]::Check($_, $false) }
+        [Win]::Press($dialog, $next)
       }
     }
   }
