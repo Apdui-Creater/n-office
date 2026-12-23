@@ -65,6 +65,7 @@ function follow(tab: HTMLElement, face: HTMLElement, id: string, down: PointerEv
   let out = false;
 
   const move = (event: PointerEvent) => {
+    if (!face.isConnected) return end(); // 누른 사이 탭 줄을 다시 그렸다.
     const by = event.clientX - down.clientX;
     if (!dragging) {
       if (Math.hypot(by, event.clientY - down.clientY) < DRAG) return;
