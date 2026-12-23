@@ -316,6 +316,16 @@ async fn pick_files(app: AppHandle, window: Webview, present: bool) {
     std::thread::spawn(move || open_paths(&app, paths, Some(&label), present));
 }
 
+/// 받은 파일을 연다. 없으면 홈을 보여 준다.
+fn open_or_home(app: &AppHandle, paths: Vec<PathBuf>) {
+    if !paths.is_empty() {
+        return open_paths(app, paths, None, false);
+    }
+    if let Err(error) = tabs::home(app, None) {
+        eprintln!("홈을 열지 못함: {error}");
+    }
+}
+
 fn main() {
     if assoc::asked_by_installer() {
         return;
@@ -325,13 +335,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             let app = app.clone();
             let paths = files_in(args, Path::new(&cwd));
-            std::thread::spawn(move || {
-                if paths.is_empty() {
-                    let _ = tabs::home(&app, None);
-                } else {
-                    open_paths(&app, paths, None, false);
-                }
-            });
+            std::thread::spawn(move || open_or_home(&app, paths));
         }))
         .plugin(tauri_plugin_dialog::init())
         .manage(Documents::default())
@@ -463,11 +467,14 @@ fn main() {
             assoc::refresh();
             let cwd = std::env::current_dir().unwrap_or_default();
             let paths = files_in(std::env::args(), &cwd);
-            if paths.is_empty() {
-                tabs::home(app.handle(), None)?;
-            } else {
-                open_paths(app.handle(), paths, None, false);
-            }
+            // 여기서 바로 열면, 그 사이 두 번째로 실행한 것이 여는 탭과 서로 기다리다 멈출 수 있다.
+            let app = app.handle().clone();
+            std::thread::spawn(move || {
+                open_or_home(&app, paths);
+                if !app.windows().keys().any(|label| tabs::is_frame(label)) {
+                    app.exit(1);
+                }
+            });
             Ok(())
         })
         .run(tauri::generate_context!())

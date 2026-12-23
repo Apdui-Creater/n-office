@@ -86,6 +86,16 @@ impl Layout {
         near.into_iter().chain(&self.strips).find(|strip| !strip.full).map(|strip| strip.frame.as_str())
     }
 
+    /// 같은 창의 다른 탭이 전체 화면이라 보일 수 없는 탭인가
+    fn covered(&self, label: &str) -> bool {
+        self.frame_of(label).and_then(|frame| self.at(frame)).is_some_and(|strip| strip.full && strip.active != label)
+    }
+
+    fn drop_strip(&mut self, frame: &str) -> Option<Strip> {
+        let at = self.strips.iter().position(|strip| strip.frame == frame)?;
+        Some(self.strips.remove(at))
+    }
+
     fn has_home(&self) -> bool {
         self.frame_of(HOME).is_some()
     }
@@ -254,11 +264,16 @@ fn build_frame(app: &AppHandle) -> tauri::Result<Window> {
     app.state::<Tabs>().with(|layout| layout.strips.insert(0, Strip { frame: label.clone(), tabs: Vec::new(), active: String::new(), full: false }));
     let bar = WebviewBuilder::new(bar_of(&label), WebviewUrl::App("tabs.html".into()));
     if let Err(error) = window.add_child(bar, PhysicalPosition::new(0, 0), LogicalSize::new(1100.0, HEIGHT)) {
-        app.state::<Tabs>().with(|layout| layout.strips.retain(|strip| strip.frame != label));
-        let _ = window.destroy();
+        let _ = discard(app, &window);
         return Err(error);
     }
     Ok(window)
+}
+
+/// 빈 창을 없앤다. 창이 사라지기 전에 여는 문서가 들어가지 않게 목록에서 먼저 뺀다.
+fn discard(app: &AppHandle, window: &Window) -> tauri::Result<()> {
+    app.state::<Tabs>().with(|layout| layout.drop_strip(window.label()));
+    window.destroy()
 }
 
 /// 탭의 화면이 아직 없으면 만든다. 홈은 처음 볼 때 만든다.
@@ -310,7 +325,7 @@ pub fn open(app: &AppHandle, label: &str, from: Option<&str>, active: bool) -> t
         if let Err(error) = fill(app, &window, label) {
             tabs.with(|layout| layout.take(label));
             if fresh {
-                let _ = window.destroy();
+                let _ = discard(app, &window);
             }
             return Err(error);
         }
@@ -325,14 +340,27 @@ pub fn open(app: &AppHandle, label: &str, from: Option<&str>, active: bool) -> t
 }
 
 /// 이미 있는 탭을 보여 주고 그 창을 앞으로 가져온다. 아직 만드는 중이면 그대로 둔다.
+/// 그 창에서 다른 탭이 발표 중이면 발표를 가리지 않고 창만 앞으로 가져온다.
 pub fn select(app: &AppHandle, label: &str) -> tauri::Result<()> {
+    bring(app, label, false)
+}
+
+/// `leave_full` 이면 전체 화면을 끝내고라도 보여 준다. 닫기 전에 물을 때만 쓴다.
+fn bring(app: &AppHandle, label: &str, leave_full: bool) -> tauri::Result<()> {
     building(app, || {
         let tabs = app.state::<Tabs>();
         let Some(window) = tabs.frame_of(label).and_then(|frame| app.get_window(&frame)) else { return Ok(()) };
-        fill(app, &window, label)?;
         let frame = window.label();
+        if tabs.with(|layout| layout.covered(label)) {
+            if !leave_full {
+                return reveal(&window);
+            }
+            window.set_fullscreen(false)?;
+        }
+        fill(app, &window, label)?;
         tabs.with(|layout| {
             if let Some(strip) = layout.at_mut(frame) {
+                strip.full &= strip.active == label;
                 strip.active = label.to_owned();
             }
         });
@@ -363,12 +391,14 @@ fn must_ask(app: &AppHandle, label: &str) -> bool {
 
 /// 창을 닫으려 할 때 먼저 물어야 하는 탭이 있으면 그 탭을 보여 주고 true.
 pub fn hold_frame(app: &AppHandle, frame: &str) -> bool {
-    let tabs = app.state::<Tabs>().with(|layout| layout.at(frame).map(|strip| strip.tabs.clone())).unwrap_or_default();
-    let Some(asked) = tabs.into_iter().find(|label| must_ask(app, label)) else { return false };
+    let Some(strip) = app.state::<Tabs>().with(|layout| layout.at(frame).cloned()) else { return false };
+    // 보고 있는 탭부터 묻는다.
+    let hidden = strip.tabs.into_iter().filter(|tab| *tab != strip.active);
+    let Some(asked) = std::iter::once(strip.active.clone()).chain(hidden).find(|label| must_ask(app, label)) else { return false };
     // 창 스레드에서 탭을 바꾸면 멈춘다.
     let app = app.clone();
     std::thread::spawn(move || {
-        if let Err(error) = select(&app, &asked) {
+        if let Err(error) = bring(&app, &asked, true) {
             eprintln!("탭을 보이지 못함: {error}");
         }
     });
@@ -387,11 +417,8 @@ fn cleanup(app: &AppHandle, label: &str) {
 
 /// 창이 사라진 뒤 그 창에 있던 탭의 일을 정리한다.
 pub fn frame_gone(app: &AppHandle, frame: &str) {
-    let gone = app.state::<Tabs>().with(|layout| {
-        let at = layout.strips.iter().position(|strip| strip.frame == frame)?;
-        Some(layout.strips.remove(at).tabs)
-    });
-    for label in gone.unwrap_or_default() {
+    let gone = app.state::<Tabs>().with(|layout| layout.drop_strip(frame));
+    for label in gone.map(|strip| strip.tabs).unwrap_or_default() {
         cleanup(app, &label);
     }
     panels::close_alone(app, frame);
@@ -405,7 +432,7 @@ pub fn close(app: &AppHandle, label: &str) -> tauri::Result<()> {
         if let (Left::Nothing, Some(window)) = (&left, &window) {
             let _ = app.state::<LastBounds>().save(window);
             cleanup(app, label);
-            return window.destroy();
+            return discard(app, window);
         }
         let (active, full) = app.state::<Tabs>().with(|layout| layout.at_mut(&frame).map(|strip| (strip.active.clone(), std::mem::take(&mut strip.full)))).unwrap_or_default();
         if let Some(window) = &window {
@@ -430,7 +457,7 @@ fn ask_to_close(app: &AppHandle, label: &str) -> tauri::Result<()> {
     if label == HOME {
         return Ok(());
     }
-    if must_ask(app, label) { select(app, label) } else { close(app, label) }
+    if must_ask(app, label) { bring(app, label, true) } else { close(app, label) }
 }
 
 /// 탭을 끌어다 놓은 곳. 다른 창의 탭 줄이면 그 창, 아니면 없다.
@@ -439,8 +466,37 @@ fn frame_under(app: &AppHandle, at: PhysicalPosition<f64>, except: &str) -> Opti
     frames.iter().filter_map(|frame| app.get_window(frame)).find(|window| {
         let (Ok(corner), Ok(size), Ok(scale)) = (window.inner_position(), window.inner_size(), window.scale_factor()) else { return false };
         let (x, y) = (at.x - f64::from(corner.x), at.y - f64::from(corner.y));
-        !window.is_minimized().unwrap_or(false) && x >= 0.0 && x < f64::from(size.width) && y >= 0.0 && y < HEIGHT * scale
+        x >= 0.0 && x < f64::from(size.width) && y >= 0.0 && y < HEIGHT * scale && on_top(window, at)
     })
+}
+
+/// 그 자리에서 다른 창에 가리지 않고 보이는 창인가
+#[cfg(windows)]
+fn on_top(window: &Window, at: PhysicalPosition<f64>) -> bool {
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, WindowFromPoint, GA_ROOT};
+    let seen = unsafe { GetAncestor(WindowFromPoint(POINT { x: at.x as i32, y: at.y as i32 }), GA_ROOT) };
+    window.hwnd().is_ok_and(|own| own.0 == seen.0)
+}
+
+#[cfg(not(windows))]
+fn on_top(_: &Window, _: PhysicalPosition<f64>) -> bool {
+    true
+}
+
+/// 탭을 놓은 자리가 탭 줄의 그 탭쯤이 되는 창의 자리. 제목 줄은 언제나 화면 안에 둔다.
+fn corner(app: &AppHandle, at: PhysicalPosition<f64>, scale: f64) -> PhysicalPosition<i32> {
+    let (monitor, y) = (app.monitor_from_point(at.x, at.y).ok().flatten(), (at.y - 50.0 * scale) as i32);
+    let y = monitor.map_or(y, |monitor| {
+        let area = monitor.work_area();
+        keep_title(y, area.position.y, area.size.height, monitor.scale_factor())
+    });
+    PhysicalPosition::new((at.x - 120.0 * scale) as i32, y)
+}
+
+fn keep_title(y: i32, top: i32, height: u32, scale: f64) -> i32 {
+    let lowest = top + height as i32 - (2.0 * HEIGHT * scale) as i32;
+    y.clamp(top, lowest.max(top))
 }
 
 /// 탭을 빼내 다른 창에 붙이거나 새 창으로 만든다. 화면을 그대로 옮기므로 보던 자리와 하던 일이 남는다.
@@ -449,35 +505,19 @@ fn detach(app: &AppHandle, label: &str, at: Option<PhysicalPosition<f64>>) -> ta
         let tabs = app.state::<Tabs>();
         let (Some(from), Some(webview)) = (tabs.frame_of(label), app.get_webview(label)) else { return Ok(()) };
         let Some(old) = app.get_window(&from).filter(|_| label != HOME) else { return Ok(()) };
-        let alone = tabs.with(|layout| layout.at(&from).is_some_and(|strip| strip.tabs.len() == 1));
+        // 끌어내는 사이에 발표가 시작됐으면 그대로 둔다.
+        let Some(alone) = tabs.with(|layout| layout.at(&from).filter(|strip| !strip.full).map(|strip| strip.tabs.len() == 1)) else { return Ok(()) };
         let onto = at.and_then(|at| frame_under(app, at, &from));
-        // 놓은 자리가 탭 줄의 이 탭쯤이 되게 창을 놓는다.
-        let corner = |scale: f64| at.map(|at| PhysicalPosition::new((at.x - 120.0 * scale) as i32, (at.y - 50.0 * scale) as i32));
         if alone && onto.is_none() {
-            return corner(old.scale_factor()?).map_or(Ok(()), |corner| old.set_position(corner));
+            let Some(at) = at else { return Ok(()) };
+            return old.set_position(corner(app, at, old.scale_factor()?));
         }
         let fresh = onto.is_none();
-        let window = match onto {
-            Some(window) => window,
-            None => {
-                let window = build_frame(app)?;
-                let size: LogicalSize<f64> = if old.is_maximized()? { LogicalSize::new(1100.0, 800.0) } else { old.inner_size()?.to_logical(old.scale_factor()?) };
-                let monitor = at.and_then(|at| app.monitor_from_point(at.x, at.y).ok().flatten());
-                // 배율이 다른 모니터로 옮기면 크기가 바뀌므로 자리를 먼저 정한다.
-                match (monitor, at) {
-                    (Some(monitor), Some(_)) => window.set_position(corner(monitor.scale_factor()).unwrap_or_default())?,
-                    _ => {
-                        let near = old.outer_position()?;
-                        window.set_position(PhysicalPosition::new(near.x + 40, near.y + 40))?;
-                    }
-                }
-                window.set_size(size)?;
-                window
-            }
-        };
-        if let Err(error) = webview.reparent(&window) {
+        let window = onto.map_or_else(|| build_frame(app), Ok)?;
+        let moved = if fresh { place_beside(app, &window, &old, at) } else { Ok(()) };
+        if let Err(error) = moved.and_then(|()| webview.reparent(&window)) {
             if fresh {
-                let _ = window.destroy();
+                let _ = discard(app, &window);
             }
             return Err(error);
         }
@@ -491,7 +531,7 @@ fn detach(app: &AppHandle, label: &str, at: Option<PhysicalPosition<f64>>) -> ta
         reveal(&window)?;
         focused(app, window.label());
         if let Some((_, Left::Nothing)) = left {
-            return old.destroy();
+            return discard(app, &old);
         }
         let active = tabs.with(|layout| layout.at(&from).map(|strip| strip.active.clone())).unwrap_or_default();
         fill(app, &old, &active)?;
@@ -501,10 +541,21 @@ fn detach(app: &AppHandle, label: &str, at: Option<PhysicalPosition<f64>>) -> ta
     })
 }
 
-/// 발표나 사진을 전체 화면으로 보는 동안 탭 줄을 감춘다.
+/// 빼낸 탭의 새 창을 놓은 자리에, 놓은 자리가 없으면 있던 창 옆에 같은 크기로 둔다.
+fn place_beside(app: &AppHandle, window: &Window, old: &Window, at: Option<PhysicalPosition<f64>>) -> tauri::Result<()> {
+    let size: LogicalSize<f64> = if old.is_maximized()? { LogicalSize::new(1100.0, 800.0) } else { old.inner_size()?.to_logical(old.scale_factor()?) };
+    let near = old.outer_position()?;
+    let spot = at.and_then(|at| Some(corner(app, at, app.monitor_from_point(at.x, at.y).ok().flatten()?.scale_factor())));
+    // 배율이 다른 모니터로 옮기면 크기가 바뀌므로 자리를 먼저 정한다.
+    window.set_position(spot.unwrap_or(PhysicalPosition::new(near.x + 40, near.y + 40)))?;
+    window.set_size(size)
+}
+
+/// 발표나 사진을 전체 화면으로 보는 동안 탭 줄을 감춘다. 탭을 옮기는 중이면 다 옮긴 뒤에 하므로, 창은 이 다음에 찾아야 한다.
 pub fn set_full(webview: &Webview, full: bool) {
     let app = webview.app_handle();
     let tabs = app.state::<Tabs>();
+    let _building = tabs.building.lock().unwrap_or_else(|broken| broken.into_inner());
     let Some(frame) = tabs.frame_of(webview.label()) else { return };
     tabs.with(|layout| {
         if let Some(strip) = layout.at_mut(&frame) {
@@ -655,6 +706,27 @@ mod tests {
         layout.shift("doc-2", 9);
         assert_eq!(layout.at("win-0").unwrap().tabs, [HOME, "doc-1", "doc-2"]);
         assert_eq!(layout.at("win-0").unwrap().active, "doc-1");
+    }
+
+    #[test]
+    fn a_presenting_tab_covers_the_others() {
+        let mut layout = layout(&[("win-0", &[HOME, "doc-1"], "doc-1"), ("win-1", &["doc-2"], "doc-2")]);
+        assert!(!layout.covered(HOME));
+        layout.at_mut("win-0").unwrap().full = true;
+        assert!(layout.covered(HOME));
+        assert!(!layout.covered("doc-1"));
+        assert!(!layout.covered("doc-2"));
+        assert_eq!(layout.drop_strip("win-0").unwrap().tabs, [HOME, "doc-1"]);
+        assert_eq!(layout.drop_strip("win-0"), None);
+        assert_eq!(layout.room(None), Some("win-1"));
+    }
+
+    #[test]
+    fn a_dropped_window_keeps_its_title_on_screen() {
+        assert_eq!(keep_title(-45, 0, 1040, 1.0), 0);
+        assert_eq!(keep_title(300, 0, 1040, 1.0), 300);
+        assert_eq!(keep_title(1030, 0, 1040, 1.0), 960);
+        assert_eq!(keep_title(-1130, -1080, 1080, 1.0), -1080);
     }
 
     #[test]

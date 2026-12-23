@@ -133,6 +133,24 @@ const cursorTo = (title: string, x: number, y: number) =>
      [N.W]::SetCursorPos($at[0], $at[1])`,
   ]);
 
+/** 화면 맨 위로 마우스를 옮긴다. */
+const cursorToTop = () =>
+  execFileSync('pwsh', ['-NoProfile', '-Command', `Add-Type -Namespace N -Name W -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);'
+     [N.W]::SetCursorPos(500, 3)`]);
+
+/** 창의 맨 위가 화면에서 어디인지 */
+const topOf = (title: string) =>
+  Number(
+    execFileSync('pwsh', [
+      '-NoProfile',
+      '-Command',
+      `Add-Type -Namespace N -Name W -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, int[] r);'
+       $r = [int[]](0, 0, 0, 0)
+       if (-not [N.W]::GetWindowRect([N.W]::FindWindow([NullString]::Value, '${title}'), $r)) { throw '창이 없음' }
+       $r[1]`,
+    ]).toString(),
+  );
+
 /** 그 이름의 탭이 있는 탭 줄과 탭의 자리 */
 const tabOf = (name: string) =>
   until(`${name} 탭`, async () => {
@@ -826,6 +844,22 @@ try {
   await evaluate(paper, `document.getElementById('home').click()`);
   await sleep(1000);
   check((await homes()).length === 1 && (await strips()).length === 2, '별도 창의 홈 단추는 이미 있는 홈을 보여 줌');
+  // 가려진 창의 탭 줄 위에 놓으면 그 창에 합치지 않는다.
+  cursorTo('elements.pdf - N-Vkit', 400, 20);
+  await dragOut('elements.docx');
+  await until('빼낸 둘째 창', async () => (await strips()).length === 3 || undefined);
+  check(true, '다른 창에 가려진 탭 줄에는 합쳐지지 않음');
+  await closeTab('elements.docx');
+  await until('둘째 창 닫힘', async () => (await strips()).length === 2 || undefined);
+  cursorToTop();
+  await dragOut('elements.pdf');
+  await sleep(1000);
+  const top = topOf('elements.pdf - N-Vkit');
+  check(top >= 0 && top < 20, '화면 맨 위에 놓아도 제목 줄이 화면 안에 있음', top);
+  cursorTo('elements.pdf - N-Vkit', 300, 500);
+  await dragOut('elements.pdf');
+  await evaluate(paper, `document.getElementById('home').click()`);
+  await sleep(1000);
   cursorTo('N-Vkit', 600, 20);
   await dragOut('elements.pdf');
   await until('합친 창', async () => (await strips()).length === 1 || undefined);
@@ -837,6 +871,8 @@ try {
   await until('빼낸 창', async () => (await strips()).length === 2 || undefined);
   await evaluate(paper, `document.getElementById('home').click()`);
   await sleep(1000);
+  const sizeOf = (target: Target) => evaluate<string>(target, '[innerWidth, innerHeight].join()');
+  const size = await sizeOf(start);
   askToClose('N-Vkit');
   await until('홈이 있는 창 닫힘', async () => ((await strips()).length === 1 && !(await homes()).length) || undefined);
   check((await targets()).length === 1 && (await evaluate<string>(paper, kept)) === '1|2', '창을 닫으면 그 창의 탭만 닫힘');
@@ -872,6 +908,18 @@ try {
   await until('발표 시작 창', async () => (await evaluate<boolean>(slides, `!!document.querySelector('.show-start')`)) || undefined);
   await press(slides, '처음부터');
   await until('전체 화면', async () => (await evaluate<boolean>(slides, `innerHeight === screen.height && !!document.querySelector('.sheet')`)) || undefined);
+  // 같은 창에 이미 열린 문서를 다시 열어도 발표를 가리지 않고, 새 문서는 마지막에 닫은 창의 크기로 새 창에 열린다.
+  run([files[3]]);
+  await sleep(2000);
+  check((await evaluate<boolean>(slides, 'innerHeight === screen.height')) && (await evaluate<string>((await tabOf('elements.pptx')).strip, `document.querySelector('.tab.active .tab-face').title`)).startsWith('elements.pptx'), '발표 중에 다른 탭의 문서를 열어도 발표가 그대로임');
+  run([files[0]]);
+  const aside = await windowOf(`${basename(files[0])} `);
+  check((await strips()).length === 2, '발표 중에 여는 새 문서는 새 창에 열림');
+  await sleep(1000);
+  const again = await sizeOf(aside);
+  check(again === size, `다시 연 창의 크기 ${again}`, size);
+  await closeTab(basename(files[0]));
+  await until('새 창 닫힘', async () => (await strips()).length === 1 || undefined);
   askToClose('elements.pptx - N-Vkit');
   await until('닫기 전 물음', async () => (await evaluate<boolean>(slides, `!!document.querySelector('.ask')`)) || undefined);
   await shoot(slides, 'show-close');

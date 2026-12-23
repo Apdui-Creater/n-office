@@ -119,8 +119,7 @@ pub fn place_show(app: AppHandle, webview: Webview, main: String, audience: Opti
 }
 
 fn place(app: &AppHandle, webview: &Webview, main: &str, audience: Option<&str>) -> tauri::Result<()> {
-    let window = &webview.window();
-    let monitors = window.available_monitors()?;
+    let monitors = webview.window().available_monitors()?;
     let find = |name: &str| monitors.iter().find(|m| name_of(m) == name);
     let main = find(main);
     let audience = audience.and_then(find);
@@ -151,6 +150,7 @@ fn place(app: &AppHandle, webview: &Webview, main: &str, audience: Option<&str>)
         (None, None) => {}
     }
     tabs::set_full(webview, true);
+    let window = &webview.window();
     if let Some(monitor) = main.filter(|_| before.main != next.main) {
         fill(window, monitor)?;
     }
