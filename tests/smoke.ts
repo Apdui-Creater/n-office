@@ -515,7 +515,7 @@ async function bundle(start: Target, folder: string): Promise<void> {
   const go = (page: number) => evaluate(view, `document.getElementById('page').value = '${page}'; document.getElementById('page').dispatchEvent(new Event('change'))`);
   await evaluate(view, `document.getElementById('notes').hidden && document.getElementById('notes-toggle').click()`);
   await go(6);
-  await until('잠긴 노트', async () => (await evaluate<string>(view, `document.querySelector('#notes textarea').placeholder`)).includes('다른 창') || undefined);
+  await until('잠긴 노트', async () => (await evaluate<string>(view, `document.querySelector('#notes textarea').placeholder`)).includes('다른 탭') || undefined);
   await go(5);
   await until('노트 칸', async () => (await evaluate<boolean>(view, `!document.querySelector('#notes textarea').disabled`)) || undefined);
   check(true, '다른 창에 열린 문서의 노트만 잠금');

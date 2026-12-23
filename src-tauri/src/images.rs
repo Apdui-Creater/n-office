@@ -585,7 +585,7 @@ pub fn file_dates(window: Webview, benches: State<Benches>, ids: Vec<usize>) -> 
 /// 열어 둔 창은 옛 이름으로 노트와 묶음을 저장하므로, 닫은 뒤에 바꾸게 한다.
 fn refuse_open(documents: &Documents, writers: &Writers, benches: &Benches, label: &str, path: &Path) -> Result<(), String> {
     if documents.window_showing(path).is_some() || writers.taken(path) || benches.held_elsewhere(label, path) {
-        return Err(format!("{}은(는) N-Vkit에서 열려 있습니다. 그 창을 먼저 닫아 주세요", name(path)));
+        return Err(format!("{}은(는) N-Vkit에서 열려 있습니다. 그 탭을 먼저 닫아 주세요", name(path)));
     }
     Ok(())
 }
