@@ -278,7 +278,7 @@ export interface ImageFile {
 }
 
 /** 도구를 연다. `own` 이면 이 창에 떠 있는 파일을 담아 준다. */
-export const openBench = async (kind: 'photo' | 'pdf' | 'any', own: boolean): Promise<ImageFile[]> => (isTauri() ? invoke('open_bench', { kind, own }) : []);
+export const openBench = async (kind: 'photo' | 'pdf' | 'hwp' | 'any', own: boolean): Promise<ImageFile[]> => (isTauri() ? invoke('open_bench', { kind, own }) : []);
 export const closeBench = async (): Promise<void> => (isTauri() ? invoke('close_bench') : undefined);
 export const pickImages = (folder: boolean): Promise<void> => invoke('pick_images', { folder });
 export const removeImage = (id: number): Promise<void> => invoke('remove_image', { id });
@@ -292,8 +292,8 @@ export const chooseOutput = (): Promise<string | null> => invoke('choose_output'
 /** 원본은 그대로 두고 새 파일로 저장한 뒤 그 이름을 돌려준다. */
 export const saveImage = (id: number, tool: string, kind: string, data: ArrayBuffer, pages: SavedPages = {}): Promise<string> =>
   invoke('save_image', data, { headers: { id: String(id), tool, kind, ...pages } });
-/** 이름 뒤에 붙일 페이지 번호. from 과 to 는 도구 이름 대신, page 는 도구 이름 뒤에 붙는다. */
-export type SavedPages = { from: string; to: string } | { page: string } | {};
+/** 이름 뒤에 붙일 것. from 과 to 는 도구 이름 대신, page 는 도구 이름 뒤에 페이지로, count 는 번호로 붙는다. label 은 도구 이름 대신 붙일 글이고 encodeURIComponent 로 싸서 보낸다. */
+export type SavedPages = { from: string; to: string } | { page: string } | { count: string } | { label: string } | {};
 /** 파일이 이보다 많이 생기면 새 폴더에 담는다. */
 export const MANY = 5;
 /** 새 폴더를 만들어, 끝낼 때까지 저장하는 것을 모두 거기에 담는다. 폴더 이름을 돌려준다. */

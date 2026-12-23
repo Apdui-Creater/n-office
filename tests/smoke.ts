@@ -281,6 +281,53 @@ async function readScan(): Promise<void> {
   check(word.includes('<w:tbl>') && word.includes('홍길동'), '스캔을 Word로');
 }
 
+/** 한글 문서의 글을 바꾸고, 형식을 바꾸고, 나누고, 암호를 건 뒤 그 문서를 암호로 연다. */
+async function hwpTools(): Promise<void> {
+  const folder = mkdtempSync(join(tmpdir(), 'hwp-'));
+  const original = readFileSync('tests/fixtures/elements.hwp');
+  const file = join(folder, '한글 시험.hwp');
+  writeFileSync(file, original);
+  run([file]);
+  const target = await windowOf('한글 시험.hwp');
+  await until('한글 문서 열기', async () => (await evaluate<string>(target, 'document.body.dataset.state')) === 'complete' || undefined);
+  await evaluate(target, `document.getElementById('hwp-edit').click()`);
+  const save = async (tool: string, setUp: string) => {
+    await evaluate(target, `document.querySelector('#hwp-tools [data-tool=${tool}]').click()`);
+    await evaluate(
+      target,
+      `(() => {
+         const type = (at, text) => { const input = document.querySelectorAll('#hwp-tools .tool-body section:last-child input')[at]; input.value = text; input.dispatchEvent(new Event('input')); };
+         const pick = (label) => [...document.querySelectorAll('#hwp-tools .tool-body section:last-child button')].find((b) => b.textContent === label).click();
+         ${setUp}
+       })()`,
+    );
+    await until(`${tool} 준비`, async () => (await evaluate<boolean>(target, `!document.querySelector('#hwp-tools .tool-save').disabled`)) || undefined);
+    await evaluate(target, `document.querySelector('#hwp-tools .tool-save').click()`);
+    const said = await until(`${tool} 저장`, async () => /^.*저장(?:했|하지 않았)습니다.*$/.exec(await evaluate<string>(target, `document.querySelector('#hwp-tools .tool-result').textContent`))?.[0]);
+    check(said.includes('저장했습니다'), '한글 도구', tool, said);
+  };
+  await save('replace', `type(0, '시험용'); type(1, '연습용');`);
+  await shoot(target, 'hwp-tools');
+  await save('convert', `pick('HWPX');`);
+  await save('split', `type(0, '1-2, 3-');`);
+  await save('lock', `type(0, '가나다1'); type(1, '가나다1');`);
+  const made = readdirSync(folder).sort();
+  check(['한글 시험_바꾸기.hwp', '한글 시험.hwpx', '한글 시험_1-2페이지.hwp', '한글 시험_3-5페이지.hwp', '한글 시험_암호.hwp'].every((name) => made.includes(name)), '한글 도구가 만든 파일', made);
+  check(readFileSync(file).equals(original), '한글 도구가 원본을 그대로 둠');
+  const pages = async (name: string, password = '') => {
+    run([join(folder, name)]);
+    const opened = await windowOf(name);
+    if (password) {
+      await until('암호 묻기', async () => (await evaluate<boolean>(opened, `!!document.querySelector('form input[aria-label="암호"]')`)) || undefined);
+      await evaluate(opened, `document.querySelector('form input[aria-label="암호"]').value = ${JSON.stringify(password)}; document.querySelector('form [type=submit]').click()`);
+    }
+    await until(`${name} 열기`, async () => (await evaluate<string>(opened, 'document.body.dataset.state')) === 'complete' || undefined);
+    return evaluate<string>(opened, `document.getElementById('page-count').textContent`);
+  };
+  check((await pages('한글 시험.hwpx')) === '5', 'HWPX로 바꾼 문서 열기');
+  check((await pages('한글 시험_암호.hwp', '가나다1')) === '5', '암호가 걸린 한글 문서 열기');
+}
+
 /** 페이지 위에 글을 얹고, 한 페이지를 가리고, 암호를 건다. */
 async function onPages(target: Target, folder: string, before: string[]): Promise<void> {
   const made = async (tab: string, name: string, act: () => Promise<unknown>) => {
@@ -847,6 +894,7 @@ try {
   await photos();
   await pdfTools();
   await readScan();
+  await hwpTools();
   await bundle(empty, bundled);
   await versus(empty);
   // 덮어 설치와 제거 시험에 쓸 노트를 남긴다.

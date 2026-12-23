@@ -6,7 +6,7 @@ import { PDFDocument, PDFName } from '@cantoo/pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { EDGE } from '../src/engines/hwp-print.ts';
 import { assemble, openSource } from '../src/pdf/assemble.ts';
-import { isReadOnlyHwp } from '../src/pdf/convert.ts';
+import { isReadOnlyHwp } from '../src/detect.ts';
 
 test('배포용 한글 문서를 알아본다', () => {
   const data = new Uint8Array(readFileSync('tests/fixtures/elements.hwp'));

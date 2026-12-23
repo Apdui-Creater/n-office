@@ -24,15 +24,19 @@ use crate::{library, Documents, EXTENSIONS as DOCUMENTS, NO_DOCUMENT};
 
 pub const EXTENSIONS: &[&str] = &["jpg", "jpeg", "jfif", "png", "gif", "webp", "bmp", "svg", "avif", "tif", "tiff"];
 
+/// 한글 도구에 담는 파일. 엑셀은 양식을 채울 명단이다.
+const HWP: &[&str] = &["hwp", "hwpx", "xlsx", "xlsm"];
+
 pub fn is_image(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| {
-        let extension = extension.to_string_lossy();
-        EXTENSIONS.iter().any(|known| extension.eq_ignore_ascii_case(known))
-    })
+    has_extension(path, EXTENSIONS)
+}
+
+fn has_extension(path: &Path, extensions: &[&str]) -> bool {
+    path.extension().is_some_and(|extension| extensions.iter().any(|known| extension.eq_ignore_ascii_case(known)))
 }
 
 fn is_document(path: &Path) -> bool {
-    path.extension().is_some_and(|extension| DOCUMENTS.iter().any(|known| extension.eq_ignore_ascii_case(known)))
+    has_extension(path, DOCUMENTS)
 }
 
 /// 탐색기처럼 이름 속 숫자는 크기로 견준다: 사진2 가 사진10 보다 앞이다.
@@ -159,6 +163,8 @@ pub enum Kind {
     Photo,
     /// PDF 와, PDF 로 바꿀 문서와 사진
     Pdf,
+    /// 한글 문서와, 양식을 채울 엑셀 명단
+    Hwp,
     /// 이름을 바꿀 아무 파일
     Any,
 }
@@ -168,6 +174,7 @@ impl Kind {
         match self {
             Kind::Photo => is_image(path),
             Kind::Pdf => is_image(path) || is_document(path),
+            Kind::Hwp => has_extension(path, HWP),
             Kind::Any => true,
         }
     }
@@ -354,6 +361,7 @@ pub fn pick_images(app: AppHandle, window: WebviewWindow, folder: bool) {
         match kind {
             Kind::Photo => dialog.add_filter("사진", EXTENSIONS),
             Kind::Pdf => dialog.add_filter("문서와 사진", &[DOCUMENTS, EXTENSIONS].concat()),
+            Kind::Hwp => dialog.add_filter("한글 문서와 엑셀 명단", HWP),
             Kind::Any => dialog,
         }
         .blocking_pick_files()
@@ -431,6 +439,9 @@ fn suffix(tool: &str) -> Option<&'static str> {
         "scan" => "글자인식",
         "write" => "표시",
         "form" => "작성",
+        "replace" => "바꾸기",
+        "fill" => "채움",
+        "clean" => "정보삭제",
         _ => return None,
     })
 }
@@ -491,18 +502,46 @@ fn pages(from: usize, to: usize) -> String {
     if from == to { format!("{from}페이지") } else { format!("{from}-{to}페이지") }
 }
 
-/// 본문은 새 파일의 내용, 머리글은 `id`, `tool`, `kind` 이다. 나눈 PDF 에는 `from` 과 `to`, 여러 페이지인 사진에는 `page` 도 있다. 저장한 파일의 이름을 돌려준다.
+/// 명단의 글을 파일 이름에 쓸 수 있게 다듬는다. 폴더를 벗어나거나 이름에 쓸 수 없는 글자는 뺀다. 남는 것이 없으면 None
+fn label(encoded: &str) -> Option<String> {
+    let text = percent_decode(encoded)?;
+    let clean: String = text.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { ' ' } else { c }).take(60).collect();
+    let clean = clean.trim_matches([' ', '.']).to_owned();
+    (!clean.is_empty()).then_some(clean)
+}
+
+/// 화면 쪽의 encodeURIComponent 를 되돌린다.
+fn percent_decode(text: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+    while let Some((&first, after)) = rest.split_first() {
+        if first == b'%' {
+            let code = std::str::from_utf8(after.get(..2)?).ok()?;
+            bytes.push(u8::from_str_radix(code, 16).ok()?);
+            rest = &after[2..];
+        } else {
+            bytes.push(first);
+            rest = after;
+        }
+    }
+    String::from_utf8(bytes).ok()
+}
+
+/// 본문은 새 파일의 내용, 머리글은 `id`, `tool`, `kind` 이다. 나눈 PDF 에는 `from` 과 `to`, 여러 페이지인 사진에는 `page`, 꺼낸 그림에는 `count`, 명단으로 만든 문서에는 `label` 도 있다. 저장한 파일의 이름을 돌려준다.
 #[tauri::command(async)]
 pub fn save_image(window: WebviewWindow, benches: State<Benches>, request: Request) -> Result<String, String> {
     let InvokeBody::Raw(data) = request.body() else { return Err("내용이 없음".into()) };
     let header = |key: &str| request.headers().get(key).and_then(|value| value.to_str().ok()).unwrap_or_default();
     let id = header("id").parse::<usize>().map_err(|e| e.to_string())?;
-    let suffix = match (header("from").parse(), header("to").parse(), header("page").parse()) {
-        (Ok(from), Ok(to), _) => pages(from, to),
-        (_, _, Ok(page)) => format!("{}_{}", suffix(header("tool")).ok_or("모르는 도구")?, pages(page, page)),
-        _ => suffix(header("tool")).ok_or("모르는 도구")?.to_owned(),
+    let tool = suffix(header("tool")).ok_or("모르는 도구")?;
+    let suffix = match (header("from").parse(), header("to").parse(), header("page").parse(), header("count").parse::<usize>(), label(header("label"))) {
+        (Ok(from), Ok(to), ..) => pages(from, to),
+        (_, _, Ok(page), ..) => format!("{tool}_{}", pages(page, page)),
+        (_, _, _, Ok(count), _) => format!("{tool}_{count}"),
+        (.., Some(label)) => label,
+        _ => tool.to_owned(),
     };
-    let kind = ["jpg", "png", "webp", "pdf", "docx", "pptx", "md"].into_iter().find(|kind| *kind == header("kind")).ok_or("모르는 형식")?;
+    let kind = ["jpg", "png", "webp", "pdf", "docx", "pptx", "md", "hwp", "hwpx", "gif", "bmp", "tif", "wmf", "emf", "svg"].into_iter().find(|kind| *kind == header("kind")).ok_or("모르는 형식")?;
     let source = benches.file(window.label(), id).ok_or(NO_DOCUMENT)?;
     let output = benches.0.lock().unwrap().get(window.label()).and_then(|bench| bench.batch.as_ref().map(|Batch(folder)| folder.clone()).or(bench.output.clone()));
     let folder = output.as_deref().or(source.parent()).ok_or("저장할 폴더가 없음")?;
@@ -726,6 +765,17 @@ mod tests {
         assert!(!benches.see("w", 1, b"b", true)); // 다시 보여 주기 전에는 계속 알린다
         assert!(benches.see("w", 1, b"b", false));
         assert!(benches.see("w", 1, b"b", true));
+    }
+
+    #[test]
+    fn labels_become_safe_file_names() {
+        assert_eq!(label("%ED%99%8D%EA%B8%B8%EB%8F%99").as_deref(), Some("홍길동"));
+        assert_eq!(label("..%2F..%5Ca%3Ab").as_deref(), Some("a b"));
+        assert_eq!(label("%0A..%20").as_deref(), None);
+        assert_eq!(label(""), None);
+        assert_eq!(label("%ZZ"), None);
+        assert_eq!(label("%E"), None);
+        assert_eq!(label(&"a".repeat(90)).unwrap().len(), 60);
     }
 
     #[test]

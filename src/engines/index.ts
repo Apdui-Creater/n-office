@@ -9,7 +9,7 @@ export async function openDocument(data: ArrayBuffer, options: OpenOptions): Pro
     switch (format) {
       case 'hwp':
       case 'hwpx':
-        return await (await import('./hwp.ts')).openHwp(data, options.signal);
+        return await (await import('./hwp.ts')).openHwp(data, options);
       case 'pptx':
         return await (await import('./pptx.ts')).openPptx(data);
       case 'pdf':

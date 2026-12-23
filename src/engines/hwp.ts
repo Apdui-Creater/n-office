@@ -1,15 +1,15 @@
-import { damaged, locked } from '../errors.ts';
+import { damaged } from '../errors.ts';
 import type { Heading } from '../outline.ts';
 import type { HwpReply, HwpRequest, HwpResult, Painted } from './hwp.worker.ts';
 import { placeSvg } from './hwp-print.ts';
 import { PieceText, type Piece } from './text.ts';
-import type { Engine, Limit, PageSize } from './types.ts';
+import type { Engine, Limit, OpenOptions, PageSize } from './types.ts';
 
 type Pending = { resolve: (result: HwpResult) => void; reject: (error: Error) => void };
 type WithoutId<T> = T extends { id: number } ? Omit<T, 'id'> : never;
 
 /** 한글 문서. 문서마다 작업자를 하나씩 띄워, 한 문서가 멈춰도 다른 창에 영향이 없다. */
-export async function openHwp(data: ArrayBuffer, signal: AbortSignal): Promise<Engine> {
+export async function openHwp(data: ArrayBuffer, { signal, askPassword }: OpenOptions): Promise<Engine> {
   const worker = new Worker(new URL('./hwp.worker.ts', import.meta.url), { type: 'module' });
   const pending = new Map<number, Pending>();
   const pages: PageSize[] = [];
@@ -96,11 +96,19 @@ export async function openHwp(data: ArrayBuffer, signal: AbortSignal): Promise<E
     failAll(new Error('취소됨'));
   });
 
-  try {
-    await call({ op: 'open', data }, [data]);
-  } catch (error) {
-    worker.terminate();
-    throw /암호|password|encrypt/i.test(String(error)) ? locked() : damaged();
+  let [file, password]: [ArrayBuffer | undefined, string] = [data, ''];
+  for (;;) {
+    try {
+      await call({ op: 'open', data: file, password }, file ? [file] : []);
+      return engine;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      if (!/암호|비밀번호|password|encrypt/i.test(String(error))) {
+        worker.terminate();
+        throw damaged();
+      }
+      file = undefined;
+      password = await askPassword(password !== '').catch((reason) => (worker.terminate(), Promise.reject(reason)));
+    }
   }
-  return engine;
 }

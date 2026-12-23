@@ -9,6 +9,7 @@ import { detectFormat, detectImage, type ImageKind } from './detect.ts';
 import { openDocument } from './engines/index.ts';
 import type { Engine, Limit } from './engines/types.ts';
 import { DocumentError } from './errors.ts';
+import { HWP_TOOLS, HwpBench, hwpIcon, type HwpTool } from './hwp/bench.ts';
 import { fingerprint } from './fingerprint.ts';
 import { drawIcons, fileIcon } from './icons.ts';
 import { Indexer } from './indexer.ts';
@@ -92,7 +93,7 @@ function jump({ page, query }: Jump): void {
   side.search.find(query, page);
 }
 
-const PARTS = ['start', 'message', 'pages', 'photo', 'tools', 'pdf-tools', 'renamer', 'bundle', 'versus'] as const;
+const PARTS = ['start', 'message', 'pages', 'photo', 'tools', 'pdf-tools', 'hwp-tools', 'renamer', 'bundle', 'versus'] as const;
 type Part = (typeof PARTS)[number];
 
 function showPart(part: Part): void {
@@ -305,22 +306,36 @@ tools.onClose = () => {
 const organizer = new Organizer($('pdf-tools'));
 
 /** 문서나 사진을 보다가 열었으면 닫을 때 보던 자리와 아래 안내로 돌아간다. */
-function openPdfTools(tool: PdfTool, task?: Task): void {
+function lendScreen(to: 'pdf-tools' | 'hwp-tools'): { own: boolean; back: () => void } {
   void fillWithPhoto(false);
   const { part } = document.body.dataset;
   const own = part === 'pages' || part === 'photo';
   const notes = [...status.childNodes];
   status.replaceChildren();
   if (part === 'pages') view?.leave();
-  showPart('pdf-tools');
-  organizer.onClose = () => {
+  showPart(to);
+  const back = () => {
     showPart(own ? part : 'start');
     if (!own) return;
     status.replaceChildren(...notes);
     if (part === 'pages') view?.comeBack();
     else photo.fit();
   };
+  return { own, back };
+}
+
+function openPdfTools(tool: PdfTool, task?: Task): void {
+  const { own, back } = lendScreen('pdf-tools');
+  organizer.onClose = back;
   void organizer.show(tool, { own, password: own ? password : '', task }).catch(console.error);
+}
+
+const hangul = new HwpBench($('hwp-tools'));
+
+function openHwpTools(tool: HwpTool): void {
+  const { own, back } = lendScreen('hwp-tools');
+  hangul.onClose = back;
+  void hangul.show(tool, own, own ? password : '').catch(console.error);
 }
 
 /** 저장해 둔 작업을 시작 화면에 단추로 보여 준다. */
@@ -680,6 +695,7 @@ async function load(): Promise<void> {
     if (to && saved) saved.page = 0;
     $('pdf-edit').hidden = format !== 'pdf';
     $('to-pdf').hidden = format === 'pdf';
+    $('hwp-edit').hidden = format !== 'hwp' && format !== 'hwpx';
     $('to-word').hidden = format === 'docx' || format === 'pptx' || format === 'xlsx';
     const words = new Content(engine);
     const notebook = new Notebook(engine, words, name, hash);
@@ -766,6 +782,7 @@ $('photo-edit').onclick = () => openTools('resize');
 $('photo-pdf').onclick = () => openPdfTools('album');
 $('bundle-edit').onclick = () => void backToEditor();
 $('to-pdf').onclick = () => openPdfTools('document');
+$('hwp-edit').onclick = () => openHwpTools('replace');
 $('to-word').onclick = () => openPdfTools('word');
 $('pdf-edit').onclick = () => openPdfTools('arrange');
 $('present-big').onclick = () => void pickFiles(true).catch(console.error);
@@ -851,7 +868,7 @@ window.addEventListener('keydown', (event) => {
     return;
   }
   if (comparer.open) return comparer.key(event);
-  if (tools.open || organizer.open || renamer.open || editor.open) return;
+  if (tools.open || organizer.open || hangul.open || renamer.open || editor.open) return;
   if (place) return photoKey(event);
   if (!view || !side) return;
   if (event.ctrlKey && event.key.toLowerCase() === 'f') {
@@ -904,6 +921,7 @@ onCloseAsked(() => {
 drawIcons(document);
 $('formats').append(...['hwp', 'hwpx', 'pptx', 'xlsx', 'pdf', 'docx', 'jpg'].map((kind) => fileIcon(`.${kind}`)));
 $('tool-cards').append(...toolCards(TOOLS, (tool) => openTools(tool)), ...toolCards([{ tool: 'rename', name: '이름 바꾸기', what: '사진과 문서의 이름을 한꺼번에 바꿉니다' }], openRenamer));
+$('hwp-cards').append(...toolCards(HWP_TOOLS.map((each) => ({ ...each, icon: hwpIcon(each.tool) })), openHwpTools));
 $('pdf-cards').append(...toolCards(PDF_TOOLS, (tool) => openPdfTools(tool)));
 drawIcons($('start'));
 applyListSize();

@@ -3,7 +3,7 @@ export const FORMATS: { name: string; extensions: string[]; limits: string }[] =
   {
     name: '한글',
     extensions: ['hwp', 'hwpx'],
-    limits: '드물게 글이 겹치거나 빠질 수 있으며, 그런 페이지는 위쪽 줄에 알려 줍니다. Word로 바꾸면 메모, 차트, 글맵시처럼 옮기지 못한 것을 파일 옆에 적어 줍니다.',
+    limits: '드물게 글이 겹치거나 빠질 수 있으며, 그런 페이지는 위쪽 줄에 알려 줍니다. Word로 바꾸면 메모, 차트, 글맵시처럼 옮기지 못한 것을 파일 옆에 적어 줍니다. 암호가 걸린 문서는 암호를 넣으면 열리고, 배포용 문서는 보기만 할 수 있습니다.',
   },
   { name: '한쇼', extensions: ['show'], limits: '일부만 열립니다. 열리지 않으면 한쇼에서 PPTX나 PDF로 저장해 열어 주세요.' },
   { name: 'PowerPoint', extensions: ['pptx'], limits: '애니메이션과 동영상은 움직이지 않습니다.' },

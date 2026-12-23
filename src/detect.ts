@@ -150,3 +150,14 @@ export function detectFormat(data: Uint8Array): Format {
 
   throw new DocumentError('지원하지 않는 형식입니다', 'HWP, HWPX, PPTX, XLSX, PDF, DOCX 문서와 JPG, PNG 같은 사진을 열 수 있습니다.');
 }
+
+const READ_ONLY = 4;
+
+/** 배포용으로 저장한 한글 문서는 만든 사람이 복사와 인쇄를 막아 둔 것이다. */
+export function isReadOnlyHwp(data: Uint8Array): boolean {
+  const mark = [...'HWP Document File\0'].map((c) => c.charCodeAt(0));
+  for (let at = data.indexOf(mark[0]); at >= 0; at = data.indexOf(mark[0], at + 1)) {
+    if (mark.every((c, i) => data[at + i] === c)) return (data[at + 36] & READ_ONLY) !== 0;
+  }
+  return false;
+}

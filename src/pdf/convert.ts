@@ -3,7 +3,7 @@ import { openDocument } from '../engines/index.ts';
 import { DocumentError } from '../errors.ts';
 import type { Heading } from '../outline.ts';
 import { allPages, print } from '../print.ts';
-import { detectFormat } from '../detect.ts';
+import { detectFormat, isReadOnlyHwp } from '../detect.ts';
 
 export interface Converted {
   data: ArrayBuffer;
@@ -12,17 +12,6 @@ export interface Converted {
   headings: Heading[];
   /** 원본과 다를 수 있는 데 */
   notes: string[];
-}
-
-const READ_ONLY = 4;
-
-/** 배포용으로 저장한 한글 문서는 만든 사람이 복사와 인쇄를 막아 둔 것이다. */
-export function isReadOnlyHwp(data: Uint8Array): boolean {
-  const mark = [...'HWP Document File\0'].map((c) => c.charCodeAt(0));
-  for (let at = data.indexOf(mark[0]); at >= 0; at = data.indexOf(mark[0], at + 1)) {
-    if (mark.every((c, i) => data[at + i] === c)) return (data[at + 36] & READ_ONLY) !== 0;
-  }
-  return false;
 }
 
 /** 한글, Word, PowerPoint 문서를 화면에 보이는 모양대로 PDF 로 바꾼다. */

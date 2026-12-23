@@ -67,6 +67,7 @@ input, select { border: 1px solid var(--line); border-radius: 8px; color: inheri
 .area-card > button, .area-card > .buttons button { padding: 12px 24px; border-radius: 10px; font-size: 16px; }
 .area-card > button { margin-top: auto; }
 .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; width: 100%; }
+#areas > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 @media (max-width: 720px) { #areas { grid-template-columns: 1fr; } }
 #formats { display: flex; gap: 8px; margin-bottom: 8px; }
 .area-card > button.link { margin: 0 0 14px; padding: 2px 0; border: 0; border-radius: 4px; background: none; color: var(--accent); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
@@ -374,14 +375,20 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 .tool-middle > .tool-empty { margin: auto; }
 #bundle header input { padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px; font: inherit; flex: 0 1 320px; min-width: 120px; font-weight: 700; }
 #bundle .tool-save:not(.primary) { background: #fff; }
-#renamer .tool-body, #bundle .tool-body { grid-template-columns: minmax(0, 1fr) 300px; }
-#renamer header .buttons, #bundle header .buttons { margin-left: auto; }
+.bench:is(#renamer, #hwp-tools) .tool-body, #bundle .tool-body { grid-template-columns: minmax(0, 1fr) 300px; }
+.bench:is(#renamer, #hwp-tools) header .buttons, #bundle header .buttons { margin-left: auto; }
 .rename-list { flex: 1; min-height: 0; overflow: auto; margin: 0; padding: 0; list-style: none; border-radius: 12px; background: #fff; box-shadow: var(--shadow); }
 .rename-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) 20px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .rename-list span { overflow-wrap: anywhere; }
 .rename-list small { display: block; color: var(--muted); }
 .rename-list :is(.failed, .failed small) { color: #a02020; }
 .rename-list li > button { padding: 0 6px; border: 0; background: none; color: var(--muted); }
+.hwp-list li { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.hwp-order { display: flex; }
+.hwp-order button { padding: 2px 8px; border: 0; background: none; color: var(--muted); }
+.hwp-password { display: flex; gap: 6px; margin-top: 6px; }
+.hwp-password input { width: 160px; padding: 4px 8px; font: inherit; }
+.hwp-password button { padding: 4px 10px; }
 .rename-old, .rename-list .same .rename-new { color: var(--muted); }
 .rename-arrow { color: var(--accent); }
 /* PDF 페이지 */

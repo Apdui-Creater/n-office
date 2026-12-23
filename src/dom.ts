@@ -13,10 +13,10 @@ export const button = (label: string, onclick: () => void, props: Partial<HTMLBu
   element('button', { type: 'button', onclick, ...props }, label);
 
 /** 시작 화면의 도구 단추. 그림은 도구 이름으로 찾는다. */
-export function toolCards<T extends string>(tools: { tool: T; name: string; what: string }[], open: (tool: T) => void): HTMLElement[] {
-  return tools.map(({ tool, name, what }) => {
+export function toolCards<T extends string>(tools: { tool: T; name: string; what: string; icon?: string }[], open: (tool: T) => void): HTMLElement[] {
+  return tools.map(({ tool, name, what, icon }) => {
     const card = button('', () => open(tool), { className: 'tool-card', title: what });
-    card.dataset.icon = tool;
+    card.dataset.icon = icon ?? tool;
     card.append(element('span', {}, name));
     return card;
   });

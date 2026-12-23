@@ -2,12 +2,14 @@ import init, { HwpDocument } from '@rhwp/core';
 import wasmUrl from '@rhwp/core/rhwp_bg.wasm?url';
 import type { Heading } from '../outline.ts';
 import { HwpCheck } from './hwp-check.ts';
+import { provideMeasure } from './hwp-measure.ts';
 import { hasEquation, type Letter } from './hwp-print.ts';
 import { piecesOf } from './hwp-text.ts';
 import type { Piece } from './text.ts';
 
 export type HwpRequest =
-  | { id: number; op: 'open'; data: ArrayBuffer }
+  /** 암호를 잘못 넣어 다시 열 때에는 data 를 보내지 않는다. */
+  | { id: number; op: 'open'; data?: ArrayBuffer; password: string }
   | { id: number; op: 'render'; page: number; scale: number }
   | { id: number; op: 'paint'; page: number }
   | { id: number; op: 'text'; page: number }
@@ -36,13 +38,7 @@ interface OutlineEntry {
 
 declare const self: Worker;
 
-// 엔진이 줄바꿈과 자간을 계산할 때 부르는 글자 폭 측정 함수
-const measure = new OffscreenCanvas(1, 1).getContext('2d')!;
-let measureFont = '';
-(globalThis as Record<string, unknown>).measureTextWidth = (font: string, text: string) => {
-  if (font !== measureFont) measure.font = measureFont = font;
-  return measure.measureText(text).width;
-};
+const measure = provideMeasure();
 
 /** 한 번에 배치할 문단 수. 그사이 들어온 그리기 요청이 오래 기다리지 않을 만큼만 한다. */
 const PARAGRAPHS_PER_STEP = 200;
@@ -50,6 +46,8 @@ const PARAGRAPHS_PER_STEP = 200;
 const PAGES_PER_STEP = 10;
 
 let doc: HwpDocument | undefined;
+/** 열 때까지만 들고 있는 파일 */
+let bytes = new Uint8Array();
 let known = 0;
 const canvas = new OffscreenCanvas(1, 1);
 const post = (reply: HwpReply, transfer: Transferable[] = []) => self.postMessage(reply, transfer);
@@ -76,10 +74,7 @@ function layoutRest(): void {
 
 /** 글꼴이 있으면 뒤에 어떤 글꼴을 이어 붙여도 글자 폭이 같다. */
 function installed(name: string): boolean {
-  const width = (fallback: string): number => {
-    measure.font = measureFont = `40px "${name}", ${fallback}`;
-    return measure.measureText('mmiillWW').width;
-  };
+  const width = (fallback: string): number => measure(`40px "${name}", ${fallback}`, 'mmiillWW');
   return width('monospace') === width('serif');
 }
 
@@ -129,7 +124,9 @@ self.onmessage = async ({ data: request }: MessageEvent<HwpRequest>) => {
   try {
     if (request.op === 'open') {
       await init({ module_or_path: wasmUrl });
-      doc = HwpDocument.openForViewport(new Uint8Array(request.data));
+      if (request.data) bytes = new Uint8Array(request.data);
+      doc = HwpDocument.openForViewport(bytes, request.password ? new TextEncoder().encode(request.password) : null);
+      bytes = new Uint8Array();
       let complete = false;
       while (known === 0 && !complete) complete = advance(0);
       post({ kind: 'done', id: request.id, result: undefined });
