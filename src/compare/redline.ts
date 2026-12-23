@@ -657,9 +657,9 @@ async function open(data: ArrayBuffer): Promise<Opened> {
   return { zip, head, root, body, styles, tracked };
 }
 
-/** 글로 견주지 못하는 수식의 글과, 글꼴의 번호로 적은 기호 */
-const signs = (from: Tag): string =>
-  from.inside.map((each) => (!isTag(each) || each.name === 'mc:Fallback' ? '' : each.name === 'm:t' ? textIn(each) : each.name === 'w:sym' ? `[${attr(each, 'w:font')} ${attr(each, 'w:char')}]` : signs(each))).join('');
+/** 글로 견주지 못하는 수식과 덧말의 글, 그리고 글꼴의 번호로 적은 기호 */
+const signs = (from: Tag, inRuby = false): string =>
+  from.inside.map((each) => (!isTag(each) || each.name === 'mc:Fallback' ? '' : each.name === 'm:t' || (inRuby && each.name === 'w:t') ? textIn(each) : each.name === 'w:sym' ? `[${attr(each, 'w:font')} ${attr(each, 'w:char')}]` : signs(each, inRuby || each.name === 'w:ruby'))).join('');
 
 /** 본문에 적지 못한 데에서 글이 달라진 곳 */
 async function elsewhere(before: Opened, after: Opened): Promise<string[]> {
@@ -678,7 +678,7 @@ async function elsewhere(before: Opened, after: Opened): Promise<string[]> {
   const found: string[] = [];
   for (const [name, names] of places) if ((await textOf(before, names)) !== (await textOf(after, names))) found.push(name);
   if (boxes(before) !== boxes(after)) found.push('글상자');
-  if (signs(before.body) !== signs(after.body)) found.push('수식이나 기호');
+  if (signs(before.body) !== signs(after.body)) found.push('수식이나 기호, 덧말');
   return found;
 }
 

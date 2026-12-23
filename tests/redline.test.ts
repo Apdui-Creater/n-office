@@ -127,5 +127,7 @@ test('새로 넣은 빈 표를 표시하고, 수식과 기호가 다르면 알�
   assert.equal(added.count, 1);
   assert.match(added.xml, /<w:trPr><w:ins /);
   const sign = (char: string) => `<w:p><w:r><w:sym w:font="Wingdings" w:char="${char}"/></w:r></w:p>`;
-  await assert.rejects(redline(await docx(sign('F0A8') + p('가')), await docx(sign('F0FE') + p('가')), DATE), /수식이나 기호만 다름/);
+  await assert.rejects(redline(await docx(sign('F0A8') + p('가')), await docx(sign('F0FE') + p('가')), DATE), /수식이나 기호, 덧말만 다름/);
+  const ruby = (text: string) => `<w:p><w:r><w:ruby><w:rt>${run(text)}</w:rt><w:rubyBase>${run('漢')}</w:rubyBase></w:ruby></w:r>${run('가')}</w:p>`;
+  await assert.rejects(redline(await docx(ruby('한')), await docx(ruby('간')), DATE), /덧말만 다름/);
 });
