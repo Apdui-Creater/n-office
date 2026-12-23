@@ -68,11 +68,13 @@ input, select { border: 1px solid var(--line); border-radius: 8px; color: inheri
 .area-card > button { margin-top: auto; }
 .tool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; width: 100%; }
 @media (max-width: 720px) { #areas { grid-template-columns: 1fr; } }
-#formats { display: flex; gap: 8px; margin-bottom: 18px; }
+#formats { display: flex; gap: 8px; margin-bottom: 8px; }
+.area-card > button.link { margin: 0 0 14px; padding: 2px 0; border: 0; border-radius: 4px; background: none; color: var(--accent); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
 .file-icon { flex: none; display: inline-flex; align-items: flex-end; justify-content: center; width: 36px; height: 44px; padding-bottom: 6px; border-radius: 7px 14px 7px 7px; background: #7b8299; color: #fff; font-size: 10px; font-weight: 700; letter-spacing: -0.02em; }
 .file-icon.hwp-kind { background: #2f7de1; }
 .file-icon.show-kind { background: #e58a1f; }
 .file-icon.pptx-kind { background: #e0592a; }
+.file-icon.xlsx-kind { background: #1d8a4e; }
 .file-icon.pdf-kind { background: #d8364b; }
 .file-icon.photo-kind { background: #00836d; }
 .file-icon.docx-kind { background: #3a55b8; }
@@ -225,20 +227,34 @@ dialog .buttons { justify-content: flex-end; margin-top: 18px; }
 #start .excluded { margin: 6px 2px; font-size: 0.86em; }
 #start { justify-content: flex-start; padding: 6vh 24px 40px; }
 #recent, #library, #side { font-size: var(--list-size, 14px); }
-.settings { width: 460px; }
-.settings h3, .help h3 { margin: 18px 0 6px; font-size: 14px; }
-.settings .side-note { padding: 4px 0 0; }
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; }
 .setting.check { justify-content: flex-start; gap: 8px; }
 .setting select { font: inherit; padding: 4px 6px; min-width: 150px; }
-.help { width: 600px; max-width: 90vw; }
-.help dl { display: grid; grid-template-columns: 160px 1fr; gap: 4px 12px; margin: 0; line-height: 1.5; }
-.help dt { font-weight: 700; }
-.help dd { margin: 0; }
-.help dl + p { margin-top: 8px; }
-.help .path { user-select: all; overflow-wrap: anywhere; color: var(--muted); }
-.help pre { max-height: 260px; overflow: auto; margin: 10px 0 0; padding: 10px; border: 1px solid var(--line); font-size: 12px; white-space: pre-wrap; }
-.help > button { margin-top: 8px; }
+/* 도움말, 설정, 정보 창 */
+.panel-window { background: #fff; }
+#panel { flex: 1; overflow: auto; padding: 22px 28px 28px; outline: none; line-height: 1.6; }
+#panel h1 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em; }
+#panel h2 { margin: 24px 0 8px; font-size: 15px; }
+#panel p { margin: 0; }
+#panel .side-note { padding: 4px 0 0; }
+#panel .buttons { margin-top: 10px; }
+#panel dl { display: grid; grid-template-columns: 150px 1fr; gap: 6px 14px; margin: 0; }
+#panel dt { font-weight: 700; }
+#panel dd { margin: 0; }
+#panel dl + p { margin-top: 10px; }
+#panel .path { margin-top: 6px; user-select: all; overflow-wrap: anywhere; color: var(--muted); }
+#panel pre { max-height: 300px; overflow: auto; margin: 10px 0 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 12px; white-space: pre-wrap; }
+.extensions { display: flex; flex-wrap: wrap; gap: 5px; }
+.extensions > span { padding: 1px 8px; border-radius: 6px; background: var(--soft); color: var(--accent-dark); font-size: 12px; font-weight: 700; }
+.about .extensions { margin-bottom: 10px !important; }
+.about header { display: flex; align-items: center; gap: 14px; }
+.about header img { width: 52px; height: 52px; }
+.about header > button { margin-left: auto; }
+.about .update { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px !important; padding: 12px 14px; border-radius: 10px; background: var(--back); }
+.about .update.newer { background: #fff1e3; font-weight: 600; }
+.about .update.newer > span::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 8px; border-radius: 50%; background: #f08a24; }
+#about { position: relative; }
+#about.newer::after { content: ''; position: absolute; top: 4px; right: 10px; width: 9px; height: 9px; border: 1.5px solid #fff; border-radius: 50%; background: #f08a24; box-sizing: content-box; forced-color-adjust: none; }
 /* 고대비에서는 배경색이 사라지므로 고른 것을 테두리로 나타낸다. 찾은 자리 표시는 색을 지킨다. */
 @media (forced-colors: active) {
   button[aria-pressed='true'], .side-item.current, .thumbnails .current, .screen-map .chosen, .card[aria-pressed='true'] { outline: 2px solid Highlight; outline-offset: -2px; }

@@ -8,22 +8,8 @@ const RECORDS: Record<RecordKind, string> = { recent: '최근 문서 목록', no
 
 type Choices<T> = [value: T, label: string][];
 
-/** 고르면 바로 저장하는 설정 창. 닫힐 때까지 기다린다. */
-export function showSettings(): Promise<void> {
-  return new Promise((resolve) => {
-    const dialog = element('dialog', { className: 'settings', ariaLabel: '환경 설정' });
-    const close = () => {
-      dialog.remove();
-      resolve();
-    };
-    dialog.oncancel = close;
-    void draw(dialog, close);
-    document.body.append(dialog);
-    dialog.showModal();
-  });
-}
-
-async function draw(dialog: HTMLElement, close: () => void): Promise<void> {
+/** 고르면 바로 저장하는 설정. 열려 있는 문서 창은 저장한 것이 바뀌면 스스로 따라온다. */
+export async function drawSettings(host: HTMLElement): Promise<void> {
   const index = await indexStatus().catch((error) => (console.error(error), null));
   const now = prefs();
 
@@ -43,9 +29,9 @@ async function draw(dialog: HTMLElement, close: () => void): Promise<void> {
   const saved = element('p', { className: 'side-note' });
   saved.setAttribute('role', 'status');
 
-  dialog.replaceChildren(
-    element('h2', {}, '환경 설정'),
-    element('h3', {}, '처음 여는 문서'),
+  host.replaceChildren(
+    element('h1', {}, '환경 설정'),
+    element('h2', {}, '처음 여는 문서'),
     choice('확대율', 'fit', [
       ['width', '폭 맞춤'],
       ['page', '페이지 맞춤'],
@@ -58,7 +44,7 @@ async function draw(dialog: HTMLElement, close: () => void): Promise<void> {
       ['summary', '요약'],
     ]),
     element('p', { className: 'side-note' }, '본 적이 있는 문서는 지난번에 보던 대로 열립니다.'),
-    element('h3', {}, '화면'),
+    element('h2', {}, '화면'),
     choice(
       '목록 글자 크기',
       'listSize',
@@ -69,14 +55,14 @@ async function draw(dialog: HTMLElement, close: () => void): Promise<void> {
       ],
       applyListSize,
     ),
-    element('h3', {}, '발표'),
+    element('h2', {}, '발표'),
     choice('화면에 맞추기', 'showFit', [
       ['page', '페이지 전체'],
       ['width', '폭 맞춤'],
     ]),
     toggle('모니터가 두 대면 발표자 화면 함께 쓰기', now.presenter, (presenter) => savePrefs({ presenter })),
     toggle('끝내기 전에 묻기', now.askBeforeEnd, (askBeforeEnd) => savePrefs({ askBeforeEnd })),
-    element('h3', {}, '기록'),
+    element('h2', {}, '기록'),
     toggle('최근 문서와 보던 자리 기억하기', now.keepRecent, (keepRecent) => savePrefs({ keepRecent })),
     toggle(
       index?.managed ? '전체 검색 색인 (회사 설정으로 꺼져 있습니다)' : '전체 검색을 위해 연 문서의 글을 이 PC에 모아 두기',
@@ -111,9 +97,8 @@ async function draw(dialog: HTMLElement, close: () => void): Promise<void> {
       button('처음 값으로', () => {
         resetPrefs();
         applyListSize();
-        void draw(dialog, close);
+        void drawSettings(host);
       }, { title: '색인 사용 여부와 쌓인 기록은 그대로 둡니다' }),
-      button('닫기', close),
     ),
   );
 }

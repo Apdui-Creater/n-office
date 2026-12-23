@@ -677,7 +677,7 @@ mod tests {
 
     #[test]
     fn pdf_tools_take_documents_and_photos() {
-        let folder = folder("pdf", &["10.pdf", "2.PDF", "1.jpg", "글.hwp", "표.xlsx"]);
+        let folder = folder("pdf", &["10.pdf", "2.PDF", "1.jpg", "글.hwp", "표.csv"]);
         let found = files_from(&[folder.clone(), folder.join("1.jpg")], Kind::Pdf);
         assert_eq!(found.iter().map(|path| name(path)).collect::<Vec<_>>(), ["1.jpg", "2.PDF", "10.pdf", "글.hwp", "1.jpg"]);
         assert_eq!((stem(Path::new("a/글.hwp"), ""), stem(Path::new("a/글.hwp"), "정리")), ("글".to_owned(), "글_정리".to_owned()));

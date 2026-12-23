@@ -105,6 +105,19 @@ export function onCloseAsked(callback: () => void): void {
   if (isTauri()) void getCurrentWindow().listen('close-asked', callback);
 }
 
+/** 문서와 따로 뜨는 창을 연다. 이미 떠 있으면 앞으로 가져온다. */
+export const openPanel = async (kind: 'help' | 'settings' | 'about'): Promise<void> => {
+  if (isTauri()) await invoke('open_panel', { kind });
+  else window.open(`/panel.html?${kind}`);
+};
+
+/** 나와 있는 정식판. 없으면 version 이 null 이다. now 가 아니면 여섯 시간에 한 번만 묻는다. */
+export const latestVersion = async (now: boolean): Promise<{ version: string | null; newer: boolean }> =>
+  isTauri() ? invoke('latest_version', { now }) : { version: null, newer: false };
+
+/** 내려받는 곳이나 메일 쓰는 창을 연다. */
+export const openOutside = (what: 'download' | 'report' | 'suggest'): Promise<void> => invoke('open_outside', { what });
+
 export const windowLabel = (): string => (isTauri() ? getCurrentWindow().label : 'dev');
 
 export type IndexState = 'waiting' | 'running' | 'done' | 'failed';

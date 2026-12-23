@@ -1,7 +1,7 @@
 import {
   ArrowLeftRight, BookOpen, ChevronLeft, ChevronRight, CircleQuestionMark, Copy, FolderOpen, Library, Maximize, Minus,
   FileImage, FileOutput, ScanText, FileType, Files, Images, LayoutGrid, TextCursorInput, NotebookPen, Split, Trash2, PanelLeft, Plus, Presentation, Search, Settings, createElement,
-  Crop, Expand, EyeOff, Minimize2, Pencil, RefreshCcw, RotateCw, Scaling, Stamp, SunMedium, FileDigit, FoldVertical, Frame, GalleryVertical, ListChecks, Layers, Columns2, LockKeyhole, Highlighter, FormInput, Eraser, ImageUpscale, type IconNode,
+  Crop, Expand, EyeOff, Minimize2, Pencil, RefreshCcw, RotateCw, Scaling, Stamp, SunMedium, FileDigit, FoldVertical, Frame, GalleryVertical, ListChecks, Layers, Columns2, LockKeyhole, Highlighter, FormInput, Eraser, ImageUpscale, Info, type IconNode,
 } from 'lucide';
 import { element } from './dom.ts';
 
@@ -20,6 +20,7 @@ const ICONS: Record<string, IconNode> = {
   copy: Copy,
   settings: Settings,
   help: CircleQuestionMark,
+  about: Info,
   show: Presentation,
   read: BookOpen,
   edit: Pencil,
@@ -65,7 +66,7 @@ export function drawIcons(root: ParentNode): void {
   }
 }
 
-const KINDS: Record<string, string> = { hwp: 'hwp', hwpx: 'hwp', show: 'show', pptx: 'pptx', pdf: 'pdf', docx: 'docx' };
+const KINDS: Record<string, string> = { hwp: 'hwp', hwpx: 'hwp', show: 'show', pptx: 'pptx', pdf: 'pdf', docx: 'docx', xlsx: 'xlsx', xlsm: 'xlsx' };
 const PHOTOS = ['jpg', 'jpeg', 'jfif', 'png', 'gif', 'webp', 'bmp', 'svg', 'avif', 'tif', 'tiff'];
 
 export const isPhoto = (name: string): boolean => PHOTOS.includes(name.split('.').pop()!.toLowerCase());

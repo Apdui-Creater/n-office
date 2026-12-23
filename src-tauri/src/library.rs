@@ -177,7 +177,7 @@ pub fn open_library(app: AppHandle) -> tauri::Result<()> {
     let empty = app
         .webview_windows()
         .into_iter()
-        .find(|(label, _)| !crate::show::is_audience(label) && documents.of(label).is_none());
+        .find(|(label, _)| crate::is_document(label) && documents.of(label).is_none());
     match empty {
         Some((_, window)) => {
             let _ = window.unminimize();

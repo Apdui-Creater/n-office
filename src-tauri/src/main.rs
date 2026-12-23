@@ -6,11 +6,13 @@ mod images;
 mod index;
 mod library;
 mod notes;
+mod panels;
 mod print;
 mod recent;
 mod rename;
 mod show;
 mod store;
+mod update;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -34,7 +36,7 @@ use notes::{Loaded, Notes, Writers};
 use recent::{Listing, Recent, View};
 use show::Shows;
 
-const EXTENSIONS: &[&str] = &["hwp", "hwpx", "show", "pptx", "pdf", "docx"];
+const EXTENSIONS: &[&str] = &["hwp", "hwpx", "show", "pptx", "pdf", "docx", "xlsx", "xlsm"];
 /// 열기 창에 보일 형식. 문서와 사진을 함께 고를 수 있다.
 fn openable() -> Vec<&'static str> {
     [EXTENSIONS, images::EXTENSIONS].concat()
@@ -81,11 +83,18 @@ impl Documents {
     }
 }
 
+/// 문서를 보는 창의 이름 앞에 붙는다. 청중 화면과 도움말 같은 창은 다른 이름을 쓴다.
+const DOCUMENT: &str = "doc-";
+
+pub fn is_document(label: &str) -> bool {
+    label.starts_with(DOCUMENT)
+}
+
 /// 새 창을 연다. 문서를 먼저 배정해야 화면이 뜨자마자 그 문서를 읽는다.
 fn new_window(app: &AppHandle, path: Option<PathBuf>) -> tauri::Result<()> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let label = format!("doc-{}", NEXT.fetch_add(1, Ordering::Relaxed));
-    let first = app.webview_windows().is_empty();
+    let label = format!("{DOCUMENT}{}", NEXT.fetch_add(1, Ordering::Relaxed));
+    let first = !app.webview_windows().keys().any(|label| is_document(label));
     if let Some(path) = path {
         app.state::<Documents>().assign(&label, path);
     }
@@ -339,7 +348,7 @@ fn clear_records(app: AppHandle, recent: State<Recent>, notes: State<Notes>, bun
         .collect()
 }
 
-/// 도움말에 보여 줄 저장 위치
+/// 정보 창에 보여 줄 저장 위치
 #[tauri::command]
 fn data_folder(app: AppHandle) -> Result<PathBuf, String> {
     app.path().app_local_data_dir().map_err(|e| e.to_string())
@@ -383,6 +392,7 @@ fn main() {
         .manage(Shows::default())
         .manage(Benches::default())
         .manage(Writers::default())
+        .manage(update::Updates::default())
         .invoke_handler(tauri::generate_handler![
             document_name,
             read_document,
@@ -442,6 +452,9 @@ fn main() {
             images::rename_files,
             images::undo_rename,
             images::retry_follow,
+            panels::open_panel,
+            update::latest_version,
+            update::open_outside,
             print::print_page,
             show::screens,
             show::place_show,
@@ -456,12 +469,12 @@ fn main() {
                 api.prevent_close();
                 let _ = window.app_handle().emit_to(window.label(), "close-asked", ());
             }
-            WindowEvent::CloseRequested { .. } if !show::is_audience(window.label()) => {
+            WindowEvent::CloseRequested { .. } if is_document(window.label()) => {
                 if let Err(error) = window.state::<LastBounds>().save(window) {
                     eprintln!("창 자리를 저장하지 못함: {error}");
                 }
             }
-            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) if !show::is_audience(window.label()) => {
+            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) if is_document(window.label()) => {
                 let app = window.app_handle().clone();
                 let label = window.label().to_owned();
                 if app.state::<Benches>().is_open(&label) {
@@ -478,6 +491,9 @@ fn main() {
                 window.state::<Writers>().release(window.label(), None);
                 window.state::<Index>().forget_window(window.label());
                 show::forget(window.app_handle(), window.label());
+                if is_document(window.label()) {
+                    panels::close_alone(window.app_handle(), window.label());
+                }
             }
             _ => {}
         })

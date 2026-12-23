@@ -1,0 +1,20 @@
+/** 열 수 있는 파일. Rust 쪽의 목록(main.rs, images.rs)과 같아야 하며, 시험이 견준다. */
+export const FORMATS: { name: string; extensions: string[]; limits: string }[] = [
+  {
+    name: '한글',
+    extensions: ['hwp', 'hwpx'],
+    limits: '드물게 글이 겹치거나 빠질 수 있으며, 그런 페이지는 위쪽 줄에 알려 줍니다. Word로 바꾸면 메모, 차트, 글맵시처럼 옮기지 못한 것을 파일 옆에 적어 줍니다.',
+  },
+  { name: '한쇼', extensions: ['show'], limits: '일부만 열립니다. 열리지 않으면 한쇼에서 PPTX나 PDF로 저장해 열어 주세요.' },
+  { name: 'PowerPoint', extensions: ['pptx'], limits: '애니메이션과 동영상은 움직이지 않습니다.' },
+  { name: 'Excel', extensions: ['xlsx', 'xlsm'], limits: '보고 발표하는 용도입니다. 값은 마지막으로 저장한 그대로 보여 주며, 다시 계산하거나 매크로를 실행하지 않습니다.' },
+  { name: 'Word', extensions: ['docx'], limits: '페이지 나눔이 Word와 조금 다를 수 있습니다.' },
+  {
+    name: 'PDF',
+    extensions: ['pdf'],
+    limits: '그림으로 스캔한 문서는 PDF 도구의 [글자 인식]으로 새 파일을 만들면 글을 찾고 복사할 수 있습니다. 편집을 막아 둔 문서는 다루지 않습니다.',
+  },
+  { name: '사진', extensions: ['jpg', 'jpeg', 'jfif', 'png', 'gif', 'webp', 'bmp', 'svg', 'avif', 'tif', 'tiff'], limits: 'TIFF는 여러 장이 든 파일도 모두 보여 줍니다.' },
+];
+
+export const UNSUPPORTED = '예전 형식인 DOC, PPT, XLS와 아이폰의 HEIC 사진은 아직 열 수 없습니다. 원래 프로그램에서 DOCX, PPTX, XLSX, JPG로 저장해 주세요. 보안 프로그램으로 잠긴 회사 문서도 열지 않습니다.';

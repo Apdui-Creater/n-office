@@ -10,7 +10,6 @@ import { openDocument } from './engines/index.ts';
 import type { Engine, Limit } from './engines/types.ts';
 import { DocumentError } from './errors.ts';
 import { fingerprint } from './fingerprint.ts';
-import { showHelp } from './help.ts';
 import { drawIcons, fileIcon } from './icons.ts';
 import { Indexer } from './indexer.ts';
 import { bytes, type Tool } from './images/edit.ts';
@@ -32,6 +31,8 @@ import {
   onImagesAdded,
   onJump,
   openLibrary,
+  openPanel,
+  latestVersion,
   takeJump,
   titleBundle,
   onDocument,
@@ -50,7 +51,6 @@ import { Organizer, PDF_TOOLS, type PdfTool } from './pdf/organizer.ts';
 import { applyListSize, prefs, savePrefs } from './prefs.ts';
 import { showRecent } from './recent.ts';
 import { Renamer } from './rename/renamer.ts';
-import { showSettings } from './settings.ts';
 import { Show, type Source } from './show.ts';
 import { Side } from './side.ts';
 import { PageView } from './viewer.ts';
@@ -700,11 +700,14 @@ async function copyPage(): Promise<void> {
   setTimeout(() => ($('copy-label').textContent = '글 복사'), 1500);
 }
 
-/** 기록을 지웠을 수 있으므로 닫은 뒤 시작 화면을 고친다. */
-async function openSettings(): Promise<void> {
-  await showSettings();
-  if (!$('start').hidden) showPart('start');
+/** 새 정식판이 나왔으면 정보 단추에 점을 찍는다. */
+async function markUpdate(): Promise<void> {
+  const { version, newer } = await latestVersion(false);
+  $('about').classList.toggle('newer', newer);
+  $('about').title = newer ? `새 버전 ${version}이 나왔습니다` : '버전, 지원하는 확장자, 오류 제보';
 }
+
+const panel = (kind: Parameters<typeof openPanel>[0]) => void openPanel(kind).catch(console.error);
 
 $('open').onclick = $('open-big').onclick = () => void pickFiles();
 $('page-previous').onclick = () => place ? stepPhoto(-1) : view?.goTo(view.current - 1);
@@ -726,8 +729,9 @@ $('search-open').onclick = () => side?.open('search');
 $('notes-toggle').onclick = () => notes?.toggle();
 $('show-start').onclick = () => void startShow('dialog');
 $('library-open').onclick = () => void openLibrary();
-$('settings').onclick = () => void openSettings();
-$('help').onclick = () => void showHelp();
+$('settings').onclick = () => panel('settings');
+$('help').onclick = $('formats-all').onclick = () => panel('help');
+$('about').onclick = () => panel('about');
 $('copy').onclick = () => void copyPage();
 pageInput.onchange = () => {
   const page = Number.parseInt(pageInput.value, 10);
@@ -789,7 +793,7 @@ window.addEventListener('keydown', (event) => {
   }
   if (event.key === 'F1') {
     event.preventDefault();
-    if (!show) void showHelp();
+    if (!show) panel('help');
     return;
   }
   if (event.ctrlKey && event.shiftKey && event.code === 'KeyF') {
@@ -837,6 +841,7 @@ window.addEventListener('keydown', (event) => {
 onDocument(() => void load());
 onJump(() => void takeJump().then((to) => to && view && jump(to)));
 onCleared(() => {
+  if (!$('start').hidden) showPart('start');
   source?.notebook.reset().catch((error) => {
     console.error(error);
     notes?.fail();
@@ -848,14 +853,21 @@ onCloseAsked(() => {
   })().catch(console.error);
 });
 drawIcons(document);
-$('formats').append(...['hwp', 'hwpx', 'pptx', 'pdf', 'docx', 'jpg'].map((kind) => fileIcon(`.${kind}`)));
+$('formats').append(...['hwp', 'hwpx', 'pptx', 'xlsx', 'pdf', 'docx', 'jpg'].map((kind) => fileIcon(`.${kind}`)));
 $('tool-cards').append(...toolCards(TOOLS, (tool) => openTools(tool)), ...toolCards([{ tool: 'rename', name: '이름 바꾸기', what: '사진과 문서의 이름을 한꺼번에 바꿉니다' }], openRenamer));
 $('pdf-cards').append(...toolCards(PDF_TOOLS, (tool) => openPdfTools(tool)));
 drawIcons($('start'));
 applyListSize();
 void load();
+// 못 물었으면 다음에 다시 묻는다. 인터넷이 없는 PC 에서도 아무 말 없이 넘어간다.
+const updates = () => void markUpdate().catch(console.warn);
+updates();
+setInterval(updates, 60 * 60 * 1000);
 
+// 설정 창에서 바꾼 글자 크기
+window.addEventListener('storage', applyListSize);
 // 다른 창에서 문서를 열면 목록이 바뀐다.
 window.addEventListener('focus', () => {
+  updates();
   if (!$('start').hidden && !$('recent').contains(document.activeElement)) void showRecent($('recent'));
 });

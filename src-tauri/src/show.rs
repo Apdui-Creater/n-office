@@ -64,10 +64,6 @@ pub fn main_label<'a>(app: &AppHandle, label: &'a str) -> Option<&'a str> {
     app.state::<Shows>().0.lock().unwrap().contains_key(main).then_some(main)
 }
 
-pub fn is_audience(label: &str) -> bool {
-    label.starts_with(AUDIENCE)
-}
-
 /// 문서 창이 닫히면 청중 화면도 닫는다.
 pub fn forget(app: &AppHandle, label: &str) {
     if app.state::<Shows>().0.lock().unwrap().remove(label).is_some() {

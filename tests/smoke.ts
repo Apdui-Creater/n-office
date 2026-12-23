@@ -709,12 +709,45 @@ try {
   await until('창 닫힘', async () => ((await targets()).some((t) => t.title.startsWith('elements.pptx')) ? undefined : true));
   check(true, '발표 중에 닫으려 하면 먼저 묻고, 답하면 닫힘');
 
+  // 도움말, 정보, 설정은 따로 뜨는 창이다.
   await evaluate(start, `document.getElementById('help').click()`);
-  await until('도움말', async () => (await evaluate<boolean>(start, `!!document.querySelector('.help')`)) || undefined);
-  await shoot(start, 'help');
-  await press(start, '오픈소스 고지 보기');
-  await until('오픈소스 고지', async () => (await evaluate<boolean>(start, `document.querySelector('.help pre').textContent.includes('MPL-2.0')`)) || undefined);
-  check(true, '도움말과 오픈소스 고지');
+  const help = await windowOf('N-Vkit 도움말');
+  await shoot(help, 'help');
+  check((await evaluate<string>(help, `document.querySelector('.extensions').textContent`)) === 'HWPHWPX', '지원하는 확장자 목록');
+  await evaluate(start, `document.getElementById('help').click()`);
+  await sleep(1000);
+  check((await targets()).filter(({ title }) => title === 'N-Vkit 도움말').length === 1, '도움말을 또 눌러도 창은 하나');
+  askToClose('N-Vkit 도움말');
+  await until('도움말 창 닫힘', async () => ((await targets()).some(({ title }) => title === 'N-Vkit 도움말') ? undefined : true));
+  await evaluate(start, `document.getElementById('about').click()`);
+  const about = await windowOf('N-Vkit 정보');
+  await press(about, '오픈소스 고지 보기');
+  await until('오픈소스 고지', async () => (await evaluate<boolean>(about, `document.querySelector('.about pre').textContent.includes('MPL-2.0')`)) || undefined);
+  await press(about, '오픈소스 고지 보기');
+  // 저장소가 비공개인 동안에는 정식판이 없다고, 공개한 뒤에는 있다고 나온다. 묻지 못하면 실패이다.
+  const said = await until('새 버전 확인', async () => {
+    const text = await evaluate<string>(about, `document.querySelector('.update').textContent`);
+    return text.includes('확인하는 중') ? undefined : text;
+  });
+  check(!said.includes('확인하지 못했습니다'), `새 버전 확인: ${said}`);
+  await shoot(about, 'about');
+  check(await evaluate<boolean>(start, `!document.getElementById('about').classList.contains('newer')`), '새 정식판이 없으면 점도 없음');
+  await evaluate(
+    start,
+    `(() => {
+       const real = window.fetch;
+       window.fetch = async (url, options) => {
+         const reply = await real(url, options);
+         return String(url).endsWith('/latest_version') ? new Response(JSON.stringify({ version: '9.0.0', newer: true }), { status: 200, headers: reply.headers }) : reply;
+       };
+       window.dispatchEvent(new Event('focus'));
+     })()`,
+  );
+  await until('새 버전 점', async () => (await evaluate<boolean>(start, `document.getElementById('about').classList.contains('newer')`)) || undefined);
+  await shoot(start, 'update-dot');
+  check(true, '새 정식판이 나오면 정보 단추에 점');
+  await evaluate(about, `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))`).catch(() => {});
+  await until('정보 창 닫힘', async () => ((await targets()).some(({ title }) => title === 'N-Vkit 정보') ? undefined : true));
 
   // 창을 닫으면 크기와 자리를 남기고, 다음 창을 같은 크기로 연다.
   const size = await evaluate<string>(opened, '[innerWidth, innerHeight].join()');
@@ -729,21 +762,27 @@ try {
   const doomed = await windowOf('elements.pptx ');
   await until('문서 열기', async () => (await evaluate<boolean>(doomed, `document.body.dataset.state === 'complete' && !document.querySelector('#notes textarea').disabled`)) || undefined);
   await evaluate(doomed, `document.getElementById('settings').click()`);
-  await until('환경 설정', async () => (await evaluate<boolean>(doomed, `!!document.querySelector('.settings .buttons')`)) || undefined);
-  await shoot(doomed, 'settings');
+  const settings = await windowOf('N-Vkit 설정');
+  await until('환경 설정', async () => (await evaluate<boolean>(settings, `!!document.querySelector('.settings .buttons')`)) || undefined);
+  await shoot(settings, 'settings');
   await evaluate(
     doomed,
     `(async () => {
        const area = document.querySelector('#notes textarea');
        area.value = '지울 노트';
        area.dispatchEvent(new Event('input'));
-       await new Promise((done) => setTimeout(done, 495)); // 500ms 뒤의 자동 저장과 겹치게 한다
+     })()`,
+  );
+  await evaluate(
+    settings,
+    `(async () => {
+       await new Promise((done) => setTimeout(done, 480)); // 500ms 뒤의 자동 저장과 겹치게 한다
        const press = (label) => [...document.querySelectorAll('button')].findLast((b) => b.textContent === label).click();
        press('노트까지 모든 기록 지우기');
        press('모두 지우기');
      })()`,
   );
-  await until('지웠다는 안내', async () => (await evaluate<string>(doomed, `document.querySelector('.settings [role=status]').textContent`)) === '기록을 모두 지웠습니다.' || undefined);
+  await until('지웠다는 안내', async () => (await evaluate<string>(settings, `document.querySelector('.settings [role=status]').textContent`)) === '기록을 모두 지웠습니다.' || undefined);
   await sleep(2000);
   app.kill();
   await until('프로그램 종료', async () => ((await targets()).length ? undefined : true));

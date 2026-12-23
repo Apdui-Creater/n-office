@@ -1,6 +1,5 @@
-import { version } from '../package.json';
-import { button, element } from './dom.ts';
-import { dataFolder } from './platform.ts';
+import { element } from './dom.ts';
+import { FORMATS, UNSUPPORTED } from './formats.ts';
 
 const KEYS: [group: string, keys: [key: string, what: string][]][] = [
   [
@@ -56,48 +55,23 @@ const KEYS: [group: string, keys: [key: string, what: string][]][] = [
   ],
 ];
 
-const FORMATS: [name: string, limits: string][] = [
-  ['한글 HWP, HWPX', '드물게 글이 겹치거나 빠질 수 있으며, 그런 페이지는 위쪽 줄에 알려 줍니다. Word로 바꾸면 메모, 차트, 글맵시처럼 옮기지 못한 것을 파일 옆에 적어 줍니다.'],
-  ['한쇼 SHOW', '일부만 열립니다. 열리지 않으면 한쇼에서 PPTX나 PDF로 저장해 열어 주세요.'],
-  ['PowerPoint PPTX', '애니메이션과 동영상은 움직이지 않습니다. 예전 PPT 파일은 열 수 없습니다.'],
-  ['PDF', '그림으로 스캔한 문서는 PDF 도구의 [글자 인식]으로 새 파일을 만들면 글을 찾고 복사할 수 있습니다. 한글, Word, PPT도 PDF로 바꿔 저장할 수 있습니다. PDF를 Word로 바꾸면 문단과 표를 짐작해 다시 짜므로 원본과 견주어 보세요. 편집을 막아 둔 문서는 다루지 않습니다.'],
-  ['사진', 'JPG, PNG, GIF, WebP, BMP, SVG, AVIF, TIFF. 아이폰의 HEIC 사진은 아직 열 수 없습니다.'],
-  ['Word DOCX', '페이지 나눔이 Word와 조금 다를 수 있습니다. 예전 DOC 파일은 열 수 없습니다.'],
-];
-
-/** 단축키, 지원 형식, 저장 위치, 오픈소스 고지 */
-export async function showHelp(): Promise<void> {
-  const folder = await dataFolder().catch((error) => (console.error(error), '알 수 없음'));
-  const licenses = element('pre', { hidden: true, tabIndex: 0 });
-  const more = button('오픈소스 고지 보기', async () => {
-    licenses.hidden = !licenses.hidden;
-    more.ariaExpanded = String(!licenses.hidden);
-    licenses.textContent ||= await fetch('/licenses.txt')
-      .then((reply) => (reply.ok ? reply.text() : Promise.reject(reply.status)))
-      .catch((error) => (console.error(error), '고지문을 읽지 못했습니다.'));
-  });
-  const dialog = element(
-    'dialog',
-    { className: 'help', ariaLabel: '도움말' },
-    element('h2', {}, `N-Vkit ${version}`),
+/** 열 수 있는 확장자와 단축키 */
+export function drawHelp(host: HTMLElement): void {
+  host.replaceChildren(
+    element('h1', {}, '도움말'),
+    element('h2', {}, '열 수 있는 확장자'),
+    element(
+      'dl',
+      {},
+      ...FORMATS.flatMap(({ name, extensions, limits }) => [
+        element('dt', {}, name),
+        element('dd', {}, element('span', { className: 'extensions' }, ...extensions.map((it) => element('span', {}, it.toUpperCase()))), element('p', {}, limits)),
+      ]),
+    ),
+    element('p', {}, UNSUPPORTED),
     ...KEYS.flatMap(([group, keys]) => [
-      element('h3', {}, `${group} 단축키`),
+      element('h2', {}, `${group} 단축키`),
       element('dl', {}, ...keys.flatMap(([key, what]) => [element('dt', {}, key), element('dd', {}, what)])),
     ]),
-    element('h3', {}, '열 수 있는 형식'),
-    element('dl', {}, ...FORMATS.flatMap(([name, limits]) => [element('dt', {}, name), element('dd', {}, limits)])),
-    element('p', {}, '보안 프로그램으로 잠긴 회사 문서는 열지 않습니다.'),
-    element('h3', {}, '저장 위치'),
-    element('p', {}, '최근 문서, 발표노트, 색인은 이 PC의 아래 폴더에만 저장하고 밖으로 보내지 않습니다.'),
-    element('p', { className: 'path' }, folder),
-    element('h3', {}, '오픈소스'),
-    element('p', {}, '여러 오픈소스를 써서 만들었습니다.'),
-    more,
-    licenses,
-    element('div', { className: 'buttons' }, button('닫기', () => dialog.remove())),
   );
-  dialog.oncancel = () => dialog.remove();
-  document.body.append(dialog);
-  dialog.showModal();
-  dialog.scrollTop = 0;
 }
