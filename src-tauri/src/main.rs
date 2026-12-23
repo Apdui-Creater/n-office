@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod assoc;
 mod bounds;
 mod bundles;
 mod images;
@@ -315,6 +316,9 @@ async fn pick_files(app: AppHandle, window: WebviewWindow, present: bool) {
 }
 
 fn main() {
+    if assoc::asked_by_installer() {
+        return;
+    }
     tauri::Builder::default()
         // 두 번째로 실행하면 파일만 먼저 켜진 프로그램에 넘기고 끝난다.
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
@@ -395,6 +399,7 @@ fn main() {
             images::undo_rename,
             images::retry_follow,
             panels::open_panel,
+            assoc::default_types,
             update::latest_version,
             update::open_outside,
             print::print_page,
@@ -451,6 +456,7 @@ fn main() {
             app.manage(Index::open(folder.join("index.db"), library::turned_off_by_policy())?);
             app.manage(library::Jumps::default());
             app.manage(Notes::new(folder.join("notes")));
+            assoc::refresh();
             let cwd = std::env::current_dir().unwrap_or_default();
             let paths = files_in(std::env::args(), &cwd);
             if paths.is_empty() {

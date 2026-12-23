@@ -19,6 +19,8 @@ export interface Prefs {
   presenter: boolean;
   /** 끝내기 전에 묻는다. */
   askBeforeEnd: boolean;
+  /** 기본 앱을 다시 고르면 아이콘이 바뀐다고 홈에서 알린다. */
+  iconNotice: boolean;
 }
 
 const KEY = 'prefs';
@@ -33,6 +35,7 @@ const DEFAULTS: Prefs = {
   showFit: 'page',
   presenter: true,
   askBeforeEnd: false,
+  iconNotice: true,
 };
 
 export function prefs(): Prefs {

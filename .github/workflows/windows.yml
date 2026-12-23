@@ -62,6 +62,34 @@ jobs:
           Remove-Item $kept
           $size = (Get-ChildItem "$env:LOCALAPPDATA/N-Vkit" -Recurse | Measure-Object Length -Sum).Sum
           "설치 파일 {0:N1}MB, 설치 후 {1:N1}MB" -f ($setup.Length / 1MB), ($size / 1MB)
+      - name: 파일 형식 등록
+        shell: pwsh
+        run: |
+          # 기본 앱으로 골랐을 때 Windows 가 쓸 아이콘이 형식마다 있어야 한다.
+          $classes = 'HKCU:/Software/Classes'
+          $types = (Get-Item 'HKCU:/Software/N-Vkit/Capabilities/FileAssociations').Property
+          if ($types.Count -ne 19) { throw "등록한 형식이 $($types.Count)개" }
+          foreach ($type in $types) {
+            $id = "NVkit$type"
+            $icon = (Get-Item "$classes/$id/DefaultIcon").GetValue('')
+            $command = (Get-Item "$classes/$id/shell/open/command").GetValue('')
+            "$type | $((Get-Item "$classes/$id").GetValue('')) | $icon"
+            if (-not (Test-Path -LiteralPath ($icon -replace ',-?\d+$'))) { throw "$type 아이콘이 없음" }
+            if ($icon -match 'n-vkit\.exe') { throw "$type 이 프로그램 아이콘으로 보임" }
+            if ($command -ne "`"$env:LOCALAPPDATA\N-Vkit\n-vkit.exe`" `"%1`"") { throw "$type 여는 명령이 다름: $command" }
+            if ((Get-Item "$classes/$type/OpenWithProgids").Property -notcontains $id) { throw "$type 연결 프로그램 목록에 없음" }
+          }
+          # 기본 앱이 정해지지 않은 HWP 를 이 이름으로 이어 보고, 탐색기가 실제로 고르는 아이콘을 묻는다.
+          Set-Item "$classes/.hwp" 'NVkit.hwp'
+          Add-Type -Namespace Shell -Name Assoc -MemberDefinition '[DllImport("shlwapi.dll", CharSet=CharSet.Unicode)] public static extern int AssocQueryStringW(int flags, int what, string type, string verb, System.Text.StringBuilder text, ref int size);'
+          foreach ($what in 2, 15) {
+            $size = 1024; $text = [Text.StringBuilder]::new($size)
+            $result = [Shell.Assoc]::AssocQueryStringW(0, $what, '.hwp', $null, $text, [ref]$size)
+            "HWP $what → $result $text"
+            if ($what -eq 15 -and $text.ToString() -notmatch 'file-icons\\hwp\.ico') { throw 'HWP 아이콘이 다름' }
+            if ($what -eq 2 -and $text.ToString() -notmatch 'n-vkit\.exe') { throw 'HWP 를 여는 프로그램이 다름' }
+          }
+          Clear-Item "$classes/.hwp"
       - name: 문서 열기
         shell: pwsh
         run: |
@@ -87,6 +115,8 @@ jobs:
           Start-Process "$env:LOCALAPPDATA/N-Vkit/uninstall.exe" -ArgumentList '/S' -Wait
           Start-Sleep 5
           if (Test-Path "$env:LOCALAPPDATA/N-Vkit/n-vkit.exe") { throw '제거 뒤에도 프로그램이 남아 있음' }
+          $left = Get-ChildItem 'HKCU:/Software/Classes' | Where-Object { $_.PSChildName -like 'NVkit.*' }
+          if ($left -or (Test-Path 'HKCU:/Software/N-Vkit') -or (Get-Item 'HKCU:/Software/RegisteredApplications').Property -contains 'N-Vkit') { throw '제거 뒤에도 파일 형식 등록이 남아 있음' }
           if (Compare-Object $before @(Get-Records)) { throw '지우겠다고 고르지 않았는데 제거한 뒤 기록이 달라짐' }
       - uses: actions/upload-artifact@v4
         if: always()

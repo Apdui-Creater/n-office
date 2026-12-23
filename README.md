@@ -30,7 +30,8 @@ PDF에 형광펜, 글, 메모, 도장 그림을 얹고, 양식을 채우고, 보
 - `src/images/photo.ts` 사진 한 장을 보여 주는 화면. 넘겨 보기와 저장은 `src-tauri/src/images.rs` 가 합니다.
 - `src/images/tools.ts` 사진 도구 화면. 처리는 `edit.worker.ts` 가 화면과 따로 하고, 크기와 자리 계산은 `edit.ts` 에 있습니다.
 - `src/ai/` 배경과 얼굴을 찾고 사진을 늘립니다. `helper.ts` 가 일을 나눠 맡기고, `ai.worker.ts` 가 `public/ai/` 의 모델을 돌리고, 모델에 넣고 꺼내는 셈은 `photo.ts` 에 있습니다. 글자 인식도 여기의 `pool.ts` 와 `ort.ts` 를 씁니다.
-- `src/compare/comparer.ts` 두 문서 비교 화면. `clauses.ts` 가 글을 조문이나 문단으로 나누고, `diff.ts` 가 짝을 찾아 바뀐 자리를 셈하고, `pages.ts` 가 원본 페이지에 칠해 보여 줍니다.
+- `src-tauri/src/assoc.rs` 파일 형식마다 제 아이콘이 보이게 Windows 에 등록합니다. 설치할 때 `--register`, 제거할 때 `--unregister` 로 부릅니다. 직접 그린 아이콘은 `src-tauri/file-icons`, 안내 화면은 `src/default-apps.ts` 에 있습니다.
+- `src/compare/comparer.ts` 두 문서 비교 화면. `clauses.ts` 가 글을 조문이나 문단으로 나누고, `diff.ts` 가 짝을 찾아 바뀐 자리를 셈하고, `pages.ts` 가 원본 페이지에 칠해 보여 줍니다. 마크업 버전은 `markup.ts` 가 두 문서를 Word 로 맞추고 `redline.ts` 가 변경 내용 추적으로 적습니다(XML 은 `tree.ts` 가 읽고 씁니다).
 - `src/pdf/organizer.ts` PDF 도구 화면. `grid.ts` 가 끌어서 순서를 바꾸는 판, `thumbs.ts` 가 보이는 페이지만 그리는 그림, `order.ts` 가 나눌 범위 계산입니다.
 - `src/pdf/assemble.ts` 고른 페이지만 새 PDF 로 옮깁니다. 뺀 페이지는 링크나 양식을 거쳐서도 새 파일에 들어가지 않습니다. 화면과 따로 `assemble.worker.ts` 에서 돕니다.
 - `src/pdf/easel.ts` 페이지를 크게 펼쳐 표시를 얹고 양식을 채우는 판. 문서에서 칸과 글줄의 자리는 `sheet.ts` 가 찾고, 새 PDF 에는 `marks.ts` 와 `answers.ts` 가 넣습니다. 글꼴은 `letters.ts` 가 쓴 글자만 담습니다. 가린 페이지는 `assemble.ts` 가 원래 페이지 대신 그림만 넣습니다.

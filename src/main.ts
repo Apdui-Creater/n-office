@@ -3,6 +3,7 @@ import { JoinedEngine, openMember, type Member } from './bundle/joined.ts';
 import { JoinedNotes } from './bundle/notes.ts';
 import { Comparer } from './compare/comparer.ts';
 import { Content } from './content.ts';
+import { drawDefaultsNotice } from './default-apps.ts';
 import { ask, askSecret, dialogOpen } from './dialog.ts';
 import { button, element, toolCards } from './dom.ts';
 import { detectFormat, detectImage, type ImageKind } from './detect.ts';
@@ -931,6 +932,12 @@ void load();
 const updates = () => void markUpdate().catch(console.warn);
 updates();
 setInterval(updates, 60 * 60 * 1000);
+if (home) {
+  // Windows 설정에서 기본 앱을 고르고 돌아오면 안내가 사라진다.
+  const notice = () => void drawDefaultsNotice($('defaults-notice')).catch(console.warn);
+  notice();
+  window.addEventListener('focus', notice);
+}
 
 // 설정 창에서 바꾼 글자 크기
 window.addEventListener('storage', applyListSize);

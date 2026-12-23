@@ -1,3 +1,4 @@
+import { defaultsPart } from './default-apps.ts';
 import { ask } from './dialog.ts';
 import { button, element } from './dom.ts';
 import { removeDrafts } from './notebook.ts';
@@ -11,6 +12,7 @@ type Choices<T> = [value: T, label: string][];
 /** 고르면 바로 저장하는 설정. 열려 있는 문서 창은 저장한 것이 바뀌면 스스로 따라온다. */
 export async function drawSettings(host: HTMLElement): Promise<void> {
   const index = await indexStatus().catch((error) => (console.error(error), null));
+  const defaults = await defaultsPart();
   const now = prefs();
 
   function choice<K extends keyof Prefs>(label: string, key: K, choices: Choices<Prefs[K]>, changed?: () => void): HTMLElement {
@@ -62,6 +64,7 @@ export async function drawSettings(host: HTMLElement): Promise<void> {
     ]),
     toggle('모니터가 두 대면 발표자 화면 함께 쓰기', now.presenter, (presenter) => savePrefs({ presenter })),
     toggle('끝내기 전에 묻기', now.askBeforeEnd, (askBeforeEnd) => savePrefs({ askBeforeEnd })),
+    ...defaults,
     element('h2', {}, '기록'),
     toggle('최근 문서와 보던 자리 기억하기', now.keepRecent, (keepRecent) => savePrefs({ keepRecent })),
     toggle(

@@ -482,7 +482,7 @@ async function bundle(start: Target, folder: string): Promise<void> {
 }
 
 /** 파일을 고르는 창은 자동으로 누를 수 없어, 저장해 둔 묶음의 파일을 비교 화면에 넘긴다. */
-async function versus(start: Target): Promise<void> {
+async function versus(start: Target, folder: string): Promise<void> {
   await evaluate(start, `document.getElementById('compare-big').click()`);
   await sleep(500);
   await evaluate(
@@ -504,6 +504,21 @@ async function versus(start: Target): Promise<void> {
   await press(start, '대비표 복사');
   await until('대비표 복사', async () => (await evaluate<string>(start, `document.querySelector('#versus .tool-result').textContent`)).includes('복사했습니다') || undefined);
   check(true, '대비표를 복사함');
+  const rules = ['rule-before.docx', 'rule-after.docx'].map((name) => join(folder, name));
+  const originals = rules.map((path) => readFileSync(path));
+  for (const kind of ['docx', 'pdf']) {
+    const had = readdirSync(folder);
+    await press(start, kind === 'docx' ? 'Word로 저장' : 'PDF로 저장');
+    const said = await until(`마크업 ${kind}`, async () => /\S+\.(docx|pdf)로 저장했습니다\.[^.]*/.exec(await evaluate<string>(start, `document.getElementById('versus').textContent`))?.[0].includes(`.${kind}로`) || undefined);
+    const made = readdirSync(folder).filter((name) => !had.includes(name));
+    check(said && made.length === 1 && made[0].endsWith(`.${kind}`), '마크업 버전 저장', made);
+    if (kind === 'docx') {
+      const body = await (await JSZip.loadAsync(readFileSync(join(folder, made[0])))).file('word/document.xml')!.async('string');
+      check(body.includes('<w:ins ') && body.includes('<w:del '), 'Word 마크업에 변경 내용이 적힘');
+    }
+  }
+  await shoot(start, 'versus-markup');
+  check(rules.every((path, i) => readFileSync(path).equals(originals[i])), '비교한 원본은 그대로임');
   await evaluate(start, `document.querySelector('#versus .tool-back').click()`);
   await until('시작 화면', async () => (await evaluate<boolean>(start, `!document.getElementById('start').hidden`)) || undefined);
 }
@@ -896,7 +911,7 @@ try {
   await readScan();
   await hwpTools();
   await bundle(empty, bundled);
-  await versus(empty);
+  await versus(empty, bundled);
   // 덮어 설치와 제거 시험에 쓸 노트를 남긴다.
   await evaluate(
     reopened,

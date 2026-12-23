@@ -10,4 +10,12 @@
       RMDir "$R0"
     ${EndIf}
   ${EndIf}
+  ; 기본 앱으로 골라도 파일이 형식마다 제 아이콘으로 보이게 등록한다.
+  ExecWait '"$INSTDIR\n-vkit.exe" --register'
+!macroend
+
+!macro NSIS_HOOK_PREUNINSTALL
+  ${If} $UpdateMode <> 1
+    ExecWait '"$INSTDIR\n-vkit.exe" --unregister'
+  ${EndIf}
 !macroend

@@ -60,6 +60,7 @@ pub fn open_outside(app: AppHandle, what: &str) -> Result<(), String> {
         "download" => format!("https://{HOST}{LATEST}"),
         "report" => mail(&format!("N-Vkit {version} 오류 제보"), &format!("어떤 파일에서 생겼나요? (확장자):\r\n무엇을 하다가 생겼나요?:\r\n어떻게 보였나요?:\r\n\r\n쓰는 버전: N-Vkit {version}\r\n")),
         "suggest" => mail(&format!("N-Vkit {version} 개선 제안"), ""),
+        "defaults" => "ms-settings:defaultapps?registeredAppUser=N-Vkit".into(),
         _ => return Err("모르는 곳".into()),
     };
     open(&address)
