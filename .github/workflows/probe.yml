@@ -39,7 +39,8 @@ jobs:
           }
           function Click($names) {
             $root = [Windows.Automation.AutomationElement]::RootElement
-            foreach ($e in $root.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) {
+            $all = foreach ($w in $root.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)) { if ("$($w.Current.Name) $($w.Current.ClassName)" -match 'Open|open|app|Shell_Dialog|select') { $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) } }
+            foreach ($e in $all) {
               if ($names -contains $e.Current.Name -and $e.Current.ControlType.ProgrammaticName -match 'Button|ListItem') {
                 $p = $null
                 foreach ($pat in [Windows.Automation.SelectionItemPattern]::Pattern, [Windows.Automation.InvokePattern]::Pattern) {
@@ -50,12 +51,12 @@ jobs:
             "NOT FOUND $names"
           }
           foreach ($x in 'pdf', 'hwp', 'txt') { Set-Content "$PWD/sample.$x" 'x'; Choice ".$x" }
-          foreach ($way in 'openas', 'rundll', 'openwith') {
+          foreach ($way in 'rundll', 'openas', 'openwith') {
             foreach ($x in 'pdf', 'hwp') {
               $f = "$PWD\sample.$x"
               "=== $way $x"
               switch ($way) {
-                openas { (New-Object -ComObject Shell.Application).ShellExecute($f, '', '', 'openas') }
+                openas { Start-Process pwsh "-NoProfile -Command (New-Object -ComObject Shell.Application).ShellExecute('$f', '', '', 'openas'); Start-Sleep 40" }
                 rundll { Start-Process rundll32 "shell32.dll,OpenAs_RunDLL $f" }
                 openwith { Start-Process OpenWith.exe "`"$f`"" }
               }
