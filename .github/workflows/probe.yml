@@ -9,6 +9,7 @@ jobs:
     permissions: { contents: read }
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v4
       - shell: pwsh
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
@@ -55,22 +56,15 @@ jobs:
           function Tap($x, $y) { [W.M]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 300; [W.M]::mouse_event(2,0,0,0,[UIntPtr]::Zero); [W.M]::mouse_event(4,0,0,0,[UIntPtr]::Zero); Start-Sleep 2 }
           Add-Type -Namespace S -Name P -MemberDefinition '[DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern bool SHObjectProperties(IntPtr h, uint t, string n, string p);'
           Copy-Item tests/fixtures/elements.pdf sample.pdf -Force; Copy-Item 'tests/fixtures/photos/10 *.png' sample.png -Force
-          foreach ($x in 'pdf', 'png') {
-            $f = "$PWD\sample.$x"
-            "=== $x"; Choice ".$x"
-            Start-Process $f; Start-Sleep 8; Shot "$x-open"
-            Get-Process OpenWith, n-vkit, msedge, mspaint -EA Ignore | Select-Object -Expand ProcessName | Sort-Object -Unique
-            Get-Process OpenWith, n-vkit, msedge, mspaint -EA Ignore | Stop-Process -Force; Start-Sleep 2
-            Start-Process explorer.exe "`"$f`""; Start-Sleep 8; Shot "$x-explorer"
-            Get-Process OpenWith, n-vkit, msedge, mspaint -EA Ignore | Stop-Process -Force; Start-Sleep 2
+          function Toasts { $k = Get-Item HKCU:/Software/Microsoft/Windows/CurrentVersion/ApplicationAssociationToasts -EA Ignore; "toasts: $(($k.Property | Where-Object { $_ -match 'NVkit|pdf|png|\.hwp' }) -join ' ')" }
+          function Stop-All { Get-Process OpenWith, n-vkit, msedge, mspaint -EA Ignore | Stop-Process -Force; Start-Sleep 2 }
+          Toasts
+          foreach ($step in @('pdf-a', 353, 297, 411, 666), @('pdf-b', 0, 0, 0, 0), @('png-a', 353, 201, 614, 666), @('png-b', 353, 297, 411, 666), @('png-c', 0, 0, 0, 0)) {
+            $x = $step[0].Substring(0, 3); $f = "$PWD\sample.$x"
+            "=== $($step[0])"; Start-Process $f; Start-Sleep 7
+            "running: $((Get-Process OpenWith, n-vkit, msedge, mspaint -EA Ignore | Select-Object -Expand ProcessName | Sort-Object -Unique) -join ' ')"
+            Shot "$($step[0])-1"
+            if ($step[1]) { Tap $step[1] $step[2]; Shot "$($step[0])-2"; Tap $step[3] $step[4]; Start-Sleep 4; Shot "$($step[0])-3" }
+            "running: $((Get-Process OpenWith, n-vkit, msedge, mspaint -EA Ignore | Select-Object -Expand ProcessName | Sort-Object -Unique) -join ' ')"
+            Choice ".$x"; Toasts; Stop-All
           }
-          [S.P]::SHObjectProperties([IntPtr]::Zero, 2, "$PWD\sample.pdf", $null); Start-Sleep 4; Shot props
-          $root = [Windows.Automation.AutomationElement]::RootElement
-          foreach ($w in $root.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)) { if ($w.Current.Name -like 'sample*') { foreach ($e in $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) { if ($e.Current.Name -match 'Change') { $r = $e.Current.BoundingRectangle; "change at $r"; Tap ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2)) } } } }
-          Start-Sleep 4; Shot props-change
-          Tap 353 297; Shot props-pick
-          Get-Process OpenWith -EA Ignore | Stop-Process -Force
-          Start-Process 'ms-settings:defaultapps?registeredAppUser=N-Vkit'; Start-Sleep 10
-          foreach ($w in $root.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)) { if ($w.Current.Name -eq 'Settings') { foreach ($e in $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) { if ($e.Current.Name -match '^\.pdf, ' -and $e.Current.ControlType.ProgrammaticName -match 'Button') { $p = $null; if ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); 'invoked' } } } } }
-          Start-Sleep 4; Shot settings-pdf; Tap 353 297; Shot settings-pick
-          Choice '.pdf'
