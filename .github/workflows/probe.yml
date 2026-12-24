@@ -12,6 +12,7 @@ jobs:
       - shell: pwsh
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
+          $ErrorActionPreference = 'Continue'
           gh release download v0.23.0-build.80 -R $env:GITHUB_REPOSITORY --pattern '*-setup.exe' --dir s
           Start-Process (Get-Item s/*-setup.exe) -ArgumentList '/S' -Wait
           & "$env:LOCALAPPDATA/N-Vkit/n-vkit.exe" --defaults pdf hwp docx | Out-Host
@@ -54,7 +55,7 @@ jobs:
               $f = "$PWD\sample.$x"
               "=== $way $x"
               switch ($way) {
-                openas { Start-Process $f -Verb openas }
+                openas { (New-Object -ComObject Shell.Application).ShellExecute($f, '', '', 'openas') }
                 rundll { Start-Process rundll32 "shell32.dll,OpenAs_RunDLL $f" }
                 openwith { Start-Process OpenWith.exe "`"$f`"" }
               }
