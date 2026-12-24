@@ -12,7 +12,8 @@
 Var KindsBefore ; 전에 고른 종류 "pdf hwp show", 처음이면 빈칸
 Var KindsPicked ; 이번에 고른 종류의 비트
 Var KindsText
-Var KindsBlocked ; 다른 기본 앱이 정해져 있어 Windows 가 한 번 더 묻는 종류의 비트
+Var KindsBlocked ; 다른 기본 앱이 정해져 있어 프로그램이 바꾸지 못하는 종류의 비트
+Var KindsTold ; 그 가운데 Windows 가 다시 묻지 않아 Windows 설정에서 바꿔야 하는 종류의 비트
 
 !macro KIND_KEPT BIT KIND EXT NAME LABEL TOP
   ReadRegStr $R1 HKCU "Software\Classes\.${EXT}" ""
@@ -59,7 +60,10 @@ FunctionEnd
 !macro KIND_BOX BIT KIND EXT NAME LABEL TOP
   StrCpy $R2 "${LABEL}"
   IntOp $R1 $KindsBlocked & ${BIT}
-  ${If} $R1 <> 0
+  IntOp $R3 $KindsTold & ${BIT}
+  ${If} $R3 <> 0
+    StrCpy $R2 "$R2 - Windows 설정에서 바꿔야 함"
+  ${ElseIf} $R1 <> 0
     StrCpy $R2 "$R2 - Windows가 한 번 더 물음"
   ${EndIf}
   ${NSD_CreateCheckbox} 8u ${TOP} 90% 11u "$R2"
@@ -85,6 +89,18 @@ FunctionEnd
       StrCpy $KindsText "$KindsText, "
     ${EndIf}
     StrCpy $KindsText "$KindsText${NAME}"
+  ${EndIf}
+!macroend
+
+; 고른 것을 적용하고, 아직 고른 대로 되지 않은 종류의 비트를 $R0 에 담는다.
+!macro KINDS_APPLY
+  ClearErrors
+  ExecWait '"$INSTDIR\n-vkit.exe" --defaults $KindsText' $R0
+  ${If} ${Errors}
+  ${OrIf} $R0 > 127
+  ${OrIf} $R0 < 0
+    MessageBox MB_OK|MB_ICONEXCLAMATION "기본 앱을 정하지 못했습니다. 설치는 끝났으니, N-Vkit의 설정에서 다시 해 주세요."
+    Return
   ${EndIf}
 !macroend
 
@@ -114,6 +130,13 @@ FunctionEnd
     ${OrIf} $KindsBlocked < 0
       StrCpy $KindsBlocked 0
     ${EndIf}
+    ClearErrors
+    ExecWait '"$INSTDIR\n-vkit.exe" --told' $KindsTold
+    ${If} ${Errors}
+    ${OrIf} $KindsTold > 127
+    ${OrIf} $KindsTold < 0
+      StrCpy $KindsTold 0
+    ${EndIf}
     !insertmacro MUI_HEADER_TEXT "기본 앱으로 쓸 파일 고르기" "두 번 눌렀을 때 N-Vkit로 열 파일 종류를 골라 주세요."
     nsDialogs::Create 1018
     Pop $R0
@@ -122,6 +145,8 @@ FunctionEnd
     ${EndIf}
     ${If} $KindsBlocked = 0
       StrCpy $R0 "고르지 않은 종류는 지금 쓰는 프로그램으로 계속 열리고, 파일 아이콘은 종류마다 그대로 보입니다. 나중에 N-Vkit의 설정에서도 바꿀 수 있습니다."
+    ${ElseIf} $KindsBlocked = $KindsTold
+      StrCpy $R0 "이미 다른 앱이 정해진 종류는 Windows 설정에서만 바꿀 수 있습니다. 골라 두면 [다음]을 누른 뒤 설정 화면을 열어 드립니다. 나머지는 바로 적용됩니다."
     ${Else}
       StrCpy $R0 "이미 다른 앱이 정해진 종류는 Windows가 본인이 맞는지 한 번 더 묻습니다. [다음]을 누른 뒤 창이 뜨면 N-Vkit를 고르고 [항상]을 눌러 주세요. 나머지는 바로 적용됩니다."
     ${EndIf}
@@ -138,22 +163,14 @@ FunctionEnd
     ${If} $KindsText == ""
       StrCpy $KindsText "-"
     ${EndIf}
-    ClearErrors
-    ExecWait '"$INSTDIR\n-vkit.exe" --defaults $KindsText' $R0
-    ${If} ${Errors}
-    ${OrIf} $R0 > 127
-    ${OrIf} $R0 < 0
-      MessageBox MB_OK|MB_ICONEXCLAMATION "기본 앱을 정하지 못했습니다. 설치는 끝났으니, N-Vkit의 설정에서 다시 해 주세요."
-      Return
-    ${EndIf}
+    !insertmacro KINDS_APPLY
     ; 막힌 종류는 다시 물어보지 않고 바로 Windows 의 "앱 선택" 창을 띄운다.
     ${If} $R0 <> 0
     ${AndIf} $KindsText != "-"
       ExecWait '"$INSTDIR\n-vkit.exe" --ask $KindsText'
-      ExecWait '"$INSTDIR\n-vkit.exe" --defaults $KindsText' $R0
+      !insertmacro KINDS_APPLY
     ${EndIf}
     ${If} $R0 <> 0
-    ${AndIf} $R0 < 128
       StrCpy $KindsText ""
       !insertmacro NVKIT_EACH_KIND KIND_NAME
       MessageBox MB_YESNO|MB_ICONINFORMATION "아직 고른 대로 되지 않은 파일이 있습니다.$\n$\n$KindsText$\n$\n이 파일의 기본 앱은 Windows 설정에서만 바꿀 수 있습니다. 설정 화면을 열면 목록에서 확장자를 누르고 원하는 앱을 골라 주세요.$\n$\n지금 열까요?" IDNO later

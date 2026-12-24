@@ -37,6 +37,7 @@ import {
   onJump,
   onTask,
   removeBundle,
+  setBenchKind,
   showHome,
   takeTask,
   viewBundle,
@@ -349,7 +350,11 @@ function openHwpTools(tool: HwpTool): void {
 // 한글 도구에 담아 둔 문서를 PDF 도구에 빌려주고, 닫으면 한글 도구로 돌아온다.
 hangul.onExit = (tool, lent, password) => {
   showPart('pdf-tools');
-  organizer.onClose = () => showPart('hwp-tools');
+  void setBenchKind('pdf').catch(console.error);
+  organizer.onClose = () => {
+    showPart('hwp-tools');
+    void setBenchKind('hwp').catch(console.error);
+  };
   void organizer.show(tool, { lent, password }).catch(console.error);
 };
 

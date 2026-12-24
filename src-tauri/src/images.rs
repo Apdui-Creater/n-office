@@ -346,6 +346,14 @@ pub fn close_bench(window: Webview, documents: State<Documents>, benches: State<
     writers.release(window.label(), documents.of(window.label()).as_deref());
 }
 
+/// 담아 둔 파일을 다른 도구에 빌려주는 동안에는 그 도구가 받는 형식을 받는다.
+#[tauri::command]
+pub fn set_bench_kind(window: Webview, benches: State<Benches>, kind: Kind) {
+    if let Some(bench) = benches.0.lock().unwrap().get_mut(window.label()) {
+        bench.kind = kind;
+    }
+}
+
 #[tauri::command]
 pub fn remove_image(window: Webview, benches: State<Benches>, id: usize) {
     benches.remove(window.label(), id);

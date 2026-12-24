@@ -78,6 +78,7 @@ function Install($name, $expected, $flip) {
       } elseif ($boxes.Count -and -not $script:seen) {
         if ($boxes.Count -ne 7) { throw "고를 종류가 $($boxes.Count)개" }
         $picked = @($boxes | Where-Object { [Win]::Checked($_) } | ForEach-Object { [Win]::Text($_).Split(' ')[0] }) -join ' '
+        $script:labels = ($boxes | ForEach-Object { [Win]::Text($_) }) -join ' / '
         "$name 미리 고른 것: $picked"
         [Win]::SetForegroundWindow($dialog) | Out-Null
         Start-Sleep 1
@@ -124,6 +125,7 @@ New-ItemProperty $told 'NVkit.pptx_.pptx' -Value 0 -PropertyType DWord -Force | 
 Install '1-first' 'PDF 한글 한쇼' @('PowerPoint')
 Assert-Defaults '첫 설치' @{ '.pdf' = 'NVkit.pdf'; '.hwp' = 'NVkit.hwp'; '.hwpx' = 'NVkit.hwpx'; '.show' = 'NVkit.show'; '.docx' = ''; '.xlsx' = ''; '.jpg' = '' }
 "물은 것: $asked"
+if ($labels -notmatch 'PDF \(\.pdf\) - Windows가 한 번 더 물음' -or $labels -notmatch 'PowerPoint \(\.pptx\) - Windows 설정에서') { throw "막힌 종류의 안내가 다름: $labels" }
 if ($asked -notmatch 'PowerPoint') { throw '이미 기본 앱이 있는 형식을 알리지 않음' }
 $pdf = (Get-ItemProperty "$choices/.pdf/UserChoice" -ErrorAction Ignore).ProgId
 "앱 선택 창 $chosen번, PDF 기본 앱 $pdf"

@@ -430,17 +430,28 @@ export class Organizer {
     this.pages = this.pages.filter((page) => page.entry !== entry);
     this.easel.marks = this.easel.marks.filter(({ on }) => !on.startsWith(`${entry.file.id}/`));
     this.past = [];
-    entry.row.remove();
+    if (this.lent?.includes(entry.file)) this.setAside(entry);
+    else entry.row.remove();
     this.draw();
     release(entry);
     this.forget(entry);
   }
 
-  /** 파일 순서를 바꾸면 페이지도 파일끼리 다시 모인다. */
+  /** 빌린 파일은 빌려준 화면에 그대로 있어 다시 추가할 수 없다. 빼도 줄을 남겨 두고 되돌릴 수 있게 한다. */
+  private setAside({ file, row, password }: Entry): void {
+    const back = button('다시 넣기', () => {
+      if (this.job) return;
+      row.remove();
+      this.add([file], password);
+    }, { className: 'link' });
+    row.replaceChildren(element('div', { className: 'tool-name', title: `${file.folder}\\${file.name}` }, element('b', {}, file.name), element('span', { className: 'recent-place' }, '이번에는 뺐습니다. ', back)));
+  }
+
   private forget({ file }: Entry): void {
     if (!this.lent?.includes(file)) void removeImage(file.id).catch(console.error);
   }
 
+  /** 파일 순서를 바꾸면 페이지도 파일끼리 다시 모인다. */
   private reorderFiles(opened: Entry[]): void {
     this.keep();
     this.entries = [...opened, ...this.entries.filter(({ count }) => !count)];

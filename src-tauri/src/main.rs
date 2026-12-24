@@ -393,6 +393,7 @@ fn main() {
             images::open_bench,
             images::close_bench,
             images::remove_image,
+            images::set_bench_kind,
             images::pick_images,
             images::read_image,
             images::choose_output,

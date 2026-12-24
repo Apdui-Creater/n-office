@@ -252,7 +252,7 @@ pub struct Index {
     running: Mutex<HashMap<i64, Running>>,
     database: Mutex<Connection>,
     /// 내용까지 읽어 보려 한 문서: 그때의 파일 상태와 결과
-    checked: Mutex<HashMap<i64, (Stamp, Seen)>>,
+    checked: Mutex<HashMap<i64, (Option<Stamp>, Seen)>>,
     /// 내용을 읽어 확인할 문서
     doubtful: Mutex<Vec<i64>>,
     checking: AtomicBool,
@@ -274,6 +274,20 @@ fn judge(document: &Document, now: Stamp, seen: Option<&Seen>) -> Source {
         _ if alike => Source::Same,
         _ => Source::Changed,
     }
+}
+
+/// 겉만 보고 확실히 말할 수 있는 답
+fn plainly(document: &Document, now: Stamp) -> Option<Source> {
+    if now == document.stamp && now.changed != 0 {
+        return Some(Source::Same);
+    }
+    (document.hash.is_empty() || now.size != document.stamp.size).then(|| judge(document, now, None))
+}
+
+/// 파일이 정말 지워지거나 옮겨졌는가. 서버가 꺼졌거나 드라이브를 뺀 것도 Windows 는 "없음"으로 답하므로, 드라이브나 공유 폴더의 맨 위가 열릴 때만 그렇다고 본다.
+fn is_gone(path: &Path) -> bool {
+    // 2: 파일이 없음, 3: 폴더가 없음
+    fs::metadata(path).is_err_and(|error| matches!(error.raw_os_error(), Some(2 | 3))) && path.ancestors().last().is_some_and(|root| fs::metadata(root).is_ok())
 }
 
 impl Index {
@@ -335,16 +349,15 @@ impl Index {
 
     /// 색인한 뒤에 파일이 바뀌었는지. 겉만 보고 가릴 수 없으면 우선 크기와 수정 시각으로 답하고, 내용을 읽을 줄에 세운다.
     fn source(&self, document: &Document) -> Source {
-        let Some(now) = Stamp::of(&document.path) else {
-            // 권한이 없거나 네트워크가 끊긴 것을 지워진 것으로 보지 않는다.
-            let gone = fs::metadata(&document.path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
-            return if gone { Source::Missing } else { Source::Unsure };
-        };
-        if now == document.stamp && now.changed != 0 {
-            return Source::Same;
-        }
-        if document.hash.is_empty() || now.size != document.stamp.size {
-            return judge(document, now, None);
+        let now = Stamp::of(&document.path);
+        match now {
+            Some(now) => {
+                if let Some(plain) = plainly(document, now) {
+                    return plain;
+                }
+            }
+            None if is_gone(&document.path) => return Source::Missing,
+            None => (),
         }
         let seen = self.seen(document.id, now);
         let read_again = match &seen {
@@ -355,11 +368,12 @@ impl Index {
         if read_again {
             self.doubt(document.id);
         }
-        judge(document, now, seen.as_ref())
+        // 권한이 없거나 네트워크가 끊긴 것을 지워진 것으로 보지 않는다.
+        now.map_or(Source::Unsure, |now| judge(document, now, seen.as_ref()))
     }
 
     /// 파일이 그 뒤로 그대로일 때만 읽어 둔 것을 쓴다.
-    fn seen(&self, id: i64, now: Stamp) -> Option<Seen> {
+    fn seen(&self, id: i64, now: Option<Stamp>) -> Option<Seen> {
         self.checked.lock().unwrap().get(&id).filter(|(stamp, _)| *stamp == now).map(|(_, seen)| seen.clone())
     }
 
@@ -372,7 +386,7 @@ impl Index {
 
     /// 읽지 못한 문서가 있고 아무도 기다리고 있지 않으면 맡아, 얼마나 기다릴지 답한다. 기다린 뒤 `doubt_failed` 를 불러야 한다.
     pub fn start_waiting(&self) -> Option<Duration> {
-        let waits = |(_, seen): &(Stamp, Seen)| match seen {
+        let waits = |(_, seen): &(Option<Stamp>, Seen)| match seen {
             Seen::Failed { at, tries } if *tries < MOST_TRIES => Some(self.retry.saturating_sub(at.elapsed())),
             _ => None,
         };
@@ -416,27 +430,40 @@ impl Index {
     }
 
     fn check_one(&self, id: i64) -> Result<bool> {
-        let Some(document) = self.documents(&format!("WHERE id = {id}"))?.pop() else { return Ok(false) };
-        let Some(now) = Stamp::of(&document.path) else { return Ok(false) };
-        let before = self.seen(id, now);
-        let seen = if is_online_only(&document.path) {
-            Seen::Away
-        } else {
-            hash_of(&document.path).map_or_else(
-                |_| {
-                    let tries = if let Some(Seen::Failed { tries, .. }) = before { tries + 1 } else { 1 };
-                    Seen::Failed { at: Instant::now(), tries }
-                },
-                Seen::Hash,
-            )
+        // 어디서 돌아가든 적어 둔 것을 지우거나 고친다. 다시 읽을 때가 지난 채로 남으면 쉬지 않고 되풀이한다.
+        let before = self.checked.lock().unwrap().get(&id).cloned();
+        let forget = || drop(self.checked.lock().unwrap().remove(&id));
+        let Some(document) = self.documents(&format!("WHERE id = {id}"))?.pop() else {
+            forget();
+            return Ok(false);
         };
-        // 읽는 사이에 바뀌었으면 다음에 다시 본다.
+        let now = Stamp::of(&document.path);
+        let (then, before) = before.map_or((now, None), |(then, seen)| (then, Some(seen)));
+        let failed = || Seen::Failed { at: Instant::now(), tries: if let Some(Seen::Failed { tries, .. }) = before { tries + 1 } else { 1 } };
+        let keep = |stamp: Option<Stamp>, seen: Seen| drop(self.checked.lock().unwrap().insert(id, (stamp, seen)));
+        let Some(now) = now else {
+            let gone = is_gone(&document.path);
+            if gone { forget() } else { keep(None, failed()) }
+            return Ok(gone);
+        };
+        // 화면에 보였을 답
+        let shown = match then {
+            None => Source::Unsure,
+            Some(then) => judge(&document, now, before.as_ref().filter(|_| then == now)),
+        };
+        if let Some(plain) = plainly(&document, now) {
+            forget();
+            return Ok(plain != shown);
+        }
+        let seen = if is_online_only(&document.path) { Seen::Away } else { hash_of(&document.path).map_or_else(|_| failed(), Seen::Hash) };
+        // 읽는 사이에 바뀌었으면 조금 뒤 다시 본다.
         if Stamp::of(&document.path) != Some(now) {
+            keep(None, failed());
             return Ok(false);
         }
-        let differs = judge(&document, now, before.as_ref()) != judge(&document, now, Some(&seen));
+        let differs = judge(&document, now, Some(&seen)) != shown;
         let same = matches!(&seen, Seen::Hash(hash) if *hash == document.hash);
-        self.checked.lock().unwrap().insert(id, (now, seen));
+        keep(Some(now), seen);
         if same {
             // 다음부터는 겉만 보고 알 수 있다. 그사이 새로 색인했으면 그쪽이 맞다.
             self.database.lock().unwrap().execute(
@@ -1209,6 +1236,71 @@ mod tests {
         check(&index);
         assert_eq!(source_of(&index, &path), Source::Changed);
         assert!(index.start_waiting().is_none());
+    }
+
+    #[test]
+    fn waiting_ends_when_the_unread_document_is_gone() {
+        let (mut index, folder) = index("held-gone");
+        index.retry = Duration::ZERO;
+        let paths = [folder.join("지움.hwp"), folder.join("뺌.hwp")];
+        for (path, [old, new]) in paths.iter().zip([["하나 글", "하나 말"], ["둘째 글", "둘째 말"]]) {
+            let time = put_file(&index, path, old);
+            fs::write(path, new).unwrap();
+            set_time(path, time);
+            while_unreadable(path, || {
+                source_of(&index, path);
+                assert!(check(&index));
+            });
+            if index.start_waiting().is_none() {
+                return; // 관리자로 돌리면 막히지 않는다
+            }
+            if *path == paths[0] {
+                fs::remove_file(path).unwrap();
+            } else {
+                let id = index.find(path).unwrap().unwrap().id;
+                index.database.lock().unwrap().execute("DELETE FROM documents WHERE id = ?1", [id]).unwrap();
+            }
+            index.doubt_failed();
+            check(&index);
+            assert!(index.start_waiting().is_none());
+        }
+        assert_eq!(source_of(&index, &paths[0]), Source::Missing);
+    }
+
+    #[test]
+    fn unreachable_place_is_not_called_missing() {
+        let folder = std::env::temp_dir();
+        assert!(is_gone(&folder.join("n-vkit-없는 폴더").join("a.hwp")));
+        assert!(!is_gone(&folder));
+        #[cfg(windows)]
+        for place in [r"\\localhost\n-vkit-none\a.hwp", r"\\n-vkit-none.invalid\share\a.hwp", r"B:\폴더\a.hwp"] {
+            assert!(!is_gone(Path::new(place)), "{place}");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn unreachable_document_is_tried_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let (mut index, folder) = index("unreachable");
+        index.retry = Duration::ZERO;
+        let place = folder.join("끊김");
+        fs::create_dir_all(&place).unwrap();
+        let path = place.join("a.hwp");
+        put_file(&index, &path, "글");
+        fs::set_permissions(&place, fs::Permissions::from_mode(0)).unwrap();
+        if fs::metadata(&path).is_err() {
+            assert_eq!(source_of(&index, &path), Source::Unsure);
+            assert!(!check(&index));
+            for _ in 1..MOST_TRIES {
+                assert!(index.start_waiting().is_some());
+                index.doubt_failed();
+                assert!(!check(&index));
+            }
+            assert!(index.start_waiting().is_none());
+        }
+        fs::set_permissions(&place, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(source_of(&index, &path), Source::Same);
     }
 
     #[test]

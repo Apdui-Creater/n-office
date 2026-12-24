@@ -126,7 +126,8 @@ const FAILED: i32 = 256;
 /// - `--kinds [종류…]`: 설치 창에서 미리 골라 둘 종류의 비트. 종류를 주면 전에 고른 것으로 본다.
 /// - `--defaults 종류…`: 고른 종류를 기본 앱으로 잇고, Windows 설정에서 직접 골라야 하는 종류의 비트를 준다.
 /// - `--blocked`: 다른 기본 앱이 정해져 있어 Windows 가 한 번 더 묻는 종류의 비트
-/// - `--ask 종류…`: 그런 종류마다 Windows 의 "앱 선택" 창을 띄우고, 그래도 남은 종류의 비트를 준다.
+/// - `--told`: 그 가운데 Windows 가 다시 묻지 않아 Windows 설정에서 바꿔야 하는 종류의 비트
+/// - `--ask 종류…`: 막힌 종류마다 Windows 의 "앱 선택" 창을 띄우고, 그래도 남은 종류의 비트를 준다.
 pub fn asked_by_installer() -> Option<i32> {
     let mut args = std::env::args().skip(1);
     let asked = args.next()?;
@@ -137,6 +138,7 @@ pub fn asked_by_installer() -> Option<i32> {
         "--kinds" => Ok(first_kinds(&rest)),
         "--defaults" => set_defaults(&rest),
         "--blocked" => Ok(blocked("")),
+        "--told" => Ok(told()),
         "--ask" => Ok(ask(&rest)),
         file if is_sample(file) => Ok(0),
         _ => return None,
@@ -160,7 +162,7 @@ pub fn refresh() {
 }
 
 #[cfg(windows)]
-use registry::{ask, blocked, first_kinds, register, set_defaults, unregister};
+use registry::{ask, blocked, first_kinds, register, set_defaults, told, unregister};
 #[cfg(not(windows))]
 fn register() -> Result<(), String> {
     Ok(())
@@ -175,6 +177,10 @@ fn first_kinds(_: &str) -> i32 {
 }
 #[cfg(not(windows))]
 fn blocked(_: &str) -> i32 {
+    0
+}
+#[cfg(not(windows))]
+fn told() -> i32 {
     0
 }
 #[cfg(not(windows))]
@@ -313,17 +319,32 @@ mod registry {
         bits(|kind| kinds.contains(&kind) && extensions(kind).any(is_blocked))
     }
 
+    /// 막혀 있으면서, 확인용 파일을 열면 Windows 가 물을 형식. 이미 알린 형식은 창이 뜨지 않고 지금 쓰는 프로그램이 파일을 열어 버린다.
+    fn can_ask(extension: &str) -> bool {
+        is_blocked(extension) && !CURRENT_USER.open(TOLD).is_ok_and(|key| key.get_type(format!("{}_.{extension}", id(extension))).is_ok())
+    }
+
+    pub fn told() -> i32 {
+        let asked = |kind: &str| extensions(kind).any(|it| SAMPLES.iter().any(|(sample, _)| *sample == it) && can_ask(it));
+        bits(|kind| extensions(kind).any(is_blocked) && !asked(kind))
+    }
+
     /// 고른 종류 가운데 막힌 형식마다 확인용 파일을 열어 Windows 가 묻게 한다. 답은 사용자가 고르고 Windows 가 적는다.
     pub fn ask(asked: &str) -> i32 {
         let wanted = kinds_in(asked);
         let folder = std::env::temp_dir().join(SAMPLE_FOLDER);
         for (extension, sample) in SAMPLES {
             let picked = TYPES.iter().any(|(it, _, kind)| it == extension && wanted.contains(kind));
-            // 이미 알린 형식은 창이 뜨지 않고 지금 쓰는 프로그램이 파일을 열어 버린다.
-            let told = CURRENT_USER.open(TOLD).is_ok_and(|key| key.get_type(format!("{}_.{extension}", id(extension))).is_ok());
-            if picked && !told && is_blocked(extension) {
-                if let Err(error) = ask_windows(&folder, extension, sample) {
+            if !picked || !can_ask(extension) {
+                continue;
+            }
+            match ask_windows(&folder, extension, sample) {
+                Ok(true) => (),
+                // 창을 띄우지 않는 Windows 이거나 창을 그대로 두었다. 더 열면 파일만 줄줄이 열린다.
+                Ok(false) => break,
+                Err(error) => {
                     eprintln!("{extension} 확인용 파일을 열지 못함: {error}");
+                    break;
                 }
             }
         }
@@ -331,7 +352,8 @@ mod registry {
         blocked(asked)
     }
 
-    fn ask_windows(folder: &Path, extension: &str, sample: &str) -> std::io::Result<()> {
+    /// 창이 떴다가 닫혔으면 true
+    fn ask_windows(folder: &Path, extension: &str, sample: &str) -> std::io::Result<bool> {
         let source = std::env::current_exe()?.with_file_name("samples").join(format!("sample.{sample}"));
         let file = folder.join(format!("N-Vkit 확인용.{extension}"));
         std::fs::create_dir_all(folder)?;
@@ -345,15 +367,20 @@ mod registry {
         }
         let waits = |most: u64, done: &dyn Fn() -> bool| {
             let end = Instant::now() + Duration::from_secs(most);
-            while !done() && Instant::now() < end {
+            while !done() {
+                if Instant::now() >= end {
+                    return false;
+                }
                 sleep(Duration::from_millis(200));
             }
+            true
         };
-        waits(6, &|| is_asking() || !is_blocked(extension));
-        waits(180, &|| !is_asking() || !is_blocked(extension));
-        // 창이 닫힌 뒤에 고른 것이 적힌다.
-        waits(2, &|| !is_blocked(extension));
-        Ok(())
+        let answered = waits(6, &|| is_asking() || !is_blocked(extension)) && waits(180, &|| !is_asking() || !is_blocked(extension));
+        if answered {
+            // 창이 닫힌 뒤에 고른 것이 적힌다.
+            waits(2, &|| !is_blocked(extension));
+        }
+        Ok(answered)
     }
 
     /// Windows 의 "앱 선택" 창이 떠 있는가

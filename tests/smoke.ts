@@ -490,6 +490,11 @@ async function hwpTools(): Promise<void> {
   // 담아 둔 문서를 그대로 넘겨 Word 로 바꾸고, 닫으면 한글 도구로 돌아온다.
   await press(target, 'Word로 바꾸기');
   await until('한글 문서를 Word 도구에 담기', async () => (await evaluate<boolean>(target, `document.body.dataset.part === 'pdf-tools' && !document.querySelector('#pdf-tools .tool-save').disabled`)) || undefined);
+  // 빌린 문서는 빼도 다시 넣을 수 있다.
+  await evaluate(target, `document.querySelector('#pdf-tools .tool-files .tool-remove').click()`);
+  check(await evaluate<boolean>(target, `document.querySelector('#pdf-tools .tool-save').disabled`), '빌린 문서를 뺌');
+  await press(target, '다시 넣기');
+  await until('뺀 문서를 다시 담기', async () => (await evaluate<boolean>(target, `!document.querySelector('#pdf-tools .tool-save').disabled && document.querySelectorAll('#pdf-tools .tool-files li').length === 1`)) || undefined);
   await evaluate(target, `document.querySelector('#pdf-tools .tool-save').click()`);
   await until('한글을 Word로', async () => existsSync(join(folder, '한글 시험.docx')) || undefined);
   await until('저장 안내', async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-result').textContent`)).includes('저장했습니다') || undefined);
