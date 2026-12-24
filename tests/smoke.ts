@@ -274,6 +274,16 @@ async function textOf(file: string): Promise<string[]> {
   return texts;
 }
 
+let menus = 0;
+/** 보고 있는 파일의 도구 단추를 펼쳐 하나를 고른다. */
+async function openTool(target: Target, name: string): Promise<void> {
+  await evaluate(target, `document.getElementById('file-tools').click()`);
+  await until('도구 펼치기', async () => (await evaluate<boolean>(target, `document.querySelectorAll('#tool-menu:popover-open button').length > 0`)) || undefined);
+  await shoot(target, `tool-menu-${++menus}`);
+  await evaluate(target, `[...document.querySelectorAll('#tool-menu button')].find((b) => b.textContent === '${name}').click()`);
+  check(await evaluate<boolean>(target, `!document.querySelector('#tool-menu:popover-open')`), '연 파일에서 도구 열기', name);
+}
+
 /** 열어 둔 PDF 에서 페이지를 지우고 돌려 저장하고, 두 파일로 나눈다. */
 async function pdfTools(): Promise<void> {
   const folder = mkdtempSync(join(tmpdir(), 'pdf-'));
@@ -283,7 +293,8 @@ async function pdfTools(): Promise<void> {
   run([file]);
   const target = await windowOf('페이지 시험.pdf');
   await until('PDF 열기', async () => (await evaluate<string>(target, 'document.body.dataset.state')) === 'complete' || undefined);
-  await evaluate(target, `document.getElementById('page').value = '3'; document.getElementById('page').dispatchEvent(new Event('change')); document.getElementById('pdf-edit').click()`);
+  await evaluate(target, `document.getElementById('page').value = '3'; document.getElementById('page').dispatchEvent(new Event('change'))`);
+  await openTool(target, '페이지 정리');
   const cards = `[...document.querySelectorAll('.cards:not([hidden]) .card')]`;
   // 그림은 보이는 페이지만 그리므로, 작은 창에서도 보이는 첫 페이지만 기다린다.
   await until('페이지 그림', async () => (await evaluate<boolean>(target, `${cards}.length === 6 && !!${cards}[0].querySelector('canvas')`)) || undefined);
@@ -331,6 +342,10 @@ async function pdfTools(): Promise<void> {
   await evaluate(target, `document.querySelector('#pdf-tools .tool-back').click()`);
   await sleep(500);
   check((await evaluate<string>(target, `document.getElementById('page').value`)) === '3', 'PDF 도구를 닫으면 보던 페이지로 돌아옴');
+  await openTool(target, '다른 문서와 비교');
+  await until('비교에 담기', async () => (await evaluate<string>(target, `document.getElementById('versus').innerText`)).includes('페이지 시험.pdf') || undefined);
+  await evaluate(target, `document.querySelector('#versus .tool-back').click()`);
+  check((await evaluate<string>(target, 'document.body.dataset.part')) === 'pages', '비교를 닫으면 보던 문서로 돌아옴');
 }
 
 /** 스캔한 PDF 의 글자를 읽어, 찾을 수 있는 PDF 와 고칠 수 있는 Word 로 만든다. */
@@ -341,7 +356,7 @@ async function readScan(): Promise<void> {
   run([file]);
   const target = await windowOf('스캔.pdf');
   await until('스캔 열기', async () => (await evaluate<string>(target, 'document.body.dataset.state')) === 'complete' || undefined);
-  await evaluate(target, `document.getElementById('pdf-edit').click()`);
+  await openTool(target, '페이지 정리');
   await until('스캔 페이지', async () => (await evaluate<boolean>(target, `!!document.querySelector('.cards:not([hidden]) .card canvas')`)) || undefined);
   const save = async (tab: string) => {
     await press(target, tab);
@@ -368,7 +383,7 @@ async function hwpTools(): Promise<void> {
   run([file]);
   const target = await windowOf('한글 시험.hwp');
   await until('한글 문서 열기', async () => (await evaluate<string>(target, 'document.body.dataset.state')) === 'complete' || undefined);
-  await evaluate(target, `document.getElementById('hwp-edit').click()`);
+  await openTool(target, '찾아 바꾸기');
   const save = async (tool: string, setUp: string) => {
     await evaluate(target, `document.querySelector('#hwp-tools [data-tool=${tool}]').click()`);
     await evaluate(
@@ -635,7 +650,7 @@ async function photos(): Promise<void> {
 
   await evaluate(first, `document.getElementById('page').value = '1'; document.getElementById('page').dispatchEvent(new Event('change'))`);
   await until('첫 사진', async () => (await evaluate<string>(first, 'document.title')).startsWith('1.jpg') || undefined);
-  await evaluate(first, `document.getElementById('photo-edit').click()`);
+  await openTool(first, '크기 조절');
   for (const [tab, setUp, made] of [
     ['크기 조절', '', '1_크기조절.jpg'],
     ['압축', '', '1_압축.jpg'],
@@ -694,7 +709,7 @@ async function photos(): Promise<void> {
 
   // 1200×800 사진은 96dpi 로 900×600pt 다.
   await evaluate(first, `document.querySelector('#tools .tool-back').click()`);
-  await evaluate(first, `document.getElementById('photo-pdf').click()`);
+  await openTool(first, '사진을 PDF로');
   await until('사진 담기', async () => (await evaluate<boolean>(first, `!!document.querySelector('#pdf-tools .card canvas')`)) || undefined);
   await press(first, '사진 크기대로');
   await press(first, '없음');

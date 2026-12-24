@@ -98,11 +98,12 @@ export class Comparer {
     return !this.host.hidden;
   }
 
-  async show(): Promise<void> {
+  /** `own` 이면 이 창에서 보던 문서를 먼저 담는다. */
+  async show(own = false): Promise<void> {
     this.host.hidden = false;
     this.message = '';
     this.draw();
-    await openBench('pdf', false);
+    await this.add(await openBench('pdf', own));
   }
 
   async close(): Promise<void> {

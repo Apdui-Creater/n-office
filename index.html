@@ -28,20 +28,15 @@
         </span>
       </div>
       <div class="tools">
+        <button id="file-tools" type="button" data-icon="tools" popovertarget="tool-menu" aria-expanded="false" title="이 파일로 할 수 있는 도구를 모두 보여 줍니다" hidden><span>도구</span></button>
         <span id="tool-box" hidden>
           <button id="search-open" type="button" data-icon="search" title="문서 안 검색 (Ctrl+F)"><span>검색</span></button>
           <button id="library-open" type="button" data-icon="library" title="열었던 문서 전체에서 찾기 (Ctrl+Shift+F)"><span>전체 검색</span></button>
           <button id="notes-toggle" type="button" data-icon="notes" title="페이지마다 발표노트를 씁니다"><span>노트</span></button>
-          <button id="pdf-edit" type="button" data-icon="arrange" title="페이지를 옮기고, 돌리고, 지우고, 나눕니다" hidden><span>페이지 정리</span></button>
-          <button id="hwp-edit" type="button" data-icon="edit" title="합치기, 나누기, 찾아 바꾸기, 양식 채우기, 암호" hidden><span>한글 도구</span></button>
-          <button id="to-pdf" type="button" data-icon="document" title="보이는 모양대로 PDF로 저장합니다. 다른 문서나 사진과 묶을 수도 있습니다" hidden><span>PDF로</span></button>
-          <button id="to-word" type="button" data-icon="word" title="고칠 수 있는 Word나, 페이지마다 그림 한 장인 PPT로 저장합니다" hidden><span>Word로</span></button>
           <button id="bundle-edit" type="button" data-icon="bundle" title="묶음의 순서와 시작 페이지를 고칩니다" hidden><span>묶음</span></button>
           <button id="copy" type="button" data-icon="copy" title="지금 보는 페이지의 글을 복사합니다"><span id="copy-label">글 복사</span></button>
         </span>
         <span id="photo-box" hidden>
-          <button id="photo-edit" type="button" data-icon="edit" title="크기 조절, 자르기, 압축, 변환 등"><span>편집</span></button>
-          <button id="photo-pdf" type="button" data-icon="album" title="이 사진을 PDF로 만듭니다. 다른 사진을 더 묶을 수도 있습니다"><span>PDF로</span></button>
           <button id="photo-full" type="button" data-icon="full" title="전체 화면 (F5)"><span>전체 화면</span></button>
         </span>
         <button id="settings" type="button" data-icon="settings" title="환경 설정"><span>설정</span></button>
@@ -113,6 +108,7 @@
     </main>
     <aside id="notes" aria-label="발표노트" hidden></aside>
     </div>
+    <div id="tool-menu" popover aria-label="이 파일로 할 수 있는 도구"></div>
     <footer id="status" role="status"></footer>
     <script type="module" src="/src/main.ts"></script>
   </body>

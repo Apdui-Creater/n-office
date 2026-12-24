@@ -6,10 +6,11 @@ import { Content } from './content.ts';
 import { drawDefaultsNotice } from './default-apps.ts';
 import { ask, askSecret, dialogOpen } from './dialog.ts';
 import { button, element, toolCards } from './dom.ts';
-import { detectFormat, detectImage, type ImageKind } from './detect.ts';
+import { detectFormat, detectImage, type Format, type ImageKind } from './detect.ts';
 import { openDocument } from './engines/index.ts';
 import type { Engine, Limit } from './engines/types.ts';
 import { DocumentError } from './errors.ts';
+import { toolsFor, type Group } from './file-tools.ts';
 import { HWP_TOOLS, HwpBench, hwpIcon, type HwpTool } from './hwp/bench.ts';
 import { fingerprint } from './fingerprint.ts';
 import { drawIcons, fileIcon } from './icons.ts';
@@ -96,6 +97,9 @@ function jump({ page, query }: Jump): void {
   side.search.find(query, page);
 }
 
+/** 이 창에 연 파일의 형식. 묶음이면 없다. */
+let fileKind: Format | 'photo' | undefined;
+
 const PARTS = ['start', 'message', 'pages', 'photo', 'tools', 'pdf-tools', 'hwp-tools', 'renamer', 'bundle', 'versus'] as const;
 type Part = (typeof PARTS)[number];
 
@@ -104,6 +108,7 @@ function showPart(part: Part): void {
   $('tool-box').hidden = $('side-toggle').hidden = $('show-start').hidden = $('fit-width').hidden = part !== 'pages';
   $('page-box').hidden = $('zoom-box').hidden = part !== 'pages' && part !== 'photo';
   $('photo-box').hidden = part !== 'photo';
+  $('file-tools').hidden = !fileKind || (part !== 'pages' && part !== 'photo');
   document.body.dataset.part = part;
   if (part === 'start') {
     void showRecent($('recent'));
@@ -309,7 +314,7 @@ tools.onClose = () => {
 const organizer = new Organizer($('pdf-tools'));
 
 /** 문서나 사진을 보다가 열었으면 닫을 때 보던 자리와 아래 안내로 돌아간다. */
-function lendScreen(to: 'pdf-tools' | 'hwp-tools'): { own: boolean; back: () => void } {
+function lendScreen(to: 'pdf-tools' | 'hwp-tools' | 'versus'): { own: boolean; back: () => void } {
   void fillWithPhoto(false);
   const { part } = document.body.dataset;
   const own = part === 'pages' || part === 'photo';
@@ -364,12 +369,49 @@ function openRenamer(): void {
 }
 
 const comparer = new Comparer($('versus'));
-comparer.onClose = () => showPart('start');
-$('compare-big').onclick = () => {
-  status.replaceChildren();
-  showPart('versus');
-  void comparer.show().catch(console.error);
-};
+function openComparer(): void {
+  const { own, back } = lendScreen('versus');
+  comparer.onClose = back;
+  void comparer.show(own).catch(console.error);
+}
+$('compare-big').onclick = openComparer;
+
+const toolMenu = $('tool-menu');
+/** style.css 의 #tool-menu 와 같다. */
+const MENU_WIDTH = 480;
+
+function menuCards(group: Group): HTMLElement[] {
+  const pick = <T extends string, E extends { tool: T }>(all: E[], tools: T[]) => tools.map((tool) => all.find((each) => each.tool === tool)!);
+  switch (group.bench) {
+    case 'pdf':
+      return toolCards(pick(PDF_TOOLS, group.tools), (tool) => openPdfTools(tool));
+    case 'hwp':
+      return toolCards(pick(HWP_TOOLS, group.tools).map((each) => ({ ...each, icon: hwpIcon(each.tool) })), openHwpTools);
+    case 'photo':
+      return toolCards(pick(TOOLS, group.tools), (tool) => openTools(tool));
+    case 'compare':
+      return toolCards([{ tool: 'versus', name: '다른 문서와 비교', what: '이 문서와 다른 문서를 나란히 놓고 바뀐 조문과 문장을 찾습니다' }], openComparer);
+  }
+}
+
+/** 연 파일로 할 수 있는 도구를 단추 아래에 펼친다. 고르면 그 파일을 담은 채 도구가 열린다. */
+function drawToolMenu(): void {
+  if (!fileKind) return;
+  toolMenu.replaceChildren(
+    ...toolsFor(fileKind).map((group) => {
+      const cards = menuCards(group);
+      // 도구 화면으로 바뀌기 전에 접는다.
+      for (const card of cards) card.addEventListener('click', () => toolMenu.hidePopover(), { capture: true });
+      return element('section', {}, element('h2', {}, group.title), element('div', { className: 'tool-grid' }, ...cards));
+    }),
+    element('p', { className: 'hint' }, '원본은 그대로 두고 새 파일을 만듭니다.'),
+  );
+  drawIcons(toolMenu);
+  const { left, bottom } = $('file-tools').getBoundingClientRect();
+  toolMenu.style.left = `${Math.max(8, Math.min(left, innerWidth - MENU_WIDTH - 8))}px`;
+  toolMenu.style.top = `${bottom + 6}px`;
+  toolMenu.style.maxHeight = `${innerHeight - bottom - 14}px`;
+}
 
 const editor = new BundleEditor($('bundle'));
 /** 이어서 보고 있는 묶음 */
@@ -677,6 +719,7 @@ async function load(): Promise<void> {
     if (kind) {
       await rememberDocument(prefs().keepRecent).catch(console.error);
       place = (await imagePlace()) ?? { index: 0, total: 1 };
+      fileKind = 'photo';
       showPart('photo');
       await showPhoto(data, kind);
       return scroller.focus();
@@ -697,10 +740,7 @@ async function load(): Promise<void> {
     const to = await takeJump().catch((error) => (console.error(error), null));
     if (signal.aborted) return engine.close();
     if (to && saved) saved.page = 0;
-    $('pdf-edit').hidden = format !== 'pdf';
-    $('to-pdf').hidden = format === 'pdf';
-    $('hwp-edit').hidden = format !== 'hwp' && format !== 'hwpx';
-    $('to-word').hidden = format === 'docx' || format === 'pptx' || format === 'xlsx';
+    fileKind = format;
     const words = new Content(engine);
     const notebook = new Notebook(engine, words, name, hash);
     showDocument(engine, { name, words, saved, notes: notebook, books: [notebook], content: { file, password }, started, onLoaded: () => indexer.opened(words, hash, password !== '') });
@@ -782,13 +822,16 @@ $('zoom-in').onclick = () => place ? photo.zoom(photo.scale * 1.25) : view?.setS
 $('zoom-out').onclick = () => place ? photo.zoom(photo.scale / 1.25) : view?.setScale(view.scale / 1.1);
 $('fit-width').onclick = () => view?.setFit('width');
 $('fit-page').onclick = () => place ? photo.fit() : view?.setFit('page');
-$('photo-edit').onclick = () => openTools('resize');
-$('photo-pdf').onclick = () => openPdfTools('album');
+toolMenu.addEventListener('beforetoggle', (event) => {
+  if (event.newState === 'open') drawToolMenu();
+});
+toolMenu.addEventListener('toggle', (event) => {
+  const open = event.newState === 'open';
+  $('file-tools').ariaExpanded = String(open);
+  if (open) toolMenu.querySelector('button')?.focus();
+});
+window.addEventListener('resize', () => toolMenu.hidePopover());
 $('bundle-edit').onclick = () => void backToEditor();
-$('to-pdf').onclick = () => openPdfTools('document');
-$('hwp-edit').onclick = () => openHwpTools('replace');
-$('to-word').onclick = () => openPdfTools('word');
-$('pdf-edit').onclick = () => openPdfTools('arrange');
 $('present-big').onclick = () => void pickFiles(true).catch(console.error);
 $('home').hidden = home;
 $('home').onclick = () => void showHome().catch(console.error);
@@ -856,7 +899,7 @@ function photoKey(event: KeyboardEvent): void {
 }
 
 window.addEventListener('keydown', (event) => {
-  if (dialogOpen()) return;
+  if (dialogOpen() || toolMenu.matches(':popover-open')) return;
   if (event.ctrlKey && event.key.toLowerCase() === 'o') {
     event.preventDefault();
     void pickFiles();
