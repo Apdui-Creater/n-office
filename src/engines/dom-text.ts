@@ -15,12 +15,19 @@ const BLOCK = 'p, li, td, th, div, text';
 const UNREAD = 'style, script, title, desc, del';
 
 /**
- * 글만 남기고 그린 페이지는 버린다. 큰 문서의 모든 페이지를 붙잡아 두지 않으려는 것이다.
- * 자리를 물으면 draw 로 그 페이지를 다시 그려 잰다.
+ * 글을 재려고 그린 페이지는 마지막 하나만 둔다. 큰 문서의 모든 페이지를 붙잡아 두지 않으려는 것이다.
+ * 다른 페이지의 자리를 물으면 draw 로 그 페이지를 다시 그려 잰다.
  */
-export function stagedText(draw: () => DomText): PageText {
-  const { text } = draw();
-  return { text, boxes: (from, to) => draw().boxes(from, to) };
+export function stagedText(draw: (page: number) => DomText): (page: number) => Promise<PageText> {
+  let last: { page: number; drawn: DomText } | undefined;
+  const at = (page: number): DomText => {
+    if (last?.page !== page) {
+      last = undefined;
+      last = { page, drawn: draw(page) };
+    }
+    return last.drawn;
+  };
+  return async (page) => ({ text: at(page).text, boxes: (from, to) => at(page).boxes(from, to) });
 }
 
 /** HTML 로 그린 페이지의 글. 화면에 붙어 있는 동안에만 자리를 잴 수 있다. */

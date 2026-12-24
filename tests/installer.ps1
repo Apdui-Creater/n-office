@@ -40,7 +40,11 @@ function Save-Screen($name) {
   $image = [Drawing.Bitmap]::new($size.Width, $size.Height)
   [Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
   $image.Save("$PWD/smoke-out/$name.png")
-  Write-Host "$name screen: smoke-out/$name.png"
+  # 앱 선택 창은 자리를 눈으로 보아야 하므로 기록에 그림째 남긴다.
+  if ($name -notmatch 'chooser') { Write-Host "$name screen: smoke-out/$name.png"; return }
+  $memory = [IO.MemoryStream]::new()
+  $image.Save($memory, [Drawing.Imaging.ImageFormat]::Jpeg)
+  Write-Host "$name picture: $([Convert]::ToBase64String($memory.ToArray()))"
 }
 
 # 설치를 끝까지 넘긴다. 고르는 화면에서 미리 골라져 있던 것을 확인하고 $flip 을 뒤집는다.
@@ -56,8 +60,15 @@ function Install($name, $expected, $flip) {
     if ($chooser) {
       # 사람처럼 지금 앱 바로 아래에 새 앱으로 나온 N-Vkit 를 고르고 왼쪽 아래의 [항상]을 누른다.
       Start-Sleep 2
-      $left, $top, $right, $bottom = $chooser
-      "$name 앱 선택 창: $chooser"
+      # 떠오르기 전에는 화면 밖의 자리를 알려 준다. 다시 읽어도 밖이면, 창이 서는 자리인 화면 한가운데로 셈한다.
+      $chooser = [Win]::Chooser()
+      if (-not $chooser) { continue }
+      $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+      $width, $height = ($chooser[2] - $chooser[0]), ($chooser[3] - $chooser[1])
+      $left, $top = $chooser[0], $chooser[1]
+      if ($chooser[3] -gt $screen.Height) { $left, $top = [int](($screen.Width - $width) / 2), [int](($screen.Height - $height) / 2) }
+      $bottom = $top + $height
+      "$name 앱 선택 창: $chooser → $left $top"
       [Win]::Tap($left + 65, $top + 225)
       Save-Screen "$name-chooser"
       [Win]::Tap($left + 120, $bottom - 30)

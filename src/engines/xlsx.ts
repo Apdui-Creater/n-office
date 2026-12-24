@@ -651,12 +651,11 @@ export async function openXlsx(data: ArrayBuffer): Promise<Engine> {
       return count > 1 ? `${paper.sheet.name} ${number + 1}/${count}페이지` : paper.sheet.name;
     },
     render: async (index, host, scale) => build(index, host, scale),
-    text: async (index) =>
-      stagedText(() => {
-        staged?.();
-        staged = build(index, stage, 1);
-        return new DomText(stage.firstElementChild as HTMLElement);
-      }),
+    text: stagedText((index) => {
+      staged?.();
+      staged = build(index, stage, 1);
+      return new DomText(stage.firstElementChild as HTMLElement);
+    }),
     outline: async () => pages.flatMap(({ paper, number }, page) => (number ? [] : [{ title: paper.sheet.name, level: 0, page }])),
     close() {
       staged?.();

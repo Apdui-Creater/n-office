@@ -1,6 +1,7 @@
 import type { Content } from './content.ts';
 import type { Engine } from './engines/types.ts';
 import { fromFile, markOf, merge, relink, toFile, toText, type Note, type NoteFile } from './note-links.ts';
+import { replace, type Light } from './lights.ts';
 import { exportNotes, importNotes, loadNotes, removeNotes, saveNotes } from './platform.ts';
 
 const SAVE_DELAY = 500;
@@ -17,6 +18,8 @@ interface Book {
   /** 노트를 연결한 문서 내용의 고유값 */
   hash: string;
   notes: Note[];
+  /** 글에 칠한 형광펜과 메모 */
+  lights?: Light[];
   /** 다시 연결하거나 불러오기 전의 노트 */
   previous?: Note[];
   /** 다시 연결한 결과를 사용자가 확인했는가 */
@@ -84,7 +87,12 @@ export class Notebook implements Notes {
     if (stored) {
       const { notes } = stored;
       same = stored.hash === hash && (await this.stillMatches(notes));
-      book = same ? stored : { hash, notes: relink(notes, await this.allPages()), previous: notes, reviewed: false };
+      if (same) book = stored;
+      else {
+        const pages = await this.allPages();
+        const lights = stored.lights && replace(stored.lights, this.content.pages.map(({ source }) => source));
+        book = { hash, notes: relink(notes, pages), lights, previous: notes, reviewed: false };
+      }
     } else {
       book = { hash, notes: await this.notesInFile(), reviewed: true };
     }
@@ -109,6 +117,16 @@ export class Notebook implements Notes {
 
   get notes(): readonly Note[] {
     return this.book.notes;
+  }
+
+  get lights(): readonly Light[] {
+    return this.book.lights ?? [];
+  }
+
+  set lights(lights: readonly Light[]) {
+    if (!this.ready || this.locked) return;
+    this.book.lights = [...lights];
+    this.touch();
   }
 
   /** 문서가 바뀐 뒤 페이지가 달라졌거나 아직 연결하지 못한 노트 */
@@ -218,8 +236,14 @@ export class Notebook implements Notes {
     clearTimeout(this.timer);
     this.changed = false;
     await this.saving;
+    const { lights } = this.book;
     await removeNotes(this.file);
     this.forget();
+    // 지우겠다고 한 것은 노트뿐이다.
+    if (lights?.length) {
+      this.book.lights = lights;
+      this.touch();
+    }
     this.onChange?.();
   }
 

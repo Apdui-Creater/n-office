@@ -11,6 +11,12 @@ export interface Mark {
   box: Box;
   /** 지금 보고 있는 결과 */
   strong: boolean;
+  /** 칠한 색. 없으면 찾은 곳의 색 */
+  color?: string;
+  /** 지금 고른 글 */
+  picked?: boolean;
+  /** 메모가 붙은 자리의 끝에 작은 쪽지를 그린다. */
+  noted?: boolean;
 }
 
 export type Fit = 'width' | 'page' | undefined;
@@ -147,6 +153,29 @@ export class PageView {
     this.choose(page);
   }
 
+  /** 화면의 한 점이 어느 페이지의 어디인지(확대율 100%일 때의 px). 페이지 밖이면 가장 가까운 페이지의 바깥 자리다. */
+  spotAt(clientX: number, clientY: number): { page: number; x: number; y: number } {
+    let low = 0;
+    let high = this.hosts.length - 1;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (this.hosts[mid].getBoundingClientRect().bottom < clientY) low = mid + 1;
+      else high = mid;
+    }
+    const { left, top } = this.hosts[low].getBoundingClientRect();
+    return { page: low, x: (clientX - left) / this.scale, y: (clientY - top) / this.scale };
+  }
+
+  /** 페이지 안의 자리가 놓인, 스크롤하는 판에서의 자리(px) */
+  boardAt(page: number, { x, y, w, h }: Box): Box {
+    const { offsetLeft, offsetTop } = this.hosts[page];
+    return { x: offsetLeft + x * this.scale, y: offsetTop + y * this.scale, w: w * this.scale, h: h * this.scale };
+  }
+
+  hostOf(page: number): HTMLElement {
+    return this.hosts[page];
+  }
+
   /** 표시할 자리가 바뀌었을 때 부른다. */
   refreshMarks(): void {
     for (const page of this.pages.drawn) void this.paintMarks(page);
@@ -196,8 +225,9 @@ export class PageView {
     if (!marks.length || !this.pages.drawn.includes(page)) return;
     const { width, height } = this.engine.pages[page];
     const layer = element('div', { className: 'marks' });
-    for (const { box, strong } of marks) {
-      const mark = element('div', { className: strong ? 'mark strong' : 'mark' });
+    for (const { box, strong, color, picked, noted } of marks) {
+      const mark = element('div', { className: ['mark', strong && 'strong', picked && 'picked', noted && 'noted'].filter(Boolean).join(' ') });
+      if (color) mark.style.background = color;
       // 비율로 두면 확대율이 바뀌어도 그대로 맞는다.
       mark.style.left = `${(box.x / width) * 100}%`;
       mark.style.top = `${(box.y / height) * 100}%`;

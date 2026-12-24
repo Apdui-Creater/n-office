@@ -1,3 +1,4 @@
+import { isReadOnlyHwp } from '../detect.ts';
 import { damaged } from '../errors.ts';
 import type { Heading } from '../outline.ts';
 import type { HwpReply, HwpRequest, HwpResult, Painted } from './hwp.worker.ts';
@@ -10,6 +11,7 @@ type WithoutId<T> = T extends { id: number } ? Omit<T, 'id'> : never;
 
 /** 한글 문서. 문서마다 작업자를 하나씩 띄워, 한 문서가 멈춰도 다른 창에 영향이 없다. */
 export async function openHwp(data: ArrayBuffer, { signal, askPassword }: OpenOptions): Promise<Engine> {
+  const blocked = isReadOnlyHwp(new Uint8Array(data));
   const worker = new Worker(new URL('./hwp.worker.ts', import.meta.url), { type: 'module' });
   const pending = new Map<number, Pending>();
   const pages: PageSize[] = [];
@@ -55,6 +57,7 @@ export async function openHwp(data: ArrayBuffer, { signal, askPassword }: OpenOp
     },
     text: async (page) => new PieceText((await call({ op: 'text', page })) as Piece[]),
     outline: async () => (await call({ op: 'outline' })) as Heading[],
+    copyBlocked: () => blocked,
     close: () => worker.terminate(),
   };
 

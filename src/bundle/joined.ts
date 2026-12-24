@@ -112,6 +112,11 @@ export class JoinedEngine implements Engine {
     return all;
   }
 
+  copyBlocked(page: number): boolean {
+    const { part, page: own } = this.at(page);
+    return !!part.engine.copyBlocked?.(own);
+  }
+
   close(): void {
     for (const { engine } of this.parts) engine.close();
   }

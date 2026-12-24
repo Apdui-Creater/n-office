@@ -562,6 +562,74 @@ async function turnPages(): Promise<void> {
   }
 }
 
+/** 글을 끌어 고르고, 복사하고, 형광펜과 메모를 남기고, 닫았다 열어도 그대로인지 본 뒤 PDF 로 저장한다. */
+async function lightPages(): Promise<void> {
+  const folder = mkdtempSync(join(tmpdir(), 'light-'));
+  for (const name of ['elements.pdf', 'elements.hwp', 'elements.docx', 'elements.xlsx']) {
+    const own = `표시 ${name}`;
+    const file = join(folder, own);
+    // 앞에서 연 같은 문서와 기록이 섞이지 않게 한다. 기록은 파일의 자리와 내용으로 찾는다.
+    const original = readFileSync(`tests/fixtures/${name}`);
+    writeFileSync(file, original);
+    const open = async () => {
+      run([file]);
+      const target = await windowOf(own);
+      await until(`${own} 열기`, async () => (await evaluate<string>(target, 'document.body.dataset.state')) === 'complete' || undefined);
+      return target;
+    };
+    let target = await open();
+    /** 첫 페이지에서 비율로 적은 자리를 끈다. */
+    const pull = async (x1: number, y1: number, x2: number, y2: number) => {
+      await evaluate(
+        target,
+        `(async () => {
+           const page = document.querySelector('#pages > .page');
+           const box = page.getBoundingClientRect();
+           const send = (kind, x, y) => page.dispatchEvent(new PointerEvent(kind, { bubbles: true, button: 0, buttons: 1, pointerType: 'mouse', clientX: box.x + box.width * x, clientY: box.y + box.height * y }));
+           send('pointerdown', ${x1}, ${y1});
+           for (let i = 1; i <= 4; i++) { await new Promise((done) => setTimeout(done, 40)); send('pointermove', ${x1} + (${x2} - ${x1}) * i / 4, ${y1} + (${y2} - ${y1}) * i / 4); }
+           send('pointerup', ${x2}, ${y2});
+         })()`,
+      );
+      await until('고른 글의 단추', async () => (await evaluate<boolean>(target, `!!document.querySelector('.pick-bar:not([hidden])')`)) || undefined);
+    };
+    await pull(0.05, 0.05, 0.6, 0.3);
+    if (await evaluate<boolean>(target, 'document.hasFocus()')) {
+      await press(target, '복사');
+      await until('끌어서 복사', async () => (await evaluate<string>(target, `document.querySelector('.pick-bar').textContent`)).includes('복사했습니다') || undefined);
+      const copied = execFileSync('pwsh', ['-NoProfile', '-Command', '[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Clipboard -Raw']).toString();
+      check(copied.trim().length > 10, '끌어서 고른 글을 복사', name, copied.slice(0, 60));
+      await pull(0.05, 0.05, 0.6, 0.3);
+    } else console.log('끌어서 복사: 앞에 있는 창이 아니라 건너뜀', name);
+    await evaluate(target, `document.querySelector('.pick-bar [title="형광펜 초록"]').click()`);
+    await sleep(500);
+    await pull(0.05, 0.32, 0.6, 0.4);
+    await press(target, '메모');
+    await until('메모 칸', async () => (await evaluate<boolean>(target, `!!document.querySelector('.pick-bar textarea')`)) || undefined);
+    await evaluate(target, `const area = document.querySelector('.pick-bar textarea'); area.value = '다시 볼 곳'; area.dispatchEvent(new Event('input'))`);
+    await sleep(1500);
+    await shoot(target, `light-${name.split('.')[1]}`);
+    await closeTab(own);
+    await until(`${own} 닫기`, async () => ((await targets()).every(({ title }) => !title.startsWith(own))) || undefined);
+    target = await open();
+    await evaluate(target, `document.getElementById('side').hidden && document.getElementById('side-toggle').click(); [...document.querySelectorAll('.side-tabs button')].find((each) => each.textContent === '표시').click()`);
+    const kept = await until('남은 표시', async () => {
+      const rows = await evaluate<string[]>(target, `[...document.querySelectorAll('.light-item')].map((each) => each.querySelector('.light-quote').textContent + '|' + (each.querySelector('.light-memo')?.textContent ?? ''))`);
+      return rows.length === 2 ? rows : undefined;
+    });
+    check(kept.every((row) => row.split('|')[0].length > 1) && kept.filter((row) => row.endsWith('|다시 볼 곳')).length === 1, '닫았다 열어도 형광펜과 메모가 남음', name, kept);
+    await press(target, '표시를 넣어 PDF로 저장');
+    await until(`${own} 저장`, async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-result').textContent`)).includes('저장했습니다') || undefined, 90_000);
+    const made = readdirSync(folder).find((each) => each !== own)!;
+    const doc = await getDocument({ data: new Uint8Array(readFileSync(join(folder, made))) }).promise;
+    const notes = (await (await doc.getPage(1)).getAnnotations()).filter(({ subtype }) => subtype === 'Highlight');
+    check(notes.length > 1 && notes.some(({ contentsObj }) => contentsObj?.str === '다시 볼 곳'), '표시와 메모를 넣은 PDF', name, notes.length);
+    await doc.destroy();
+    rmSync(join(folder, made));
+    check(readFileSync(file).equals(original), '원본은 그대로', name);
+  }
+}
+
 /** 한쇼 파일의 슬라이드를 뒤집고, 나누고, PDF 도구로 넘긴다. */
 async function deckTools(): Promise<void> {
   const folder = mkdtempSync(join(tmpdir(), 'deck-'));
@@ -1258,6 +1326,7 @@ try {
   await hwpTools();
   await deckTools();
   await turnPages();
+  await lightPages();
   await bundle(empty, bundled);
   await versus(empty, bundled);
   // 덮어 설치와 제거 시험에 쓸 노트를 남긴다.

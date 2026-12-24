@@ -219,12 +219,11 @@ export async function openDocx(data: ArrayBuffer, changes = false): Promise<Engi
         host.replaceChildren(section);
         return () => host.replaceChildren();
       },
-      text: async (index) =>
-        stagedText(() => {
-          const { section, clip } = build(pages[index]);
-          single.replaceChildren(section);
-          return new DomText(section, clip);
-        }),
+      text: stagedText((index) => {
+        const { section, clip } = build(pages[index]);
+        single.replaceChildren(section);
+        return new DomText(section, clip);
+      }),
       outline: async () => outlineOf(pages, doc.stylesPart?.styles ?? []),
       close,
     };

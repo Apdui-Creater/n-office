@@ -20,6 +20,8 @@ export class Content {
 
   private engine: Engine;
   private texts: PageText[] = [];
+  /** 차례가 오기 전에 먼저 물은 페이지 */
+  private early = new Map<number, Promise<PageText>>();
   private reading: Promise<void> | undefined;
 
   constructor(engine: Engine) {
@@ -42,7 +44,14 @@ export class Content {
 
   textOf(page: number): Promise<PageText> {
     const known = this.texts[page];
-    return known ? Promise.resolve(known) : this.engine.text(page);
+    if (known) return Promise.resolve(known);
+    let asked = this.early.get(page);
+    if (!asked) {
+      asked = this.engine.text(page);
+      asked.catch(() => this.early.delete(page));
+      this.early.set(page, asked);
+    }
+    return asked;
   }
 
   /** 아직 정해지지 않은 페이지가 있으면 거기까지만 읽는다. 페이지가 늘면 다시 부른다. */
@@ -55,12 +64,13 @@ export class Content {
     let rested = reported;
     while (this.pages.length < this.engine.pages.length) {
       const page = this.pages.length;
-      const text = await this.engine.text(page).catch((error): PageText => {
+      const text = await this.textOf(page).catch((error): PageText => {
         console.error(error);
         this.unread.push(page);
         return { text: '', boxes: () => [] };
       });
       this.texts.push(text);
+      this.early.delete(page);
       this.pages.push({ source: text.text, ...fold(text.text) });
       // 화면 쪽에서 글을 뽑는 형식이 있어, 그사이 화면이 멈추지 않게 한다.
       if (performance.now() - rested > 40) {

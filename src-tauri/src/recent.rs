@@ -25,6 +25,7 @@ pub enum Pane {
     Pages,
     Search,
     Summary,
+    Lights,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

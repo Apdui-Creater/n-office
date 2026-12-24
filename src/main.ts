@@ -21,6 +21,7 @@ import { Photo } from './images/photo.ts';
 import { Tools, TOOLS } from './images/tools.ts';
 import { Library } from './library.ts';
 import type { Shown } from './link.ts';
+import { Marker, type Stroke } from './marker.ts';
 import { NotesPane } from './notes-pane.ts';
 import { Notebook } from './notebook.ts';
 import {
@@ -85,6 +86,7 @@ let view: PageView | undefined;
 let side: Side | undefined;
 let content: Content | undefined;
 let notes: NotesPane | undefined;
+let marker: Marker | undefined;
 let source: Source | undefined;
 let show: Show | undefined;
 /** 이 창에서 연 문서의 암호. PDF 도구가 다시 묻지 않게 한다. */
@@ -337,10 +339,10 @@ function lendScreen(to: 'pdf-tools' | 'hwp-tools' | 'deck-tools' | 'versus'): { 
   return { own, back };
 }
 
-function openPdfTools(tool: PdfTool, task?: Task, turns?: Turns): void {
+function openPdfTools(tool: PdfTool, task?: Task, seen?: { turns: Turns; strokes?: Stroke[] }): void {
   const { own, back } = lendScreen('pdf-tools');
   organizer.onClose = back;
-  void organizer.show(tool, { own, password: own ? password : '', task, turns }).catch(console.error);
+  void organizer.show(tool, { own, password: own ? password : '', task, seen }).catch(console.error);
 }
 
 const turnMenu = $('turn-menu');
@@ -352,6 +354,7 @@ function offerTurns(engine: TurnedEngine, file: Blob): void {
     if (source) source.content = { file, password, turns: engine.turns };
     view?.resized();
     side?.resized();
+    marker?.moved(true);
   };
   const menu = new TurnMenu(turnMenu, {
     get pageCount() {
@@ -365,8 +368,9 @@ function offerTurns(engine: TurnedEngine, file: Blob): void {
     },
     turn: (by, pages) => (engine.turn(by, pages), redraw()),
     reset: () => (engine.reset(), redraw()),
-    save: () => openPdfTools('arrange', undefined, engine.turns),
+    save: () => openPdfTools('arrange', undefined, { turns: engine.turns }),
   });
+  side!.onSaveLights = () => void marker!.strokes().then((strokes) => openPdfTools('write', undefined, { turns: engine.turns, strokes })).catch(console.error);
   turnMenu.addEventListener('beforetoggle', (event) => {
     if (event.newState !== 'open') return;
     menu.refresh();
@@ -690,7 +694,9 @@ function showDocument(engine: Engine, { name, words, saved, notes: notebook, boo
   showPart('pages');
   const current = (view = new PageView(scroller, $('pages'), engine));
   content = words;
-  const panel = (side = new Side($('side'), current, engine, words, name));
+  const shelves = group ? books.map((book, i) => ({ book, first: (engine as JoinedEngine).parts[i].first, secret: 'members' in file && !!file.members[i].password })) : [{ book: books[0], first: 0, secret: password !== '' }];
+  const highlighter = (marker = new Marker(scroller, $('pages'), current, engine, words, shelves));
+  const panel = (side = new Side($('side'), current, engine, words, name, highlighter));
   const memory = new ViewMemory(current, panel, saved, !group);
   let pane!: NotesPane;
   /** 노트 칸이 보여 주는 문서 */
@@ -709,7 +715,10 @@ function showDocument(engine: Engine, { name, words, saved, notes: notebook, boo
   source = { engine, notebook, content: file };
   let firstPage = '';
 
+  let scale = current.scale;
   const refresh = () => {
+    if (scale !== current.scale) highlighter.moved();
+    scale = current.scale;
     if (document.activeElement !== pageInput) pageInput.value = String(current.current + 1);
     $('page-count').textContent = engine.complete ? String(current.pageCount) : `${current.pageCount}…`;
     $('zoom').textContent = `${Math.round(current.scale * 100)}%`;
@@ -744,6 +753,7 @@ function showDocument(engine: Engine, { name, words, saved, notes: notebook, boo
   for (const book of books) {
     book.onChange = () => {
       pane.refresh();
+      highlighter.refresh();
       show?.notesChanged();
       panel.noted = (page) => notebook.textAt(page) !== '';
     };
@@ -846,6 +856,9 @@ let starting = false;
 async function startShow(how: 'dialog' | 'first' | 'current' | 'presenter'): Promise<void> {
   if (!view || !source || show || starting) return;
   starting = true;
+  toolMenu.hidePopover();
+  turnMenu.hidePopover();
+  marker?.clear();
   const from = source;
   const started = await Show.start(from, view.current, how).catch((error) => (console.error(error), undefined));
   starting = false;
@@ -874,7 +887,8 @@ async function copyPage(): Promise<void> {
   if (!view || !content) return;
   const { text } = await content.textOf(view.current);
   let label = '글자 없음';
-  if (text.trim()) {
+  if (source?.engine.copyBlocked?.(view.current)) label = '복사 막힌 문서';
+  else if (text.trim()) {
     label = await navigator.clipboard.writeText(text).then(
       () => '복사함',
       (error) => (console.error(error), '복사 실패'),
@@ -1001,6 +1015,7 @@ window.addEventListener('keydown', (event) => {
   if (tools.open || organizer.open || hangul.open || deck.open || renamer.open || editor.open) return;
   if (place) return photoKey(event);
   if (!view || !side) return;
+  if (marker?.key(event)) return event.preventDefault();
   if (event.ctrlKey && event.key.toLowerCase() === 'f') {
     event.preventDefault();
     side.open('search');

@@ -212,6 +212,11 @@ export class Easel {
     this.onMarks?.(before);
   }
 
+  /** 문서를 보면서 칠한 것을 옮겨 놓는다. */
+  bring(marks: readonly Omit<Mark, 'id'>[]): void {
+    this.marks = [...this.marks, ...marks.map((mark) => ({ ...mark, id: ++this.last }))];
+  }
+
   erase(id: number): void {
     if (!this.locked) this.change(this.marks.filter((mark) => mark.id !== id));
   }

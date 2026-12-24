@@ -1,0 +1,457 @@
+import { Caret } from './caret.ts';
+import type { Content } from './content.ts';
+import { button, element } from './dom.ts';
+import type { Engine } from './engines/types.ts';
+import type { Box } from './engines/text.ts';
+import { byPlace, LIGHTS, painted, placeIn, trimmed, wordAt, type Light, type Span } from './lights.ts';
+import type { Notebook } from './notebook.ts';
+import type { Mark, PageView } from './viewer.ts';
+
+/** 이만큼 움직이기 전에는 끈 것이 아니라 누른 것이다. */
+const SLACK = 4;
+/** 끌다가 위아래 끝에 다가가면 저절로 넘긴다. */
+const EDGE = 28;
+/** 글자 자리를 기억해 두는 페이지 수 */
+const KEPT = 24;
+
+/** 한 문서의 기록. 묶음에서는 여러 개이고 first 는 묶음에서 그 문서가 시작하는 페이지다. */
+export interface Shelf {
+  book: Notebook;
+  first: number;
+  /** 암호가 걸린 문서. 칠한 글을 기록에 남기지 않는다. */
+  secret: boolean;
+}
+
+/** 형광펜 하나와, 그것이 든 기록 */
+export interface Item {
+  light: Light;
+  shelf: Shelf;
+}
+
+/** 칠한 곳 하나를 새 PDF 에 얹을 모양. 자리는 보이는 페이지에 대한 비율이다. */
+export interface Stroke {
+  page: number;
+  rect: { x: number; y: number; w: number; h: number };
+  color: string;
+  memo: string;
+}
+
+type Point = { page: number; at: number };
+
+/** 문서 위에서 글을 끌어 고르고, 복사하고, 형광펜을 칠하고, 메모를 붙인다. */
+export class Marker {
+  onChange?: () => void;
+  private view: PageView;
+  private engine: Engine;
+  private content: Content;
+  private shelves: readonly Shelf[];
+  private scroller: HTMLElement;
+  private carets = new Map<number, Promise<Caret>>();
+  /** 고른 글의 양 끝. 뒤쪽이 먼저일 수도 있다. */
+  private picked: { from: Point; to: Point } | undefined;
+  private drag: { x: number; y: number; from: Promise<Point>; moving: boolean; last: PointerEvent } | undefined;
+  private aiming: Promise<void> = Promise.resolve();
+  private frame = 0;
+  private painting = 0;
+  private bar = element('div', { className: 'pick-bar', hidden: true });
+  /** 단추 줄이 붙어 있는 자리 */
+  private anchor: { page: number; box: Box } | undefined;
+  /** 메모를 고치고 있는 형광펜 */
+  private open: Item | undefined;
+
+  constructor(scroller: HTMLElement, list: HTMLElement, view: PageView, engine: Engine, content: Content, shelves: readonly Shelf[]) {
+    this.scroller = scroller;
+    this.view = view;
+    this.engine = engine;
+    this.content = content;
+    this.shelves = shelves;
+    list.append(this.bar);
+    scroller.addEventListener('pointerdown', this.press);
+    scroller.addEventListener('pointermove', this.hover);
+    scroller.addEventListener('dblclick', this.word);
+  }
+
+  // ── 보여 주기 ──
+
+  /** 뷰어가 페이지를 그릴 때마다 묻는다. */
+  async marksOn(page: number): Promise<Mark[]> {
+    const lights = this.itemsOn(page);
+    const span = this.spanOn(page);
+    if (!lights.length && !span) return [];
+    const text = await this.content.textOf(page);
+    const marks: Mark[] = [];
+    for (const { light } of lights) {
+      const place = placeIn(text.text, light);
+      if (!place) continue;
+      const boxes = text.boxes(...place);
+      boxes.forEach((box, i) => marks.push({ box, strong: false, color: light.color, noted: !!light.memo && i === boxes.length - 1 }));
+    }
+    if (span) for (const box of text.boxes(span.from, Math.min(span.to, text.text.length))) marks.push({ box, strong: false, picked: true });
+    return marks;
+  }
+
+  /** 모든 형광펜. 자리를 잃은 것이 뒤에 온다. */
+  get items(): Item[] {
+    return this.shelves.flatMap((shelf) => [...shelf.book.lights].sort(byPlace).map((light) => ({ light, shelf })));
+  }
+
+  pageOf({ light, shelf }: Item): number | undefined {
+    return light.page === null ? undefined : shelf.first + light.page;
+  }
+
+  async quoteOf(item: Item): Promise<string> {
+    const page = this.pageOf(item);
+    if (page === undefined || page >= this.engine.pages.length) return item.light.quote;
+    const { text } = await this.content.textOf(page);
+    const place = placeIn(text, item.light);
+    return place ? text.slice(...place) : item.light.quote;
+  }
+
+  /** 기록이 바뀌었을 때 부른다. */
+  refresh(): void {
+    if (this.open && !this.find(this.open)) this.close();
+    this.paint();
+    this.onChange?.();
+  }
+
+  /** 페이지의 크기나 방향, 확대율이 바뀌었을 때 부른다. */
+  moved(turned = false): void {
+    if (turned) this.carets.clear();
+    if (turned) this.clear();
+    else this.settle();
+  }
+
+  async show(item: Item): Promise<void> {
+    const page = this.pageOf(item);
+    if (page === undefined || page >= this.engine.pages.length) return;
+    const text = await this.content.textOf(page);
+    const place = placeIn(text.text, item.light);
+    const boxes = place ? text.boxes(...place) : [];
+    this.view.goTo(page);
+    if (!boxes.length) return;
+    this.view.reveal(page, boxes[0]);
+    this.card(item, page, boxes[boxes.length - 1]);
+  }
+
+  /** 칠한 것을 모두 새 PDF 에 얹을 모양으로 */
+  async strokes(): Promise<Stroke[]> {
+    const strokes: Stroke[] = [];
+    for (const item of this.items) {
+      const page = this.pageOf(item);
+      if (page === undefined || page >= this.engine.pages.length) continue;
+      const text = await this.content.textOf(page);
+      const place = placeIn(text.text, item.light);
+      if (!place) continue;
+      const { width, height } = this.engine.pages[page];
+      const { color, memo } = item.light;
+      text.boxes(...place).forEach(({ x, y, w, h }, i) => strokes.push({ page, rect: { x: x / width, y: y / height, w: w / width, h: h / height }, color, memo: i ? '' : memo }));
+    }
+    return strokes;
+  }
+
+  remove({ light, shelf }: Item): void {
+    this.close();
+    shelf.book.lights = shelf.book.lights.filter((each) => each.id !== light.id);
+  }
+
+  // ── 고르기 ──
+
+  /** 이 자리에서 다룬 글쇠이면 true */
+  key(event: KeyboardEvent): boolean {
+    if (event.key === 'Escape' && (this.picked || !this.bar.hidden)) {
+      this.clear();
+      return true;
+    }
+    const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
+    if (event.ctrlKey && event.key.toLowerCase() === 'c' && this.picked && !typing) {
+      void this.copy();
+      return true;
+    }
+    return false;
+  }
+
+  clear(): void {
+    this.picked = undefined;
+    this.close();
+    this.paint();
+  }
+
+  private itemsOn(page: number): Item[] {
+    const shelf = this.shelfAt(page);
+    return shelf.book.lights.filter((light) => light.page === page - shelf.first).map((light) => ({ light, shelf }));
+  }
+
+  private shelfAt(page: number): Shelf {
+    return this.shelves.findLast(({ first }) => first <= page)!;
+  }
+
+  private find({ light, shelf }: Item): Light | undefined {
+    return shelf.book.lights.find(({ id }) => id === light.id);
+  }
+
+  private caretOf(page: number): Promise<Caret> {
+    let known = this.carets.get(page);
+    if (!known) {
+      known = this.content.textOf(page).then((text) => new Caret(text));
+      known.catch(() => this.carets.delete(page));
+      this.carets.set(page, known);
+      if (this.carets.size > KEPT) this.carets.delete(this.carets.keys().next().value!);
+    }
+    return known;
+  }
+
+  private async pointAt(clientX: number, clientY: number): Promise<Point> {
+    const { page, x, y } = this.view.spotAt(clientX, clientY);
+    return { page, at: (await this.caretOf(page)).near(x, y) ?? 0 };
+  }
+
+  private press = (event: PointerEvent) => {
+    const target = event.target as Element;
+    if (event.button !== 0 || event.pointerType === 'touch' || this.bar.contains(target)) return;
+    this.clear();
+    if (!target.closest('.page')) return;
+    this.drag = { x: event.clientX, y: event.clientY, from: this.pointAt(event.clientX, event.clientY), moving: false, last: event };
+    this.drag.from.catch(console.error);
+    window.addEventListener('pointermove', this.follow);
+    window.addEventListener('pointerup', this.release);
+    window.addEventListener('pointercancel', this.release);
+  };
+
+  private follow = (event: PointerEvent) => {
+    const { drag } = this;
+    if (!drag) return;
+    drag.last = event;
+    if (!drag.moving) {
+      if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < SLACK) return;
+      drag.moving = true;
+      this.frame = requestAnimationFrame(this.roll);
+    }
+    this.aim();
+  };
+
+  /** 끌던 채로 위아래 끝에 있으면 이어서 넘긴다. */
+  private roll = () => {
+    const { drag, scroller } = this;
+    if (!drag?.moving) return;
+    const { top, bottom } = scroller.getBoundingClientRect();
+    const { clientY } = drag.last;
+    const by = clientY < top + EDGE ? clientY - top - EDGE : clientY > bottom - EDGE ? clientY - bottom + EDGE : 0;
+    const before = scroller.scrollTop;
+    if (by) scroller.scrollTop += Math.max(-30, Math.min(30, by / 2));
+    if (scroller.scrollTop !== before) this.aim();
+    this.frame = requestAnimationFrame(this.roll);
+  };
+
+  private aim(): void {
+    const { drag } = this;
+    if (!drag) return;
+    const { clientX, clientY } = drag.last;
+    this.aiming = Promise.all([drag.from, this.pointAt(clientX, clientY)]).then(([from, to]) => {
+      // 그사이 다른 곳을 새로 눌렀다.
+      if (this.drag !== drag) return;
+      this.picked = { from, to };
+      this.paint();
+    }, console.error);
+  }
+
+  private release = (event: PointerEvent) => {
+    window.removeEventListener('pointermove', this.follow);
+    window.removeEventListener('pointerup', this.release);
+    window.removeEventListener('pointercancel', this.release);
+    cancelAnimationFrame(this.frame);
+    const { drag } = this;
+    if (!drag) return;
+    if (drag.moving) {
+      void this.aiming.then(() => {
+        if (this.drag !== drag) return;
+        this.drag = undefined;
+        return this.offer();
+      }).catch(console.error);
+      return;
+    }
+    this.drag = undefined;
+    if (event.type === 'pointerup') void this.tap(event.clientX, event.clientY).catch(console.error);
+  };
+
+  private word = (event: MouseEvent) => {
+    if (!(event.target as Element).closest('.page')) return;
+    void (async () => {
+      const { page, x, y } = this.view.spotAt(event.clientX, event.clientY);
+      const caret = await this.caretOf(page);
+      if (!caret.over(x, y)) return;
+      const [from, to] = wordAt(caret.text, caret.near(x, y)!);
+      this.picked = { from: { page, at: from }, to: { page, at: to } };
+      this.paint();
+      await this.offer();
+    })().catch(console.error);
+  };
+
+  /** 칠한 곳을 누르면 메모를 연다. */
+  private async tap(clientX: number, clientY: number): Promise<void> {
+    const { page, x, y } = this.view.spotAt(clientX, clientY);
+    const found = await this.itemAt(page, x, y);
+    if (found) this.card(found.item, page, found.last);
+  }
+
+  private async itemAt(page: number, x: number, y: number): Promise<{ item: Item; last: Box } | undefined> {
+    const items = this.itemsOn(page);
+    if (!items.length) return undefined;
+    const text = await this.content.textOf(page);
+    // 겹쳤으면 나중에 칠한 것
+    for (const item of items.reverse()) {
+      const place = placeIn(text.text, item.light);
+      const boxes = place ? text.boxes(...place) : [];
+      if (boxes.some((box) => x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h)) return { item, last: boxes[boxes.length - 1] };
+    }
+    return undefined;
+  }
+
+  private hover = (event: PointerEvent) => {
+    if (event.buttons || event.pointerType === 'touch' || !(event.target as Element).closest('.page')) return;
+    const { page, x, y } = this.view.spotAt(event.clientX, event.clientY);
+    const host = this.view.hostOf(page);
+    void (async () => {
+      const over = (await this.caretOf(page)).over(x, y);
+      const memo = over ? (await this.itemAt(page, x, y))?.item.light.memo ?? '' : '';
+      host.style.cursor = over ? 'text' : '';
+      if (host.title !== memo) host.title = memo;
+    })().catch(console.error);
+  };
+
+  /** 이 페이지에서 고른 부분. 끝을 모르면 무한대이다. */
+  private spanOn(page: number): Span | undefined {
+    if (!this.picked) return undefined;
+    const { from: a, to: b } = this.picked;
+    const [from, to] = a.page < b.page || (a.page === b.page && a.at <= b.at) ? [a, b] : [b, a];
+    if (page < from.page || page > to.page) return undefined;
+    const span = { page, from: page === from.page ? from.at : 0, to: page === to.page ? to.at : Infinity };
+    return span.from < span.to ? span : undefined;
+  }
+
+  /** 고른 글을 페이지마다 나눈 것 */
+  private async spans(): Promise<(Span & { text: string })[]> {
+    if (!this.picked) return [];
+    const { from, to } = this.picked;
+    const spans: (Span & { text: string })[] = [];
+    for (let page = Math.min(from.page, to.page); page <= Math.max(from.page, to.page); page++) {
+      const span = this.spanOn(page);
+      if (!span) continue;
+      const { text } = await this.content.textOf(page);
+      const kept = trimmed({ ...span, to: Math.min(span.to, text.length) }, text);
+      if (kept) spans.push({ ...kept, text: text.slice(kept.from, kept.to) });
+    }
+    return spans;
+  }
+
+  private paint(): void {
+    cancelAnimationFrame(this.painting);
+    this.painting = requestAnimationFrame(() => this.view.refreshMarks());
+  }
+
+  // ── 단추 줄과 메모 ──
+
+  /** 고른 글 아래에 할 일을 보여 준다. */
+  private async offer(): Promise<void> {
+    const { picked } = this;
+    const spans = await this.spans();
+    if (picked !== this.picked) return;
+    const last = spans.at(-1);
+    if (!last) return this.clear();
+    const box = (await this.content.textOf(last.page)).boxes(last.from, last.to).at(-1);
+    if (picked !== this.picked || !box) return;
+    const copy = button('복사', () => void this.copy(), { title: 'Ctrl+C' });
+    const memo = button('메모', () => void this.light(LIGHTS[0][1], true));
+    this.place(last.page, box, copy, swatches('', (color) => void this.light(color, false)), memo);
+  }
+
+  private async copy(): Promise<void> {
+    const spans = await this.spans();
+    if (!spans.length) return;
+    if (spans.some(({ page }) => this.engine.copyBlocked?.(page))) return this.say('만든 사람이 복사를 막아 둔 문서입니다.');
+    await navigator.clipboard.writeText(spans.map(({ text }) => text).join('\n')).then(
+      () => this.say('복사했습니다.'),
+      (error) => (console.error(error), this.say('복사하지 못했습니다.')),
+    );
+  }
+
+  private async light(color: string, memo: boolean): Promise<void> {
+    const spans = await this.spans();
+    const shelves = new Set(spans.map(({ page }) => this.shelfAt(page)));
+    for (const { book } of shelves) {
+      if (book.locked) return this.say('이 문서가 다른 탭이나 창에도 열려 있어 표시할 수 없습니다. 그곳을 닫고 다시 열어 주세요.');
+      if (!book.ready) return this.say('기록을 불러오는 중입니다. 잠시 뒤에 다시 해 주세요.');
+    }
+    let first: Item | undefined;
+    for (const { page, from, to, text } of spans) {
+      const shelf = this.shelfAt(page);
+      const { book } = shelf;
+      const id = Math.max(0, ...book.lights.map((light) => light.id)) + 1;
+      const light: Light = { id, page: page - shelf.first, from, to, quote: shelf.secret ? '' : text, color, memo: '' };
+      book.lights = painted(book.lights, light);
+      first ??= { light, shelf };
+    }
+    this.clear();
+    if (memo && first) await this.show(first);
+  }
+
+  /** 칠한 곳의 메모와 색을 고친다. */
+  private card(item: Item, page: number, box: Box): void {
+    const { book } = item.shelf;
+    const now = this.find(item);
+    if (!now) return;
+    this.picked = undefined;
+    const change = (next: Partial<Light>) => (book.lights = book.lights.map((light) => (light.id === item.light.id ? { ...light, ...next } : light)));
+    const area = element('textarea', { value: now.memo, placeholder: '메모를 적으세요', ariaLabel: '메모', maxLength: 5000, disabled: book.locked });
+    area.oninput = () => change({ memo: area.value });
+    const parts: Node[] = book.locked
+      ? [element('p', { className: 'hint' }, '다른 탭이나 창에도 열려 있어 볼 수만 있습니다.')]
+      : [element('div', { className: 'pick-row' }, swatches(now.color, (color) => (change({ color }), this.card(item, page, box))), button('지우기', () => this.remove(item)), button('닫기', () => this.clear()))];
+    this.place(page, box, area, ...parts);
+    this.bar.classList.add('open');
+    this.open = item;
+    if (!book.locked) area.focus({ preventScroll: true });
+  }
+
+  private place(page: number, box: Box, ...parts: Node[]): void {
+    this.bar.classList.remove('open');
+    this.open = undefined;
+    this.anchor = { page, box };
+    this.bar.replaceChildren(...parts);
+    this.bar.hidden = false;
+    this.settle();
+  }
+
+  /** 고른 글 바로 아래, 화면 안에 놓는다. 아래에 자리가 없으면 위에 놓는다. */
+  private settle(): void {
+    if (!this.anchor || this.bar.hidden) return;
+    const { x, y, w, h } = this.view.boardAt(this.anchor.page, this.anchor.box);
+    const { scrollLeft, scrollTop, clientWidth, clientHeight } = this.scroller;
+    const { offsetWidth, offsetHeight } = this.bar;
+    const below = y + h + 8;
+    const above = y - offsetHeight - 8;
+    this.bar.style.left = `${Math.max(scrollLeft + 8, Math.min(x + w - offsetWidth / 2, scrollLeft + clientWidth - offsetWidth - 8))}px`;
+    this.bar.style.top = `${below + offsetHeight > scrollTop + clientHeight && above > scrollTop ? above : below}px`;
+  }
+
+  private say(text: string): void {
+    if (!this.anchor || this.bar.hidden) return;
+    const { page, box } = this.anchor;
+    this.place(page, box, element('span', { role: 'status' }, text));
+  }
+
+  private close(): void {
+    this.bar.hidden = true;
+    this.bar.replaceChildren();
+    this.anchor = this.open = undefined;
+  }
+}
+
+function swatches(now: string, choose: (color: string) => void): HTMLElement {
+  const made = element('div', { className: 'swatches', role: 'group', ariaLabel: '형광펜 색' });
+  for (const [name, color] of LIGHTS) {
+    const swatch = button('', () => choose(color), { ariaLabel: `형광펜 ${name}`, title: `형광펜 ${name}`, ariaPressed: String(color === now) });
+    swatch.style.setProperty('--swatch', color);
+    made.append(swatch);
+  }
+  return made;
+}

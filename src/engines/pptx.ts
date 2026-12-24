@@ -71,14 +71,12 @@ export async function openPptx(data: ArrayBuffer): Promise<Engine> {
         host.replaceChildren();
       };
     },
-    async text(index) {
-      return stagedText(() => {
-        staged?.dispose();
-        stage.replaceChildren();
-        staged = viewer.renderSlideToContainer(index, stage, 1);
-        return new DomText(stage);
-      });
-    },
+    text: stagedText((index) => {
+      staged?.dispose();
+      stage.replaceChildren();
+      staged = viewer.renderSlideToContainer(index, stage, 1);
+      return new DomText(stage);
+    }),
     outline: async () => titles,
     notes: () => notesOf(file, presentation.slides),
     close() {

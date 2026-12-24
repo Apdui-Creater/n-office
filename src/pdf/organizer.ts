@@ -44,6 +44,8 @@ import type { Paper } from './paper.ts';
 import type { PhotoPage } from './photos.ts';
 import { formPages } from './sheet.ts';
 import { decorate, drawPage, drawPhoto, Thumbs, type Look } from './thumbs.ts';
+import { LIGHTS } from '../lights.ts';
+import type { Stroke } from '../marker.ts';
 import { turnOf, type Turns } from '../turned.ts';
 
 export type PdfTool = 'merge' | 'arrange' | 'split' | 'document' | 'word' | 'album' | 'image' | Decor | 'steps' | 'write' | 'form' | 'hide' | 'secret' | 'scan';
@@ -101,6 +103,12 @@ interface Page {
   /** 0부터 */
   readonly index: number;
   readonly turns: number;
+}
+
+/** 문서를 보면서 돌린 것과 칠한 것 */
+export interface Seen {
+  turns: Turns;
+  strokes?: Stroke[];
 }
 
 type Small = { size: Size; image: ImageBitmap };
@@ -235,10 +243,10 @@ export class Organizer {
 
   /**
    * `own` 이면 이 창에서 보던 문서부터 담는다. 그 문서를 연 암호를 다시 묻지 않는다.
-   * `turns` 는 보면서 돌린 것이다. 그대로 담고 바로 저장한다. 암호가 걸렸으면 암호가 빠진다는 안내를 보고 직접 저장하게 한다.
+   * `seen` 은 보면서 돌리거나 칠한 것이다. 보이던 대로 담고 바로 저장한다. 암호가 걸렸으면 암호가 빠진다는 안내를 보고 직접 저장하게 한다.
    * `lent` 는 묶음 화면이 이미 담아 둔 파일이다. 닫을 때 그대로 돌려준다.
    */
-  async show(tool: PdfTool, { own = false, password = '', task, lent, turns }: { own?: boolean; turns?: Turns; password?: string | ((file: ImageFile) => string); task?: Task; lent?: ImageFile[] }): Promise<void> {
+  async show(tool: PdfTool, { own = false, password = '', task, lent, seen }: { own?: boolean; seen?: Seen; password?: string | ((file: ImageFile) => string); task?: Task; lent?: ImageFile[] }): Promise<void> {
     this.lent = lent;
     this.host.hidden = false;
     this.turn++;
@@ -265,8 +273,8 @@ export class Organizer {
     if (task) this.use(task);
     this.choose(tool);
     const { turn } = this;
-    this.add(lent ?? (await openBench('pdf', own)), password, turns);
-    if (!turns) return;
+    this.add(lent ?? (await openBench('pdf', own)), password, seen);
+    if (!seen) return;
     await this.adding;
     if (turn === this.turn && !this.pages.some(({ entry }) => entry.password)) await this.saveAll();
   }
@@ -326,7 +334,7 @@ export class Organizer {
   }
 
   /** 하나씩 차례로 연다. 암호를 묻는 창이 겹치지 않는다. */
-  private add(files: ImageFile[], password: string | ((file: ImageFile) => string) = '', turns?: Turns): void {
+  private add(files: ImageFile[], password: string | ((file: ImageFile) => string) = '', seen?: Seen): void {
     const { turn } = this;
     for (const file of files) {
       const note = element('span', { className: 'recent-place' }, '여는 중…');
@@ -338,7 +346,7 @@ export class Organizer {
       this.loading++;
       this.adding = this.adding.then(async () => {
         if (turn !== this.turn) return;
-        if (this.entries.includes(entry)) await this.load(entry, turn, turns);
+        if (this.entries.includes(entry)) await this.load(entry, turn, seen);
         if (turn !== this.turn) return;
         this.loading--;
         this.draw();
@@ -348,12 +356,12 @@ export class Organizer {
     this.draw();
   }
 
-  private async load(entry: Entry, turn: number, turns: Turns = { pages: [], rest: 0 }): Promise<void> {
+  private async load(entry: Entry, turn: number, seen?: Seen): Promise<void> {
     try {
       const data = await readFile(entry);
       const kind = detectImage(new Uint8Array(data));
       if (kind) await this.readPhoto(entry, data, kind);
-      else entry.doc = await this.readPdf(entry, await this.asPdf(entry, data));
+      else entry.doc = await this.readPdf(entry, await this.asPdf(entry, data, !!seen));
       if (turn !== this.turn || !this.entries.includes(entry)) return release(entry);
       if (entry.made && entry.doc!.numPages !== entry.made.pages) throw new DocumentError(`PDF로 바꾸지 못함: ${entry.made.pages}페이지인 문서가 ${entry.doc!.numPages}페이지가 됨`, '');
       if (entry.doc && !entry.made) entry.forms = await formPages(entry.doc);
@@ -362,8 +370,9 @@ export class Organizer {
       const warnings = (entry.warnings ?? []).map((text) => ` · ${text}`).join('');
       const moving = kind && isMoving(new Uint8Array(data), kind) ? ' · 첫 장면만' : '';
       entry.note.textContent = entry.what = kind ? `사진${many}${moving}` : `${count}페이지${entry.password ? ' · 암호' : ''}${warnings}`;
-      const added = Array.from({ length: count }, (_, index): Page => ({ entry, index, turns: turnOf(turns, index) }));
+      const added = Array.from({ length: count }, (_, index): Page => ({ entry, index, turns: seen ? turnOf(seen.turns, index) : 0 }));
       this.pages = [...this.pages, ...added];
+      if (seen?.strokes) this.easel.bring(seen.strokes.filter(({ page }) => page < count).map(({ page, rect, color, memo }) => ({ on: nameOf(entry, page), kind: 'light', turns: turnOf(seen.turns, page), rect, color, text: memo, size: 12 })));
       this.past = [];
     } catch (error) {
       if (turn !== this.turn) return;
@@ -386,11 +395,12 @@ export class Organizer {
     }
   }
 
-  private async asPdf(entry: Entry, data: ArrayBuffer): Promise<ArrayBuffer> {
+  private async asPdf(entry: Entry, data: ArrayBuffer, changes: boolean): Promise<ArrayBuffer> {
     const format = detectFormat(new Uint8Array(data))!;
     if (format === 'pdf') return data;
     entry.note.textContent = 'PDF로 바꾸는 중…';
     const { data: made, headings, pages, notes } = await convert(data, this.opening.signal, (text) => (entry.note.textContent = text), {
+      changes,
       askPassword: (retry) => this.askFor(entry, retry),
     });
     entry.made = { data: new Blob([made]), format, headings, pages };
@@ -1377,7 +1387,6 @@ const typing = (target: EventTarget | null) =>
 
 const nameOf = (entry: Entry, index: number) => `${entry.file.id}/${index}`;
 
-const LIGHTS: [string, string][] = [['노랑', '#ffe14d'], ['초록', '#a5ec8c'], ['분홍', '#ffb3d1'], ['파랑', '#a6dcff']];
 const INKS: [string, string][] = [['검정', '#111111'], ['빨강', '#d12828'], ['파랑', '#1a52c4'], ['초록', '#00836d']];
 const HOW: Record<MarkKind, string> = {
   light: '글 위를 끌면 글줄에 맞춰 칠합니다.',

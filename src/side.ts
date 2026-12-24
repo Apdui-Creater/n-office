@@ -5,6 +5,8 @@ import { LazyPages } from './lazy.ts';
 import type { Heading } from './outline.ts';
 import type { Pane } from './platform.ts';
 import { find, fold, snippet, type Match } from './search.ts';
+import { LightsPane } from './lights-pane.ts';
+import type { Marker } from './marker.ts';
 import { SummaryPane } from './summary-pane.ts';
 import type { Mark, PageView } from './viewer.ts';
 
@@ -12,13 +14,17 @@ const THUMBNAIL_WIDTH = 132;
 /** 목록이 너무 길면 화면이 느려진다. 넘는 결과도 다음·이전으로는 갈 수 있다. */
 const MAX_LISTED = 300;
 const TYPING_DELAY = 200;
-const PANES: Record<Pane, string> = { outline: '목차', pages: '페이지', search: '검색', summary: '요약' };
+const PANES: Record<Pane, string> = { outline: '목차', pages: '페이지', search: '검색', summary: '요약', lights: '표시' };
 
 /** 왼쪽 칸. 한 창은 문서 하나만 보여 주므로 창이 닫힐 때까지 그대로 쓴다. */
 export class Side {
   /** 닫혀 있으면 undefined */
   pane: Pane | undefined;
   onChange?: () => void;
+  /** 칠한 것을 넣은 새 PDF 를 만든다. */
+  set onSaveLights(save: () => void) {
+    this.lights.onSave = save;
+  }
   /** 미리보기에서 표시할, 노트가 있는 페이지 */
   set noted(has: (page: number) => boolean) {
     this.thumbnails.markNotes(has);
@@ -33,8 +39,9 @@ export class Side {
   private thumbnails: ThumbnailPane;
   readonly search: SearchPane;
   private summary: SummaryPane;
+  private lights: LightsPane;
 
-  constructor(host: HTMLElement, view: PageView, engine: Engine, content: Content, name: string) {
+  constructor(host: HTMLElement, view: PageView, engine: Engine, content: Content, name: string, marker: Marker) {
     this.host = host;
     this.content = content;
     this.outline = new OutlinePane(view, content);
@@ -44,8 +51,9 @@ export class Side {
       this.open('search');
       this.search.find(word);
     });
-    view.marksOn = async (page) => [...(await this.search.marksOn(page)), ...(await this.summary.marksOn(page))];
-    this.bodies = { outline: this.outline.body, pages: this.thumbnails.body, search: this.search.body, summary: this.summary.body };
+    this.lights = new LightsPane(marker);
+    view.marksOn = async (page) => [...(await marker.marksOn(page)), ...(await this.search.marksOn(page)), ...(await this.summary.marksOn(page))];
+    this.bodies = { outline: this.outline.body, pages: this.thumbnails.body, search: this.search.body, summary: this.summary.body, lights: this.lights.body };
     const tabs = element('div', { className: 'side-tabs' });
     tabs.setAttribute('role', 'tablist');
     for (const [pane, label] of Object.entries(PANES) as [Pane, string][]) {
@@ -91,12 +99,13 @@ export class Side {
       this.bodies[name].hidden = name !== pane;
     }
     this.update();
-    if (pane !== 'pages') void this.content.read();
+    if (pane !== 'pages' && pane !== 'lights') void this.content.read();
   }
 
   /** 페이지가 늘었거나 보는 페이지가 바뀌었을 때 부른다. */
   update(): void {
     if (this.pane === 'pages') this.thumbnails.update();
+    if (this.pane === 'lights') this.lights.draw();
     if (this.pane === 'outline') this.outline.markCurrent();
   }
 
@@ -108,7 +117,7 @@ export class Side {
   /** 새로 정해진 페이지의 글도 읽는다. 왼쪽 칸을 쓰지 않으면 읽지 않는다. */
   pagesAdded(): void {
     this.update();
-    if (this.content.pages.length || (this.pane && this.pane !== 'pages')) void this.content.read();
+    if (this.content.pages.length || (this.pane && this.pane !== 'pages' && this.pane !== 'lights')) void this.content.read();
   }
 }
 

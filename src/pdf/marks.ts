@@ -64,7 +64,7 @@ export async function drawMarks(doc: PDFDocument, page: PDFPage, marks: Placed[]
       case 'light': {
         const box = boxOf(matrix, x, top - h, w, h);
         const made = shape(box, [setGraphicsState('Look'), setFillingColor(colorOf(mark.color)), rectangle(x, top - h, w, h), fill()], { ExtGState: { Look: { Type: 'ExtGState', BM: 'Multiply' } } });
-        annotate(page, 'Highlight', box, made, { QuadPoints: quad(matrix, x, top - h, w, h), C: rgbOf(mark.color) });
+        annotate(page, 'Highlight', box, made, { QuadPoints: quad(matrix, x, top - h, w, h), C: rgbOf(mark.color), ...(mark.text && { Contents: PDFHexString.fromText(mark.text) }) });
         break;
       }
       case 'memo': {

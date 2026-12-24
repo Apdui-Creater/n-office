@@ -102,6 +102,8 @@ export async function openPdf(data: ArrayBuffer, { signal, askPassword }: OpenOp
     void askPassword(wrongPassword(reason)).then(answer, () => task.destroy());
   };
   const doc = await task.promise;
+  const allowed = await doc.getPermissions();
+  const blocked = !!allowed && !allowed.has(pdfjs.PermissionFlag.COPY);
 
   const sizeOf = async (index: number): Promise<PageSize> => {
     const { width, height } = (await doc.getPage(index + 1)).getViewport({ scale: PX_PER_PT });
@@ -131,6 +133,7 @@ export async function openPdf(data: ArrayBuffer, { signal, askPassword }: OpenOp
     },
     text: async (index) => textOf(await doc.getPage(index + 1)),
     outline: () => outlineOf(doc),
+    copyBlocked: () => blocked,
     close() {
       closed = true;
       void task.destroy();

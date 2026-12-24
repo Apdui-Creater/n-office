@@ -59,5 +59,7 @@ export interface Engine {
   outline(): Promise<Heading[]>;
   /** 파일에 든 페이지별 발표노트. 노트를 담는 형식에만 있다. */
   notes?(): Promise<string[]>;
+  /** 만든 사람이 글을 복사하지 못하게 막은 페이지인가. 모르면 막지 않은 것이다. */
+  copyBlocked?(page: number): boolean;
   close(): void;
 }
