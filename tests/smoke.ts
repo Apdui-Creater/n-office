@@ -637,7 +637,7 @@ async function lightPages(): Promise<void> {
     // 돌린 페이지에서도 글을 따라 그어야 한다. PDF 안의 자리는 돌리기 전의 것이라 언제나 옆으로 길다.
     const long = notes.filter(({ rect: [left, bottom, right, top] }) => right - left > top - bottom);
     check(long.length * 2 > notes.length, '표시가 글이 흐르는 쪽으로 그어짐', name, `${long.length}/${notes.length}`);
-    await doc.destroy();
+    await doc.loadingTask.destroy();
     rmSync(join(folder, made));
     check(readFileSync(file).equals(original), '원본은 그대로', name);
   }
