@@ -64,11 +64,12 @@ function likeness(text: string, at: number, { quote, before, after }: Light): nu
   return same;
 }
 
-/** 바뀐 문서에서 자리를 다시 찾는다. 글이 그대로인 페이지로 옮기고, 없으면 앞뒤 글까지 맞는 한 곳으로 옮긴다. 확실하지 않으면 자리를 비운다. */
-export function replace(lights: readonly Light[], pages: readonly { text: string; key: string }[]): Light[] {
+/** 바뀐 문서에서 자리를 다시 찾는다. 글이 그대로인 페이지로 옮기고, 없으면 앞뒤 글까지 맞는 한 곳으로 옮긴다. 확실하지 않으면 자리를 비운다. steady 는 페이지 수가 그대로라는 뜻이고, 그때는 글이 똑같은 페이지가 여럿이어도 원래 번호에 둔다. */
+export function replace(lights: readonly Light[], pages: readonly { text: string; key: string }[], steady = false): Light[] {
   return lights.map((light) => {
     const { quote, key, before, after } = light;
     const same = key ? pages.flatMap((page, i) => (page.key === key ? [i] : [])) : [];
+    if (steady && light.page !== null && same.includes(light.page)) return light;
     if (same.length === 1 && placeIn(pages[same[0]].text, light)) return { ...light, page: same[0] };
     if (!quote || same.length > 1) return { ...light, page: null };
     const spots = pages.flatMap(({ text }, page) => {

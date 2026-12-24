@@ -69,6 +69,10 @@ test('문서가 바뀌면 칠한 글을 앞뒤 글까지 보고 다시 찾는다
   // 똑같은 문장이 둘이면 알 수 없다.
   assert.deepEqual(places(replace([on(page, '계약금')], pages(`가 ${page}`, `나 ${page}`))), [null]);
   assert.deepEqual(places(replace([on(page, '계약금')], pages('표지'))), [null]);
+  // 똑같은 서식이 여러 장이면, 페이지 수가 그대로일 때만 그 번호에 둔다.
+  const forms = pages('표지를 고침', page, page);
+  assert.deepEqual(places(replace([on(page, '계약금', { page: 2 })], forms, true)), [[2, 5]]);
+  assert.deepEqual(places(replace([on(page, '계약금', { page: 2 })], forms)), [null]);
 });
 
 test('암호 문서의 표시는 글이 그대로인 페이지로만 옮긴다', () => {

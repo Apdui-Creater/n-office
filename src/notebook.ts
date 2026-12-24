@@ -20,6 +20,8 @@ interface Book {
   notes: Note[];
   /** 글에 칠한 형광펜과 메모 */
   lights?: Light[];
+  /** 저장할 때의 전체 페이지 수 */
+  total?: number;
   /** 다시 연결하거나 불러오기 전의 노트 */
   previous?: Note[];
   /** 다시 연결한 결과를 사용자가 확인했는가 */
@@ -93,7 +95,7 @@ export class Notebook implements Notes {
       if (same) book = stored;
       else {
         const pages = await this.allPages();
-        const lights = stored.lights && replace(stored.lights, pages.map(({ key }, page) => ({ key, text: this.content.pages[page].source })));
+        const lights = stored.lights && replace(stored.lights, pages.map(({ key }, page) => ({ key, text: this.content.pages[page].source })), stored.total === pages.length);
         book = { hash, notes: relink(notes, pages), lights, previous: notes, reviewed: false };
       }
     } else {
@@ -336,6 +338,7 @@ export class Notebook implements Notes {
 
   /** 새로 쓰거나 연결한 노트에, 그 페이지의 글을 나타내는 값을 붙인다. */
   private async fillMarks(): Promise<void> {
+    if (this.engine.complete) this.book.total = this.engine.pages.length;
     for (const note of this.book.notes) {
       if (note.page === null || note.key || note.excerpt) continue;
       const { key, excerpt } = markOf((await this.content.textOf(note.page)).text);
