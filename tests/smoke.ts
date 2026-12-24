@@ -628,9 +628,10 @@ async function lightPages(): Promise<void> {
       return rows.length === 2 ? rows : undefined;
     });
     check(kept.every((row) => row.split('|')[0].length > 1) && kept.filter((row) => row.endsWith('|다시 볼 곳')).length === 1, '닫았다 열어도 형광펜과 메모가 남음', name, kept);
+    const before = readdirSync(folder);
     await press(target, '표시를 넣어 PDF로 저장');
     await until(`${own} 저장`, async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-result').textContent`)).includes('저장했습니다') || undefined, 90_000);
-    const made = readdirSync(folder).find((each) => each !== own)!;
+    const made = readdirSync(folder).find((each) => !before.includes(each))!;
     const doc = await getDocument({ data: new Uint8Array(readFileSync(join(folder, made))) }).promise;
     const notes = (await (await doc.getPage(1)).getAnnotations()).filter(({ subtype }) => subtype === 'Highlight');
     check(notes.length > 1 && notes.some(({ contentsObj }) => contentsObj?.str === '다시 볼 곳'), '표시와 메모를 넣은 PDF', name, notes.length);
