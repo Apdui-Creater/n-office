@@ -12,7 +12,7 @@ export interface Pick {
 }
 
 /** 새 파일에서 달라질 수 있는 것 */
-export type Change = 'size' | 'sections' | 'shows' | 'comments' | 'links';
+export type Change = 'size' | 'sections' | 'shows' | 'comments' | 'links' | 'missing';
 
 interface Link {
   id: string;
@@ -27,8 +27,8 @@ const PACKAGE = 'http://schemas.openxmlformats.org/package/2006';
 const OFFICE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 /** 두 슬라이드가 함께 쓸 수 없어, 같은 슬라이드를 또 넣으면 따로 만드는 것 */
 const OWNED = /\/(charts|diagrams|embeddings|drawings|activeX|ctrlProps|tags)\//i;
-/** 첫 슬라이드의 그림과, 만들 때의 화면 상태, 서명은 새 파일과 맞지 않는다. 매크로는 PPTX 에 담을 수 없다. */
-const LEFT_OUT = ['thumbnail', 'viewProps', 'origin', 'vbaProject', 'slide'];
+/** 첫 슬라이드의 그림과, 만들 때의 화면 상태, 서명은 새 파일과 맞지 않는다. 수정 이력에는 고친 사람과 뺀 슬라이드가 적혀 있다. 매크로는 PPTX 에 담을 수 없다. */
+const LEFT_OUT = ['thumbnail', 'viewProps', 'origin', 'vbaProject', 'slide', 'changesInfo', 'revisionInfo'];
 
 const kind = (type: string): string => type.slice(type.lastIndexOf('/') + 1);
 const folderOf = (path: string): string => path.slice(0, path.lastIndexOf('/') + 1);
@@ -39,6 +39,15 @@ const tags = (xml: string, name: string): string[] => [...xml.matchAll(TAG)].map
 const linkOf = (tag: string): string | undefined => tag.match(/\s[\w.-]+:id="([^"]*)"/)?.[1];
 const wholes = (xml: string, name: string): RegExpMatchArray[] => [...xml.matchAll(new RegExp(`<((?:[\\w.-]+:)?${name})(?=[\\s/>])(?:[^>"']|"[^"]*"|'[^']*')*?(?:/>|>[\\s\\S]*?</\\1>)`, 'g'))];
 const without = (xml: string, name: string): string => wholes(xml, name).reduce((text, [whole]) => text.replace(whole, () => ''), xml);
+
+/** `from` 에서 보는 자리. 절대 자리를 읽지 못하는 프로그램이 있을 수 있어 원본들처럼 적는다. */
+function relative(from: string, target: string): string {
+  const here = folderOf(from).split('/').filter(Boolean);
+  const there = target.split('/');
+  let same = 0;
+  while (same < here.length && same < there.length - 1 && here[same] === there[same]) same++;
+  return [...here.slice(same).map(() => '..'), ...there.slice(same)].join('/');
+}
 
 function resolve(from: string, target: string): string {
   const parts = target.startsWith('/') ? [] : folderOf(from).split('/').filter(Boolean);
@@ -59,6 +68,8 @@ export class Deck {
   private defaults = new Map<string, string>();
   private overrides = new Map<string, string>();
   private known = new Map<string, Link[]>();
+  /** 없는 파일을 가리키는 부품 */
+  readonly broken = new Set<string>();
 
   private constructor(zip: JSZip) {
     this.zip = zip;
@@ -87,6 +98,17 @@ export class Deck {
 
   has(path: string): boolean {
     return this.paths.has(path.toLowerCase());
+  }
+
+  /** 압축 안에는 한글로, 가리키는 데에는 %로 적은 파일이 있다. */
+  private spelled(path: string): string {
+    if (this.has(path) || !path.includes('%')) return path;
+    try {
+      const plain = decodeURIComponent(path);
+      return this.has(plain) ? plain : path;
+    } catch {
+      return path;
+    }
   }
 
   bytes(path: string): Promise<Uint8Array> {
@@ -119,9 +141,13 @@ export class Deck {
         .map((tag) => {
           const outside = attribute(tag, 'TargetMode') === 'External';
           const target = plain(attribute(tag, 'Target') ?? '');
-          return { id: attribute(tag, 'Id')!, type: attribute(tag, 'Type')!, target: outside ? target : resolve(path, target), outside };
+          return { id: attribute(tag, 'Id')!, type: attribute(tag, 'Type')!, target: outside ? target : this.spelled(resolve(path, target)), outside };
         })
-        .filter(({ target, outside }) => outside || this.has(target));
+        .filter(({ target, outside }) => {
+          const there = outside || this.has(target);
+          if (!there) this.broken.add(path);
+          return there;
+        });
       this.known.set(path, found);
     }
     return found;
@@ -191,6 +217,7 @@ class Builder {
       // 마스터와 레이아웃의 번호는 파일 전체에서 겹치지 않아야 한다.
       for (const tag of tags(data, 'sldLayoutId')) data = data.replace(tag, () => tag.replace(/(\sid=")\d+"/, (_, head) => `${head}${this.id()}"`));
     }
+    if (deck.broken.has(path)) this.changes.add('missing');
     this.put(to, data, deck.typeOf(path), links);
     return to;
   }
@@ -306,6 +333,7 @@ class Builder {
         else this.changes.add('comments');
       } else links.push({ ...link, target: await this.move(deck, link.target, copied) });
     }
+    if (deck.broken.has(from)) this.changes.add('missing');
     this.put(to, xml, deck.typeOf(from), links);
   }
 
@@ -375,7 +403,7 @@ class Builder {
     const overrides: string[] = [];
     const write = (path: string, links: Link[]) => {
       if (!links.length) return;
-      const lines = links.map(({ id, type, target, outside }) => `<Relationship Id="${id}" Type="${type}" Target="${escape(outside ? target : `/${target}`)}"${outside ? ' TargetMode="External"' : ''}/>`);
+      const lines = links.map(({ id, type, target, outside }) => `<Relationship Id="${id}" Type="${type}" Target="${escape(outside ? target : relative(path, target))}"${outside ? ' TargetMode="External"' : ''}/>`);
       zip.file(linksPath(path), `${HEAD}<Relationships xmlns="${PACKAGE}/relationships">${lines.join('')}</Relationships>`);
     };
     for (const [path, { type }] of this.parts) {

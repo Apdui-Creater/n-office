@@ -589,7 +589,7 @@ async function deckTools(): Promise<void> {
   const order = [...(await made.file('ppt/presentation.xml')!.async('string')).matchAll(/<p:sldId id="(\d+)"/g)].map(([, id]) => id);
   check(order.length === 2 && Number(order[0]) > Number(order[1]), '슬라이드 순서가 바뀜', order);
   await evaluate(target, `document.querySelector('#deck-tools [data-tool=split]').click()`);
-  await save('발표 시험_고른페이지.show');
+  await save('발표 시험_고른슬라이드.show');
   await press(target, 'PDF로 바꾸기');
   await until('발표 파일을 PDF 도구에 담기', async () => (await evaluate<boolean>(target, `document.body.dataset.part === 'pdf-tools' && !document.querySelector('#pdf-tools .tool-save').disabled`)) || undefined);
   await evaluate(target, `document.querySelector('#pdf-tools .tool-back').click()`);

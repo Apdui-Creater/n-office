@@ -439,6 +439,7 @@ fn suffix(tool: &str) -> Option<&'static str> {
         "merge" => "합치기",
         "arrange" => "정리",
         "pick" => "고른페이지",
+        "pick-slides" => "고른슬라이드",
         "album" => "사진모음",
         "split" => "나눔",
         "image" => "그림",

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { posix } from 'node:path';
 import test from 'node:test';
 import JSZip from 'jszip';
 import { buildDeck, Deck, type Pick } from '../src/deck/build.ts';
@@ -30,7 +31,7 @@ async function whole(zip: JSZip): Promise<void> {
   for (const path of files(zip, /\.rels$/)) {
     for (const [tag] of (await zip.file(path)!.async('string')).matchAll(/<Relationship [^>]*>/g)) {
       if (tag.includes('External')) continue;
-      const target = /Target="\/([^"]*)"/.exec(tag)![1];
+      const target = posix.normalize(posix.join(posix.dirname(path), '..', /Target="([^"]*)"/.exec(tag)![1]));
       assert.ok(zip.file(target), `${path} → ${target}`);
       reached.add(target);
     }
@@ -80,6 +81,27 @@ test('레이아웃에 든 단추가 가리켜도 뺀 슬라이드는 딸려 오�
   await whole(zip);
   assert.deepEqual(changes, []);
   assert.equal(await deck.linkTo((await deck.linkTo(deck.slides[0].path, 'slideLayout'))!, 'slide'), deck.slides[1].path);
+});
+
+test('수정 이력은 옮기지 않고, 이름이 %로 적힌 그림은 찾아 옮긴다', async () => {
+  const zip = await JSZip.loadAsync(original);
+  const main = 'ppt/_rels/presentation.xml.rels';
+  const slide = 'ppt/slides/_rels/slide1.xml.rels';
+  const add = async (path: string, relation: string) => zip.file(path, (await zip.file(path)!.async('string')).replace('</Relationships>', `${relation}</Relationships>`));
+  zip.file('ppt/changesInfos/changesInfo1.xml', '<x name="고친 사람"/>');
+  zip.file('ppt/media/그림.png', new Uint8Array([1, 2, 3]));
+  const types = '[Content_Types].xml';
+  zip.file(types, (await zip.file(types)!.async('string')).replace(/(<Types[^>]*>)/, '$1<Default Extension="png" ContentType="image/png"/>'));
+  await add(main, '<Relationship Id="rId98" Type="http://schemas.microsoft.com/office/2016/11/relationships/changesInfo" Target="changesInfos/changesInfo1.xml"/>');
+  await add(slide, `<Relationship Id="rId97" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${encodeURIComponent('그림')}.png"/>`);
+  const source = await zip.generateAsync({ type: 'uint8array' });
+  const made = await make([source], [[0, 0]]);
+  await whole(made.zip);
+  assert.deepEqual(made.changes, []);
+  assert.equal(files(made.zip, /changesInfo/).length, 0);
+  assert.equal(files(made.zip, /그림\.png$/).length, 1);
+  await add(slide, '<Relationship Id="rId96" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/none.png"/>');
+  assert.deepEqual((await make([await zip.generateAsync({ type: 'uint8array' })], [[0, 0]])).changes, ['missing']);
 });
 
 test('같은 슬라이드를 또 넣으면 차트와 노트를 따로 만든다', async () => {

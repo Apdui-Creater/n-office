@@ -35,6 +35,7 @@ const CHANGES: Record<Change, string> = {
   shows: '일부 슬라이드만 골라 둔 쇼 재구성은 옮기지 않았습니다.',
   comments: '뒤에 붙이거나 복제한 슬라이드의 메모는 옮기지 않았습니다.',
   links: '빠진 슬라이드로 가는 단추는 눌러도 움직이지 않게 했습니다.',
+  missing: '원본에서 찾지 못한 그림이나 부품은 뺐습니다.',
 };
 
 interface Entry {
@@ -488,7 +489,7 @@ export class DeckBench {
         // 새 파일은 맨 앞 슬라이드가 든 파일을 틀로 쓰므로 형식도 그것을 따른다.
         const { file } = slides[at[0]].entry;
         const kind = /\.show$/i.test(file.name) ? 'show' : 'pptx';
-        const name = await saveImage(first.id, tool === 'split' ? 'pick' : tool, kind, made.data.buffer, range && { from: String(range[0]), to: String(range[1]) }).catch((error) => {
+        const name = await saveImage(first.id, tool === 'split' ? 'pick-slides' : tool, kind, made.data.buffer, range && { from: String(range[0]), to: String(range[1]) }).catch((error) => {
           console.error(error);
           throw new DocumentError('이 폴더에 저장할 수 없습니다', '');
         });
