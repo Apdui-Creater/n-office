@@ -123,3 +123,10 @@ test('권한만 막아 암호 없이 열리는 PDF 의 글도 남기지 않는�
   assert.doesNotMatch(JSON.stringify(disk.saved), /째/);
   assert.deepEqual(disk.saved.lights.map(({ page, from, to, memo }: typeof light) => [page, from, to, memo]), [[1, 0, 2, '메모']]);
 });
+
+test('반쪽 글자가 든 문서의 글도 저장할 수 있게 고쳐 읽는다', async () => {
+  const content = new Content(fakeEngine(['가\ud83d나다', '가😀나']));
+  await content.read();
+  assert.deepEqual(content.pages.map(({ source }) => source), ['가\ufffd나다', '가😀나']);
+  assert.equal((await content.textOf(0)).text, '가\ufffd나다');
+});

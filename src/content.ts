@@ -52,7 +52,8 @@ export class Content {
     if (known) return Promise.resolve(known);
     let asked = this.early.get(page);
     if (!asked) {
-      asked = this.engine.text(page);
+      // 글자표가 잘못된 PDF 에는 반쪽 글자가 들어 있을 수 있고, 그대로는 저장하지 못한다. 길이는 바뀌지 않는다.
+      asked = this.engine.text(page).then((found) => (found.text.isWellFormed() ? found : { text: found.text.toWellFormed(), boxes: (from, to) => found.boxes(from, to) }));
       asked.catch(() => this.early.delete(page));
       this.early.set(page, asked);
     }

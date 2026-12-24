@@ -76,7 +76,7 @@ export async function drawSettings(host: HTMLElement): Promise<void> {
       }),
       !index || index.managed,
     ),
-    element('p', { className: 'side-note' }, '꺼도 이미 쌓인 기록은 남습니다. 지우려면 아래 단추를 누르세요.'),
+    element('p', { className: 'side-note' }, '암호를 넣어야 열리는 문서의 글은 모으지 않습니다. 인쇄나 복사만 막아 둔 문서는 모읍니다. 꺼도 이미 쌓인 기록은 남습니다. 지우려면 아래 단추를 누르세요.'),
     saved,
     element(
       'div',
