@@ -419,6 +419,18 @@ async function hwpTools(): Promise<void> {
   };
   check((await pages('한글 시험.hwpx')) === '5', 'HWPX로 바꾼 문서 열기');
   check((await pages('한글 시험_암호.hwp', '가나다12')) === '5', '암호가 걸린 한글 문서 열기');
+  // 연 문서의 암호를 도구에서 다시 묻지 않는다.
+  const locked = await windowOf('한글 시험_암호.hwp');
+  const asked = () => evaluate<boolean>(locked, `!!document.querySelector('form input[aria-label="암호"]')`);
+  await openTool(locked, '다른 문서와 비교');
+  await until('암호 문서를 비교에 담기', async () => (await asked()) || (await evaluate<string>(locked, `document.getElementById('versus').innerText`)).includes('5페이지') || undefined);
+  check(!(await asked()), '비교에서 암호를 다시 묻지 않음');
+  await evaluate(locked, `document.querySelector('#versus .tool-back').click()`);
+  await openTool(locked, '문서를 PDF로');
+  await until('암호 문서를 PDF로 바꾸기', async () => (await asked()) || (await evaluate<boolean>(locked, `!document.querySelector('#pdf-tools .tool-save').disabled`)) || undefined);
+  check(!(await asked()), 'PDF로 바꿀 때 암호를 다시 묻지 않음');
+  await evaluate(locked, `document.querySelector('#pdf-tools .tool-save').click()`);
+  await until('암호 문서의 PDF', () => readdirSync(folder).find((name) => name.endsWith('.pdf')));
 }
 
 /** 페이지 위에 글을 얹고, 한 페이지를 가리고, 암호를 건다. */

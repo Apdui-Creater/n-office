@@ -372,7 +372,7 @@ const comparer = new Comparer($('versus'));
 function openComparer(): void {
   const { own, back } = lendScreen('versus');
   comparer.onClose = back;
-  void comparer.show(own).catch(console.error);
+  void comparer.show(own, own ? password : '').catch(console.error);
 }
 $('compare-big').onclick = openComparer;
 
@@ -384,7 +384,7 @@ function menuCards(group: Group): HTMLElement[] {
   const pick = <T extends string, E extends { tool: T }>(all: E[], tools: T[]) => tools.map((tool) => all.find((each) => each.tool === tool)!);
   switch (group.bench) {
     case 'pdf':
-      return toolCards(pick(PDF_TOOLS, group.tools), (tool) => openPdfTools(tool));
+      return toolCards(pick(PDF_TOOLS, group.tools).map((each) => ({ ...each, ...group.names?.[each.tool] })), (tool) => openPdfTools(tool));
     case 'hwp':
       return toolCards(pick(HWP_TOOLS, group.tools).map((each) => ({ ...each, icon: hwpIcon(each.tool) })), openHwpTools);
     case 'photo':

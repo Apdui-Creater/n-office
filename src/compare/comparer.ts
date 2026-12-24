@@ -81,6 +81,8 @@ export class Comparer {
   private status = element('p', { className: 'tool-result', role: 'status' });
   private markupStatus = element('p', { className: 'tool-result', role: 'status' });
   private current = -1;
+  /** 닫거나 다시 열 때마다 올려, 늦게 온 파일을 버린다. */
+  private turn = 0;
   private marking?: AbortController;
 
   constructor(host: HTMLElement) {
@@ -98,16 +100,19 @@ export class Comparer {
     return !this.host.hidden;
   }
 
-  /** `own` 이면 이 창에서 보던 문서를 먼저 담는다. */
-  async show(own = false): Promise<void> {
+  /** `own` 이면 이 창에서 보던 문서를 먼저 담는다. password 는 그 문서를 열 때 넣은 암호다. */
+  async show(own = false, password = ''): Promise<void> {
+    const turn = ++this.turn;
     this.host.hidden = false;
     this.message = '';
     this.draw();
-    await this.add(await openBench('pdf', own));
+    const files = await openBench('pdf', own);
+    if (turn === this.turn) await this.add(files, password);
   }
 
   async close(): Promise<void> {
     this.host.hidden = true;
+    this.turn++;
     for (const i of [0, 1]) this.drop(i);
     this.versions = [undefined, undefined];
     this.compare();
@@ -117,7 +122,8 @@ export class Comparer {
   }
 
   /** 두 개를 함께 넣으면 먼저 고친 것을 개정 전으로 본다. */
-  async add(files: ImageFile[]): Promise<void> {
+  async add(files: ImageFile[], password = ''): Promise<void> {
+    const { turn } = this;
     const useful = files.filter(({ name }) => !isPhoto(name));
     const free = [0, 1].filter((i) => !this.versions[i]);
     const taken = useful.slice(0, free.length);
@@ -127,9 +133,9 @@ export class Comparer {
       const dates = new Map((await fileDates(taken.map(({ id }) => id)).catch((error) => (console.error(error), []))).map(({ id, modified }) => [id, modified ?? 0]));
       taken.sort((a, b) => (dates.get(a.id) ?? 0) - (dates.get(b.id) ?? 0));
     }
-    if (!this.open) return;
+    if (turn !== this.turn) return;
     const added = taken.map((file, i) => {
-      const version: Version = { file, password: '', abort: new AbortController(), state: '여는 중…', failed: false };
+      const version: Version = { file, password, abort: new AbortController(), state: '여는 중…', failed: false };
       this.versions[free[i]] = version;
       return version;
     });
@@ -152,6 +158,7 @@ export class Comparer {
       const engine = await openMember(new Blob([await readImage(file.id)]), {
         signal,
         askPassword: async (retry) => {
+          if (!retry && version.password) return version.password;
           const answer = await askSecret(file.name, retry ? '암호가 맞지 않습니다. 다시 입력해 주세요.' : '암호가 걸린 문서입니다. 암호를 입력해 주세요.');
           refused = answer === undefined;
           if (answer === undefined) throw new DocumentError('암호를 넣지 않아 열지 않음', '');
@@ -445,7 +452,7 @@ export class Comparer {
       let { data } = made;
       if (kind === 'pdf') {
         const { convert } = await import('../pdf/convert.ts');
-        ({ data } = await convert(data, signal, (text) => say(text), true));
+        ({ data } = await convert(data, signal, (text) => say(text), { changes: true }));
       }
       signal.throwIfAborted();
       const name = await saveImage(after.file.id, 'markup', kind, data).catch((error) => {

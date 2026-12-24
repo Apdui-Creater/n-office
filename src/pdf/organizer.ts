@@ -384,30 +384,37 @@ export class Organizer {
     const format = detectFormat(new Uint8Array(data))!;
     if (format === 'pdf') return data;
     entry.note.textContent = 'PDF로 바꾸는 중…';
-    const { data: made, headings, pages, notes } = await convert(data, this.opening.signal, (text) => (entry.note.textContent = text));
+    const { data: made, headings, pages, notes } = await convert(data, this.opening.signal, (text) => (entry.note.textContent = text), {
+      askPassword: (retry) => this.askFor(entry, retry),
+    });
     entry.made = { data: new Blob([made]), format, headings, pages };
     entry.warnings = notes;
     return made;
+  }
+
+  /** 처음에는 문서를 열 때 넣은 암호를 쓰고, 없거나 틀리면 묻는다. */
+  private async askFor(entry: Entry, retry: boolean): Promise<string> {
+    if (!retry && entry.password) return entry.password;
+    const password = await askSecret(entry.file.name, retry ? '암호가 맞지 않습니다. 다시 입력해 주세요.' : '암호가 걸린 문서입니다. 암호를 입력해 주세요.');
+    if (password === undefined) throw new DocumentError('암호를 넣지 않아 열지 않음', '');
+    return (entry.password = password);
   }
 
   private async readPdf(entry: Entry, data: ArrayBuffer): Promise<PDFDocumentProxy> {
     const { loadPdf, isRestricted } = await import('../engines/pdf.ts');
     const task = loadPdf(data);
     let tried = false;
-    let gaveUp = false;
+    let gaveUp: unknown;
     task.onPassword = async (answer: (password: string) => void) => {
-      let password: string | undefined = tried ? undefined : entry.password;
-      if (!password) password = await askSecret(entry.file.name, tried ? '암호가 맞지 않습니다. 다시 입력해 주세요.' : '암호가 걸린 PDF입니다. 암호를 입력해 주세요.');
+      const retry = tried;
       tried = true;
-      if (password === undefined) {
-        gaveUp = true;
-        return void task.destroy();
-      }
-      entry.password = password;
-      answer(password);
+      await this.askFor(entry, retry).then(answer, (error) => {
+        gaveUp = error;
+        void task.destroy();
+      });
     };
     const doc = await task.promise.catch((error) => {
-      throw gaveUp ? new DocumentError('암호를 넣지 않아 열지 않음', '') : error;
+      throw gaveUp ?? error;
     });
     // 새 파일에는 제한이 남지 않으므로, 하나라도 막아 둔 문서는 다루지 않는다.
     if (await isRestricted(doc)) {
@@ -967,7 +974,7 @@ export class Organizer {
       signal.throwIfAborted();
       if (made && untouched && isHwp(made.format)) {
         step('글과 표를 옮기는 중…');
-        return { ...(await hwpToWord(data, made.format === 'hwpx', kind, signal)), kind, tool: 'word' };
+        return { ...(await hwpToWord(data, made.format === 'hwpx', kind, signal, password)), kind, tool: 'word' };
       }
       const { loadPdf } = await import('../engines/pdf.ts');
       const task = loadPdf(data, true);
@@ -994,7 +1001,7 @@ export class Organizer {
         signal.throwIfAborted();
         const { made } = entry;
         const data = photo ? await this.photoPages(entry, read, signal) : made ? await made.data.arrayBuffer() : read;
-        await builder.open({ id: opened.size, name: file.name, password, pages: count!, data, paper, headings: made?.headings });
+        await builder.open({ id: opened.size, name: file.name, password: made ? '' : password, pages: count!, data, paper, headings: made?.headings });
         opened.set(entry, opened.size);
       }
       const refs = chosen.map(({ entry, index, turns }) => ({ source: opened.get(entry)!, index, turns }));
