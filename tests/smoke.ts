@@ -430,7 +430,7 @@ async function hwpTools(): Promise<void> {
   await until('암호 문서를 PDF로 바꾸기', async () => (await asked()) || (await evaluate<boolean>(locked, `!document.querySelector('#pdf-tools .tool-save').disabled`)) || undefined);
   check(!(await asked()), 'PDF로 바꿀 때 암호를 다시 묻지 않음');
   await evaluate(locked, `document.querySelector('#pdf-tools .tool-save').click()`);
-  await until('암호 문서의 PDF', () => readdirSync(folder).find((name) => name.endsWith('.pdf')));
+  await until('암호 문서의 PDF', async () => readdirSync(folder).find((name) => name.endsWith('.pdf')));
 }
 
 /** 페이지 위에 글을 얹고, 한 페이지를 가리고, 암호를 건다. */
