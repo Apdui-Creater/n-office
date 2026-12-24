@@ -26,8 +26,9 @@ public static class Win {
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, [Out] int[] sides);
   [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] static extern void mouse_event(int what, int x, int y, int data, IntPtr extra);
-  // Windows 의 "앱 선택" 창 자리(왼쪽, 위, 오른쪽, 아래)
-  public static int[] Chooser() { int[] found = null; EnumWindows((w, d) => { int id; GetWindowThreadProcessId(w, out id); var r = new int[4]; if (IsWindowVisible(w) && GetWindowRect(w, r) && r[3] - r[1] > 300) { try { if (System.Diagnostics.Process.GetProcessById(id).ProcessName == "OpenWith") found = r; } catch (ArgumentException) { } } return true; }, IntPtr.Zero); return found; }
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr FindWindowExW(IntPtr parent, IntPtr after, string name, string title);
+  // Windows 의 "앱 선택" 창 자리(왼쪽, 위, 오른쪽, 아래). 특별한 층에 뜨는 창이라 EnumWindows 에는 나오지 않는다.
+  public static int[] Chooser() { var w = IntPtr.Zero; for (int i = 0; i < 10000 && (w = FindWindowExW(IntPtr.Zero, w, null, null)) != IntPtr.Zero; i++) { int id; GetWindowThreadProcessId(w, out id); var r = new int[4]; if (IsWindowVisible(w) && GetWindowRect(w, r) && r[3] - r[1] > 300) { try { if (System.Diagnostics.Process.GetProcessById(id).ProcessName == "OpenWith") return r; } catch (ArgumentException) { } } } return null; }
   public static void Tap(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(300); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(1200); }
   public static IntPtr[] Children(IntPtr parent) { var found = new List<IntPtr>(); EnumChildWindows(parent, (w, d) => { if (IsWindowVisible(w)) found.Add(w); return true; }, IntPtr.Zero); return found.ToArray(); }
 }
@@ -128,7 +129,7 @@ Assert-Defaults '첫 설치' @{ '.pdf' = 'NVkit.pdf'; '.hwp' = 'NVkit.hwp'; '.hw
 if ($labels -notmatch 'PDF \(\.pdf\) - Windows가 한 번 더 물음' -or $labels -notmatch 'PowerPoint \(\.pptx\) - Windows 설정에서') { throw "막힌 종류의 안내가 다름: $labels" }
 if ($asked -notmatch 'PowerPoint') { throw '이미 기본 앱이 있는 형식을 알리지 않음' }
 $pdf = (Get-ItemProperty "$choices/.pdf/UserChoice" -ErrorAction Ignore).ProgId
-"앱 선택 창 $chosen번, PDF 기본 앱 $pdf"
+"앱 선택 창 $($chosen)번, PDF 기본 앱 $pdf"
 if ($chosen -ne 1 -or $pdf -ne 'NVkit.pdf' -or $asked -match 'PDF') { throw '설치하는 자리에서 PDF 의 기본 앱을 정하지 못함' }
 if ($asked -match '한글|한쇼') { throw '바로 정한 형식도 Windows 설정에서 고르라고 함' }
 if ((Get-ItemProperty "$choices/.pptx/UserChoice").ProgId -ne 'Other.Pptx') { throw '사용자가 고른 기본 앱을 건드림' }

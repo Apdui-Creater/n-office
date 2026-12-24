@@ -199,10 +199,10 @@ mod registry {
     use std::time::{Duration, Instant};
 
     use windows::core::{w, HSTRING, PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+    use windows::Win32::Foundation::{CloseHandle, HWND};
     use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
     use windows::Win32::UI::Shell::{SHChangeNotify, ShellExecuteW, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
-    use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, EnumWindows, GetWindowThreadProcessId, IsWindowVisible, ASFW_ANY, SW_SHOWNORMAL};
+    use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, FindWindowExW, GetWindowThreadProcessId, IsWindowVisible, ASFW_ANY, SW_SHOWNORMAL};
     use windows_registry::{Key, CLASSES_ROOT, CURRENT_USER, LOCAL_MACHINE};
 
     use super::{bits, kinds_in, makers, split_icon, tells_type, Defaults, FIRST, KINDS, SAMPLES, SAMPLE_FOLDER, TYPES};
@@ -375,7 +375,7 @@ mod registry {
             }
             true
         };
-        let answered = waits(6, &|| is_asking() || !is_blocked(extension)) && waits(180, &|| !is_asking() || !is_blocked(extension));
+        let answered = waits(10, &|| is_asking() || !is_blocked(extension)) && waits(180, &|| !is_asking() || !is_blocked(extension));
         if answered {
             // 창이 닫힌 뒤에 고른 것이 적힌다.
             waits(2, &|| !is_blocked(extension));
@@ -383,19 +383,18 @@ mod registry {
         Ok(answered)
     }
 
-    /// Windows 의 "앱 선택" 창이 떠 있는가
+    /// Windows 의 "앱 선택" 창이 떠 있는가. 시작 메뉴처럼 특별한 층에 뜨는 창이라 `EnumWindows` 에는 나오지 않는다.
     fn is_asking() -> bool {
-        unsafe extern "system" fn each(window: HWND, found: LPARAM) -> windows::core::BOOL {
-            if IsWindowVisible(window).as_bool() && program_of(window).is_some_and(|it| it.to_lowercase().ends_with(r"\openwith.exe")) {
-                *(found.0 as *mut bool) = true;
-                return false.into();
+        let mut last = None;
+        // 창이 사라지면 처음부터 다시 훑게 되므로 끝을 둔다.
+        for _ in 0..10_000 {
+            let Ok(window) = (unsafe { FindWindowExW(None, last, PCWSTR::null(), PCWSTR::null()) }) else { return false };
+            if unsafe { IsWindowVisible(window).as_bool() && program_of(window).is_some_and(|it| it.to_lowercase().ends_with(r"\openwith.exe")) } {
+                return true;
             }
-            true.into()
+            last = Some(window);
         }
-        let mut found = false;
-        // 찾으면 그만 돌게 하는 것도 오류로 답한다.
-        let _ = unsafe { EnumWindows(Some(each), LPARAM(&raw mut found as isize)) };
-        found
+        false
     }
 
     unsafe fn program_of(window: HWND) -> Option<String> {
