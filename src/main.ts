@@ -11,6 +11,7 @@ import { openDocument } from './engines/index.ts';
 import type { Engine, Limit } from './engines/types.ts';
 import { DocumentError } from './errors.ts';
 import { toolsFor, type Group } from './file-tools.ts';
+import { DECK_EXITS, DECK_TOOLS, DeckBench, type DeckTool } from './deck/bench.ts';
 import { HWP_EXITS, HWP_TOOLS, HwpBench, hwpIcon, type HwpTool } from './hwp/bench.ts';
 import { fingerprint } from './fingerprint.ts';
 import { drawIcons, fileIcon } from './icons.ts';
@@ -41,6 +42,7 @@ import {
   showHome,
   takeTask,
   viewBundle,
+  type ImageFile,
   openPanel,
   latestVersion,
   takeJump,
@@ -101,7 +103,7 @@ function jump({ page, query }: Jump): void {
 /** 이 창에 연 파일의 형식. 묶음이면 없다. */
 let fileKind: Format | 'photo' | undefined;
 
-const PARTS = ['start', 'message', 'pages', 'photo', 'tools', 'pdf-tools', 'hwp-tools', 'renamer', 'bundle', 'versus'] as const;
+const PARTS = ['start', 'message', 'pages', 'photo', 'tools', 'pdf-tools', 'hwp-tools', 'deck-tools', 'renamer', 'bundle', 'versus'] as const;
 type Part = (typeof PARTS)[number];
 
 function showPart(part: Part): void {
@@ -315,7 +317,7 @@ tools.onClose = () => {
 const organizer = new Organizer($('pdf-tools'));
 
 /** 문서나 사진을 보다가 열었으면 닫을 때 보던 자리와 아래 안내로 돌아간다. */
-function lendScreen(to: 'pdf-tools' | 'hwp-tools' | 'versus'): { own: boolean; back: () => void } {
+function lendScreen(to: 'pdf-tools' | 'hwp-tools' | 'deck-tools' | 'versus'): { own: boolean; back: () => void } {
   void fillWithPhoto(false);
   const { part } = document.body.dataset;
   const own = part === 'pages' || part === 'photo';
@@ -347,21 +349,35 @@ function openHwpTools(tool: HwpTool): void {
   void hangul.show(tool, own, own ? password : '').catch(console.error);
 }
 
-// 한글 도구에 담아 둔 문서를 PDF 도구에 빌려주고, 닫으면 한글 도구로 돌아온다.
-hangul.onExit = (tool, lent, password) => {
+/** 도구에 담아 둔 문서를 PDF 도구에 빌려주고, 닫으면 그 도구로 돌아온다. */
+function lendToPdf(tool: PdfTool, lent: ImageFile[], from: 'hwp' | 'deck', password?: (file: ImageFile) => string): void {
   showPart('pdf-tools');
   void setBenchKind('pdf').catch(console.error);
   organizer.onClose = () => {
-    showPart('hwp-tools');
-    void setBenchKind('hwp').catch(console.error);
+    showPart(`${from}-tools`);
+    void setBenchKind(from).catch(console.error);
   };
   void organizer.show(tool, { lent, password }).catch(console.error);
-};
+}
+
+hangul.onExit = (tool, lent, password) => lendToPdf(tool, lent, 'hwp', password);
 
 const hwpCards = (tools = HWP_TOOLS): HTMLElement[] => [
   ...toolCards(HWP_EXITS, (tool) => openPdfTools(tool)),
   ...toolCards(tools.map((each) => ({ ...each, icon: hwpIcon(each.tool) })), openHwpTools),
 ];
+
+const deck = new DeckBench($('deck-tools'));
+
+function openDeckTools(tool: DeckTool): void {
+  const { own, back } = lendScreen('deck-tools');
+  deck.onClose = back;
+  void deck.show(tool, own).catch(console.error);
+}
+
+deck.onExit = (tool, lent) => lendToPdf(tool, lent, 'deck');
+
+const deckCards = (tools = DECK_TOOLS): HTMLElement[] => [...toolCards(tools, openDeckTools), ...toolCards(DECK_EXITS, (tool) => openPdfTools(tool))];
 
 /** 저장해 둔 작업을 시작 화면에 단추로 보여 준다. */
 function showTasks(): void {
@@ -404,6 +420,8 @@ function menuCards(group: Group): HTMLElement[] {
       return toolCards(pick(PDF_TOOLS, group.tools).map((each) => ({ ...each, ...group.names?.[each.tool] })), (tool) => openPdfTools(tool));
     case 'hwp':
       return hwpCards(pick(HWP_TOOLS, group.tools));
+    case 'deck':
+      return deckCards(pick(DECK_TOOLS, group.tools));
     case 'photo':
       return toolCards(pick(TOOLS, group.tools), (tool) => openTools(tool));
     case 'compare':
@@ -934,7 +952,7 @@ window.addEventListener('keydown', (event) => {
     return;
   }
   if (comparer.open) return comparer.key(event);
-  if (tools.open || organizer.open || hangul.open || renamer.open || editor.open) return;
+  if (tools.open || organizer.open || hangul.open || deck.open || renamer.open || editor.open) return;
   if (place) return photoKey(event);
   if (!view || !side) return;
   if (event.ctrlKey && event.key.toLowerCase() === 'f') {
@@ -989,6 +1007,7 @@ drawIcons(document);
 $('formats').append(...['hwp', 'hwpx', 'pptx', 'xlsx', 'pdf', 'docx', 'jpg'].map((kind) => fileIcon(`.${kind}`)));
 $('tool-cards').append(...toolCards(TOOLS, (tool) => openTools(tool)), ...toolCards([{ tool: 'rename', name: '이름 바꾸기', what: '사진과 문서의 이름을 한꺼번에 바꿉니다' }], openRenamer));
 $('hwp-cards').append(...hwpCards());
+$('deck-cards').append(...deckCards());
 $('pdf-cards').append(...toolCards(PDF_TOOLS, (tool) => openPdfTools(tool)));
 drawIcons($('start'));
 applyListSize();

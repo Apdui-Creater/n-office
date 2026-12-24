@@ -393,6 +393,10 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 .rename-list small { display: block; color: var(--muted); }
 .rename-list :is(.failed, .failed small) { color: #a02020; }
 .rename-list li > button { padding: 0 6px; border: 0; background: none; color: var(--muted); }
+#deck-tools .cards { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); }
+#deck-tools .card-thumb { width: 144px; height: 108px; }
+.deck-slide { position: relative; overflow: hidden; background: #fff; box-shadow: 0 1px 3px rgb(28 43 41 / 30%); }
+.deck-stage { position: fixed; left: -9999px; top: 0; visibility: hidden; }
 .hwp-list li { grid-template-columns: auto minmax(0, 1fr) auto auto; }
 .hwp-order { display: flex; }
 .hwp-order button { padding: 2px 8px; border: 0; background: none; color: var(--muted); }

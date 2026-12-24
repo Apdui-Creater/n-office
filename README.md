@@ -39,6 +39,7 @@ PDF에 형광펜, 글, 메모, 도장 그림을 얹고, 양식을 채우고, 보
 - `src/pdf/photos.ts` 사진을 PDF 페이지로 만듭니다. 용지 위의 자리는 `paper.ts` 가 셈하고, 페이지를 그림으로 바꾸는 일은 `export.ts` 가 합니다.
 - `src/word/` Word 와 PPT 로 바꾸기. 한글은 `hwpx.ts` 가 문서에 적힌 그대로 읽고, PDF 는 `pdf.ts` 가 글자와 선의 자리를 모으고 `layout.ts` 가 문단과 표를 짐작해 짭니다. 둘 다 `model.ts` 의 모양으로 모아 `docx.ts` 가 저장합니다. `markdown.ts` 는 같은 것을 Markdown 으로 적고, `slides.ts` 는 페이지 그림 PPT 를 만듭니다.
 - `src/hwp/` 한글 도구. `bench.ts` 가 화면이고, 일은 `work.ts` 가 화면과 따로(`hwp-tools.worker.ts`) 합니다. 합치기(`join.ts`)와 나누기(`split.ts`)는 HWPX 꾸러미(`package.ts`)를 고쳐서 하고, 만든 파일은 다시 열어 글이 그대로인지 본 뒤에 저장합니다. 배포용 문서의 제한은 풀지 않습니다. `roster.ts` 가 엑셀 명단을 읽습니다.
+- `src/deck/` 한쇼·PPT 도구. `bench.ts` 가 화면이고, `build.ts` 가 고른 슬라이드와 그것이 가리키는 부품(레이아웃, 노트, 차트, 그림)만 골라 새 파일로 묶습니다. 슬라이드의 내용은 다시 쓰지 않습니다. 묶은 파일은 다시 열어 확인한 뒤 저장합니다. 일은 화면과 따로(`deck.worker.ts`) 합니다.
 - `src/rename/` 이름 한꺼번에 바꾸기. `plan.ts` 가 새 이름을 셈하고, `src-tauri/src/rename.rs` 가 바꾸고 되돌립니다.
 - `src-tauri/hooks.nsh` 설치할 때 옛 이름(N-office)의 프로그램을 지우고, 기본 앱으로 쓸 파일 종류를 고르는 화면을 넣습니다(시험은 `tests/installer.ps1`). `identifier` 는 노트와 기록이 이어지도록 옛 이름 그대로 둡니다.
 - `src/viewer.ts` 페이지를 이어 보여 주는 화면. 보이는 페이지만 그립니다.

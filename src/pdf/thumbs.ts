@@ -4,7 +4,12 @@ import type { MarkImage } from './decor.ts';
 import { numberSpot, stampSpots } from './finish.ts';
 import { place, type Paper } from './paper.ts';
 
-export type Draw = () => Promise<HTMLCanvasElement>;
+/** 그린 것과, 지울 때 할 일 */
+export interface Drawn {
+  element: HTMLElement;
+  dispose(): void;
+}
+export type Draw = () => Promise<HTMLCanvasElement | Drawn>;
 
 const WIDTH = 132;
 const HEIGHT = 176;
@@ -17,6 +22,7 @@ export class Thumbs {
   private seen: IntersectionObserver;
   private waiting = new Set<HTMLElement>();
   private busy = false;
+  private drawn = new Map<Element, () => void>();
 
   constructor(root: HTMLElement) {
     this.seen = new IntersectionObserver(
@@ -26,7 +32,7 @@ export class Thumbs {
           if (isIntersecting) this.waiting.add(host);
           else {
             this.waiting.delete(host);
-            host.replaceChildren();
+            this.clear(host);
           }
         }
         void this.work();
@@ -45,6 +51,13 @@ export class Thumbs {
     this.what.delete(host);
     this.waiting.delete(host);
     this.seen.unobserve(host);
+    this.clear(host);
+  }
+
+  private clear(host: HTMLElement): void {
+    this.drawn.get(host)?.();
+    this.drawn.delete(host);
+    host.replaceChildren();
   }
 
   private async work(): Promise<void> {
@@ -54,9 +67,17 @@ export class Thumbs {
       this.waiting.delete(host);
       const draw = this.what.get(host);
       if (!draw) continue;
-      const canvas = await draw().catch((error) => (console.error(error), undefined));
+      const made = await draw().catch((error) => (console.error(error), undefined));
       // 그리는 사이 돌렸거나 사라졌으면 버린다.
-      if (canvas && this.what.get(host) === draw) host.replaceChildren(canvas);
+      const drawn = made && ('dispose' in made ? made : { element: made, dispose: () => undefined });
+      if (!drawn) continue;
+      if (this.what.get(host) !== draw) {
+        drawn.dispose();
+        continue;
+      }
+      this.clear(host);
+      host.append(drawn.element);
+      this.drawn.set(host, drawn.dispose);
     }
     this.busy = false;
   }

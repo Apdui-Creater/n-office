@@ -1,10 +1,11 @@
 import type { Format } from './detect.ts';
+import type { DeckTool } from './deck/bench.ts';
 import type { HwpTool } from './hwp/bench.ts';
 import type { Tool } from './images/edit.ts';
 import type { PdfTool } from './pdf/organizer.ts';
 
 /** 연 파일에 쓸 도구 한 묶음. 고르면 그 파일을 담은 채 도구가 열린다. */
-export type Group = { title: string } & ({ bench: 'pdf'; tools: PdfTool[]; names?: Partial<Record<PdfTool, { name: string; what: string }>> } | { bench: 'hwp'; tools: HwpTool[] } | { bench: 'photo'; tools: Tool[] } | { bench: 'compare' });
+export type Group = { title: string } & ({ bench: 'pdf'; tools: PdfTool[]; names?: Partial<Record<PdfTool, { name: string; what: string }>> } | { bench: 'hwp'; tools: HwpTool[] } | { bench: 'deck'; tools: DeckTool[] } | { bench: 'photo'; tools: Tool[] } | { bench: 'compare' });
 
 const COMPARE: Group = { title: '비교', bench: 'compare' };
 
@@ -35,6 +36,9 @@ export function toolsFor(kind: Format | 'photo'): Group[] {
     case 'hwpx':
       // PDF 와 Word 로 바꾸기는 한글 도구 묶음에 함께 나온다.
       return [{ title: '한글 도구', bench: 'hwp', tools: ['replace', 'fill', 'join', 'split', 'convert', 'lock', 'images', 'clean'] }, asPdf(['image', 'merge', 'number', 'mark', 'secret']), COMPARE];
+    case 'pptx':
+      // PDF 와 그림으로 바꾸기는 한쇼·PPT 도구 묶음에 함께 나온다.
+      return [{ title: '한쇼·PPT 도구', bench: 'deck', tools: ['arrange', 'merge', 'split'] }, asPdf(['merge', 'number', 'mark', 'secret']), COMPARE];
     default:
       return [asPdf(['document', 'image', 'merge', 'number', 'mark', 'secret']), COMPARE];
   }

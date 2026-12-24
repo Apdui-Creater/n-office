@@ -529,6 +529,45 @@ async function hwpTools(): Promise<void> {
   await until('암호 문서의 PDF', async () => readdirSync(folder).find((name) => name.endsWith('.pdf')));
 }
 
+/** 한쇼 파일의 슬라이드를 뒤집고, 나누고, PDF 도구로 넘긴다. */
+async function deckTools(): Promise<void> {
+  const folder = mkdtempSync(join(tmpdir(), 'deck-'));
+  const original = readFileSync('tests/fixtures/elements.pptx');
+  const file = join(folder, '발표 시험.show');
+  writeFileSync(file, original);
+  run([file]);
+  const target = await windowOf('발표 시험.show');
+  await until('한쇼 문서 열기', async () => (await evaluate<string>(target, 'document.body.dataset.state')) === 'complete' || undefined);
+  await openTool(target, '슬라이드 정리');
+  await until('슬라이드 담기', async () => (await evaluate<number>(target, `document.querySelectorAll('#deck-tools .card').length`)) === 2 || undefined);
+  await until('슬라이드의 작은 그림', async () => (await evaluate<number>(target, `document.querySelectorAll('#deck-tools .deck-slide').length`)) === 2 || undefined);
+  const pick = (at: number) => evaluate(target, `document.querySelectorAll('#deck-tools .card')[${at}].click()`);
+  const save = async (name: string) => {
+    await until(`${name} 준비`, async () => (await evaluate<boolean>(target, `!document.querySelector('#deck-tools .tool-save').disabled`)) || undefined);
+    await evaluate(target, `document.querySelector('#deck-tools .tool-save').click()`);
+    const said = await until(`${name} 저장`, async () => /^.*저장(?:했|하지 않았)습니다.*$/.exec(await evaluate<string>(target, `document.querySelector('#deck-tools .tool-result').textContent`))?.[0]);
+    check(existsSync(join(folder, name)), '한쇼 도구가 만든 파일', name, said);
+  };
+  await pick(1);
+  await press(target, '앞으로');
+  await save('발표 시험_정리.show');
+  await shoot(target, 'deck-tools');
+  const made = await JSZip.loadAsync(readFileSync(join(folder, '발표 시험_정리.show')));
+  const order = [...(await made.file('ppt/presentation.xml')!.async('string')).matchAll(/<p:sldId id="(\d+)"/g)].map(([, id]) => id);
+  check(order.length === 2 && Number(order[0]) > Number(order[1]), '슬라이드 순서가 바뀜', order);
+  await evaluate(target, `document.querySelector('#deck-tools [data-tool=split]').click()`);
+  await save('발표 시험_고른페이지.show');
+  await press(target, 'PDF로 바꾸기');
+  await until('발표 파일을 PDF 도구에 담기', async () => (await evaluate<boolean>(target, `document.body.dataset.part === 'pdf-tools' && !document.querySelector('#pdf-tools .tool-save').disabled`)) || undefined);
+  await evaluate(target, `document.querySelector('#pdf-tools .tool-back').click()`);
+  check((await evaluate<string>(target, 'document.body.dataset.part')) === 'deck-tools', '한쇼 도구로 돌아옴');
+  check(readFileSync(file).equals(original), '한쇼 도구가 원본을 그대로 둠');
+  // 만든 파일을 다시 연다.
+  run([join(folder, '발표 시험_정리.show')]);
+  const again = await windowOf('발표 시험_정리.show');
+  await until('만든 한쇼 문서 열기', async () => (await evaluate<string>(again, 'document.body.dataset.state')) === 'complete' || undefined);
+}
+
 /** 페이지 위에 글을 얹고, 한 페이지를 가리고, 암호를 건다. */
 async function onPages(target: Target, folder: string, before: string[]): Promise<void> {
   const made = async (tab: string, name: string, act: () => Promise<unknown>) => {
@@ -1184,6 +1223,7 @@ try {
   await hideSecrets();
   await largePdf();
   await hwpTools();
+  await deckTools();
   await bundle(empty, bundled);
   await versus(empty, bundled);
   // 덮어 설치와 제거 시험에 쓸 노트를 남긴다.

@@ -331,7 +331,7 @@ export interface ImageFile {
 }
 
 /** 도구를 연다. `own` 이면 이 창에 떠 있는 파일을 담아 준다. */
-type BenchKind = 'photo' | 'pdf' | 'hwp' | 'any';
+type BenchKind = 'photo' | 'pdf' | 'hwp' | 'deck' | 'any';
 export const openBench = async (kind: BenchKind, own: boolean): Promise<ImageFile[]> => (isTauri() ? invoke('open_bench', { kind, own }) : []);
 /** 담아 둔 파일을 다른 도구에 빌려주거나 돌려받을 때, 더할 수 있는 파일의 형식을 바꾼다. */
 export const setBenchKind = async (kind: BenchKind): Promise<void> => (isTauri() ? invoke('set_bench_kind', { kind }) : undefined);

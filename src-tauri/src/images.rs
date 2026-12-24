@@ -27,6 +27,9 @@ pub const EXTENSIONS: &[&str] = &["jpg", "jpeg", "jfif", "png", "gif", "webp", "
 /// 한글 도구에 담는 파일. 엑셀은 양식을 채울 명단이다.
 const HWP: &[&str] = &["hwp", "hwpx", "xlsx", "xlsm"];
 
+/// 발표 도구에 담는 파일
+const DECK: &[&str] = &["show", "pptx"];
+
 pub fn is_image(path: &Path) -> bool {
     has_extension(path, EXTENSIONS)
 }
@@ -166,6 +169,8 @@ pub enum Kind {
     Pdf,
     /// 한글 문서와, 양식을 채울 엑셀 명단
     Hwp,
+    /// 슬라이드를 옮길 발표 파일
+    Deck,
     /// 이름을 바꿀 아무 파일
     Any,
 }
@@ -176,6 +181,7 @@ impl Kind {
             Kind::Photo => is_image(path),
             Kind::Pdf => is_image(path) || is_document(path),
             Kind::Hwp => has_extension(path, HWP),
+            Kind::Deck => has_extension(path, DECK),
             Kind::Any => true,
         }
     }
@@ -371,6 +377,7 @@ pub fn pick_images(app: AppHandle, window: Webview, folder: bool) {
             Kind::Photo => dialog.add_filter("사진", EXTENSIONS),
             Kind::Pdf => dialog.add_filter("문서와 사진", &[DOCUMENTS, EXTENSIONS].concat()),
             Kind::Hwp => dialog.add_filter("한글 문서와 엑셀 명단", HWP),
+            Kind::Deck => dialog.add_filter("한쇼와 PowerPoint", DECK),
             Kind::Any => dialog,
         }
         .blocking_pick_files()
@@ -551,7 +558,7 @@ pub fn save_image(window: Webview, benches: State<Benches>, request: Request) ->
         (.., Some(label)) => label,
         _ => tool.to_owned(),
     };
-    let kind = ["jpg", "png", "webp", "pdf", "docx", "pptx", "md", "hwp", "hwpx", "gif", "bmp", "tif", "wmf", "emf", "svg"].into_iter().find(|kind| *kind == header("kind")).ok_or("모르는 형식")?;
+    let kind = ["jpg", "png", "webp", "pdf", "docx", "pptx", "show", "md", "hwp", "hwpx", "gif", "bmp", "tif", "wmf", "emf", "svg"].into_iter().find(|kind| *kind == header("kind")).ok_or("모르는 형식")?;
     let source = benches.file(window.label(), id).ok_or(NO_DOCUMENT)?;
     let output = benches.0.lock().unwrap().get(window.label()).and_then(|bench| bench.batch.as_ref().map(|Batch(folder)| folder.clone()).or(bench.output.clone()));
     let folder = output.as_deref().or(source.parent()).ok_or("저장할 폴더가 없음")?;

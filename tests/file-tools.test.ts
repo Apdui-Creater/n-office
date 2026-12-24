@@ -16,8 +16,12 @@ test('PDF, 한글, 사진은 그 형식의 도구를 빠짐없이 보여 준다'
   assert.deepEqual(listed(toolsFor('photo'), 'photo'), known('src/images/tools.ts', 'TOOLS').sort());
 });
 
-test('Word, PPT, 엑셀은 PDF로 바꾸는 도구부터 보여 준다', () => {
-  for (const kind of ['docx', 'pptx', 'xlsx'] as const) {
+test('발표 파일은 슬라이드 도구를 빠짐없이 보여 준다', () => {
+  assert.deepEqual(listed(toolsFor('pptx'), 'deck'), known('src/deck/bench.ts', 'DECK_TOOLS').sort());
+});
+
+test('Word와 엑셀은 PDF로 바꾸는 도구부터 보여 준다', () => {
+  for (const kind of ['docx', 'xlsx'] as const) {
     const [first] = toolsFor(kind);
     assert.equal(first.bench === 'pdf' && first.tools[0], 'document');
     assert.equal(first.bench === 'pdf' && first.tools.includes('word'), false);
