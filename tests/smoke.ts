@@ -529,6 +529,39 @@ async function hwpTools(): Promise<void> {
   await until('암호 문서의 PDF', async () => readdirSync(folder).find((name) => name.endsWith('.pdf')));
 }
 
+/** 문서를 보면서 돌리고, 돌린 대로 PDF 로 저장한다. */
+async function turnPages(): Promise<void> {
+  const folder = mkdtempSync(join(tmpdir(), 'turn-'));
+  for (const [name, count] of [['elements.pdf', 6], ['elements.hwp', 0], ['elements.pptx', 2]] as const) {
+    const own = `돌리기 ${name}`;
+    const file = join(folder, own);
+    const original = readFileSync(`tests/fixtures/${name}`);
+    writeFileSync(file, original);
+    run([file]);
+    const target = await windowOf(own);
+    await until(`${own} 열기`, async () => (await evaluate<string>(target, 'document.body.dataset.state')) === 'complete' || undefined);
+    const sizes = () => evaluate<boolean[]>(target, `[...document.querySelectorAll('#pages > .page')].map((page) => page.offsetWidth > page.offsetHeight)`);
+    const before = await sizes();
+    if (count) check(before.length === count, '돌릴 문서의 페이지', before.length);
+    const tap = (label: string) => evaluate(target, `[...document.querySelectorAll('#turn-menu button')].find((each) => each.textContent === '${label}').click()`);
+    await evaluate(target, `document.getElementById('turn').click()`);
+    await tap('오른쪽으로');
+    await tap('고른 페이지');
+    await evaluate(target, `document.querySelector('#turn-menu input').value = '2'`);
+    await tap('왼쪽으로');
+    const after = await sizes();
+    check(after.every((wide, i) => (wide === before[i]) === (i === 1)), '전체를 돌리고 2페이지만 되돌림', name, after);
+    await until('돌린 페이지 그림', async () => (await evaluate<boolean>(target, `!!document.querySelector('.page > div > div > div')?.firstElementChild`)) || undefined);
+    await shoot(target, `turned-${name.split('.')[1]}`);
+    await tap('돌린 대로 저장');
+    await until(`${own} 저장`, async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-result').textContent`)).includes('저장했습니다') || undefined, 90_000);
+    const made = (await PDFDocument.load(readFileSync(join(folder, `돌리기 elements_정리.pdf`)))).getPages().map((page) => page.getRotation().angle);
+    check(made.length === before.length && made.every((angle, i) => angle === (i === 1 ? 0 : 90)), '돌린 대로 PDF 저장', name, made);
+    rmSync(join(folder, `돌리기 elements_정리.pdf`));
+    check(readFileSync(file).equals(original), '원본은 그대로', name);
+  }
+}
+
 /** 한쇼 파일의 슬라이드를 뒤집고, 나누고, PDF 도구로 넘긴다. */
 async function deckTools(): Promise<void> {
   const folder = mkdtempSync(join(tmpdir(), 'deck-'));
@@ -1131,7 +1164,7 @@ try {
   await press(about, '오픈소스 고지 보기');
   await until('오픈소스 고지', async () => (await evaluate<boolean>(about, `document.querySelector('.about pre').textContent.includes('MPL-2.0')`)) || undefined);
   await press(about, '오픈소스 고지 보기');
-  // 저장소가 비공개인 동안에는 정식판이 없다고, 공개한 뒤에는 있다고 나온다. 묻지 못하면 실패이다.
+  // 사이트에 버전을 올리기 전에는 정식판이 없다고, 올린 뒤에는 있다고 나온다. 묻지 못하면 실패이다.
   const said = await until('새 버전 확인', async () => {
     const text = await evaluate<string>(about, `document.querySelector('.update').textContent`);
     return text.includes('확인하는 중') ? undefined : text;
@@ -1224,6 +1257,7 @@ try {
   await largePdf();
   await hwpTools();
   await deckTools();
+  await turnPages();
   await bundle(empty, bundled);
   await versus(empty, bundled);
   // 덮어 설치와 제거 시험에 쓸 노트를 남긴다.

@@ -100,6 +100,11 @@ export class Side {
     if (this.pane === 'outline') this.outline.markCurrent();
   }
 
+  /** 페이지를 돌렸을 때 부른다. */
+  resized(): void {
+    this.thumbnails.resized();
+  }
+
   /** 새로 정해진 페이지의 글도 읽는다. 왼쪽 칸을 쓰지 않으면 읽지 않는다. */
   pagesAdded(): void {
     this.update();
@@ -177,6 +182,7 @@ function* allIndexes(text: string, wanted: string): Generator<number> {
 class ThumbnailPane {
   readonly body = element('div', { className: 'side-body thumbnails' });
   private items: HTMLButtonElement[] = [];
+  private pictures: HTMLElement[] = [];
   private current = -1;
   private noted: (page: number) => boolean = () => false;
   private pages: LazyPages;
@@ -194,11 +200,22 @@ class ThumbnailPane {
     this.items.forEach((item, page) => item.classList.toggle('noted', has(page)));
   }
 
+  resized(): void {
+    this.pages.releaseAll();
+    for (const page of this.pictures.keys()) this.applySize(page);
+    this.pages.watch();
+  }
+
+  private applySize(page: number): void {
+    const { width, height } = this.engine.pages[page];
+    this.pictures[page].style.height = `${(THUMBNAIL_WIDTH * height) / width}px`;
+  }
+
   update(): void {
     for (let page = this.items.length; page < this.engine.pages.length; page++) {
-      const { width, height } = this.engine.pages[page];
       const picture = element('div', { className: 'thumbnail' });
-      picture.style.height = `${(THUMBNAIL_WIDTH * height) / width}px`;
+      this.pictures.push(picture);
+      this.applySize(page);
       const item = button('', () => this.view.goTo(page), { ariaLabel: `${page + 1}페이지` });
       item.classList.toggle('noted', this.noted(page));
       item.append(picture, String(page + 1));

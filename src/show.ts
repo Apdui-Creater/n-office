@@ -15,7 +15,7 @@ const WATCH_SCREENS = 1000;
 export interface Source {
   engine: Engine;
   notebook: Notes;
-  /** 청중 화면이 따로 열 내용 */
+  /** 청중 화면이 따로 열 내용. 문서를 돌리면 바뀐다. */
   content: Shown;
 }
 

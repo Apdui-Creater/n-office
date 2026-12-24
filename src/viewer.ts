@@ -62,6 +62,18 @@ export class PageView {
     this.onChange?.();
   };
 
+  /** 페이지의 크기나 방향이 바뀌었을 때 부른다. 보던 페이지는 그대로 보인다. */
+  resized(): void {
+    const { current: page, fit } = this;
+    this.pages.releaseAll();
+    this.hosts.forEach((_, i) => this.applySize(i));
+    this.pages.watch();
+    this.goTo(page);
+    if (fit) this.setFit(fit);
+    this.center();
+    this.goTo(page);
+  }
+
   /** 스크롤을 움직이기 전까지 이 페이지를 보고 있는 것으로 친다. */
   private choose(page: number): void {
     this.chosen = { page, top: this.scroller.scrollTop };

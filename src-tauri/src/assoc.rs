@@ -375,7 +375,7 @@ mod registry {
             }
             true
         };
-        let answered = waits(10, &|| is_asking() || !is_blocked(extension)) && waits(180, &|| !is_asking() || !is_blocked(extension));
+        let answered = waits(10, &|| is_asking() || !is_blocked(extension)) && waits(180, &|| is_over() || !is_blocked(extension));
         if answered {
             // 창이 닫힌 뒤에 고른 것이 적힌다.
             waits(2, &|| !is_blocked(extension));
@@ -383,10 +383,17 @@ mod registry {
         Ok(answered)
     }
 
+    /// 창이 닫혔는가. 훑는 사이에 다른 창이 사라져 한 번 놓칠 수 있어, 이어서 세 번 안 보여야 닫힌 것으로 본다.
+    fn is_over() -> bool {
+        (0..3).all(|_| {
+            sleep(Duration::from_millis(100));
+            !is_asking()
+        })
+    }
+
     /// Windows 의 "앱 선택" 창이 떠 있는가. 시작 메뉴처럼 특별한 층에 뜨는 창이라 `EnumWindows` 에는 나오지 않는다.
     fn is_asking() -> bool {
         let mut last = None;
-        // 창이 사라지면 처음부터 다시 훑게 되므로 끝을 둔다.
         for _ in 0..10_000 {
             let Ok(window) = (unsafe { FindWindowExW(None, last, PCWSTR::null(), PCWSTR::null()) }) else { return false };
             if unsafe { IsWindowVisible(window).as_bool() && program_of(window).is_some_and(|it| it.to_lowercase().ends_with(r"\openwith.exe")) } {

@@ -1,5 +1,5 @@
-//! 새 정식판이 나왔는지 묻는다. GitHub 의 "최신 릴리스" 주소가 넘겨주는 곳(…/releases/tag/v1.0.0)에서 버전만 읽는다.
-//! 시험판은 나오지 않고, 문서나 사용자에 대한 것은 보내지 않는다. 화면 쪽은 인터넷에 닿지 못하게 두고 여기서만 묻는다.
+//! 새 정식판이 나왔는지 묻는다. 내려받는 사이트에 둔, 버전 한 줄("1.0.0")만 적은 파일을 읽는다.
+//! 사이트는 N-dir 과 함께 쓴다. 정식판을 올릴 때 그 파일을 고쳐야 알림이 뜬다. 시험판은 나오지 않고, 문서나 사용자에 대한 것은 보내지 않는다. 화면 쪽은 인터넷에 닿지 못하게 두고 여기서만 묻는다.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::{AppHandle, State};
 
-const HOST: &str = "github.com";
-const LATEST: &str = "/apdui-creater/n-office/releases/latest";
+const HOST: &str = "apdui-creater.github.io";
+const SITE: &str = "/N-dir/";
+const LATEST: &str = "/N-dir/n-vkit.txt";
 const CONTACT: &str = "ndir.supply@gmail.com";
 
 const HOUR: Duration = Duration::from_secs(3600);
@@ -57,7 +58,7 @@ pub fn latest_version(app: AppHandle, updates: State<Updates>, now: bool) -> Res
 pub fn open_outside(app: AppHandle, what: &str) -> Result<(), String> {
     let version = app.package_info().version.to_string();
     let address = match what {
-        "download" => format!("https://{HOST}{LATEST}"),
+        "download" => format!("https://{HOST}{SITE}"),
         "report" => mail(&format!("N-Vkit {version} 오류 제보"), &format!("어떤 파일에서 생겼나요? (확장자):\r\n무엇을 하다가 생겼나요?:\r\n어떻게 보였나요?:\r\n\r\n쓰는 버전: N-Vkit {version}\r\n")),
         "suggest" => mail(&format!("N-Vkit {version} 개선 제안"), ""),
         "defaults" => "ms-settings:defaultapps?registeredAppUser=N-Vkit".into(),
@@ -76,12 +77,6 @@ fn escape(text: &str) -> String {
         .collect()
 }
 
-/// "https://github.com/…/releases/tag/v1.0.0" → "1.0.0"
-fn tag_of(address: &str) -> Option<&str> {
-    let version = address.trim().rsplit_once("/releases/tag/")?.1.trim_start_matches('v');
-    key(version).map(|_| version)
-}
-
 /// 견주는 값. 숫자 셋이 같으면 시험판('-' 가 붙은 것)이 정식판보다 앞이다.
 fn key(version: &str) -> Option<([u32; 3], bool)> {
     let (numbers, trial) = version.split_once('-').map_or((version, false), |(numbers, _)| (numbers, true));
@@ -94,20 +89,24 @@ fn key(version: &str) -> Option<([u32; 3], bool)> {
     given.next().is_none().then_some((parts, !trial))
 }
 
-/// 가장 새 정식판. 저장소가 비공개이거나 정식판이 없으면 없다.
+/// 가장 새 정식판. 아직 나온 것이 없으면 없다.
 fn ask(path: &str) -> Result<Option<String>, String> {
-    let (status, location) = head(path)?;
+    let (status, text) = fetch(path)?;
     match status {
         404 => Ok(None),
-        300..=399 if location.ends_with("/releases") => Ok(None),
-        300..=399 => tag_of(&location).map(|version| Some(version.to_owned())).ok_or(format!("모르는 곳으로 넘겨줌: {location}")),
+        200 => {
+            let version = text.trim();
+            key(version).map(|_| Some(version.to_owned())).ok_or_else(|| "버전이 아닌 답".into())
+        }
         _ => Err(format!("답이 {status}")),
     }
 }
 
-/// Windows 에 든 통신 기능을 쓴다. 회사 PC 의 프록시와 인증서 설정을 그대로 따른다.
+/// 버전 한 줄이면 되므로 이보다 긴 답은 앞만 읽는다.
+const LONGEST: usize = 64;
+
 #[cfg(windows)]
-fn head(path: &str) -> Result<(u32, String), String> {
+fn fetch(path: &str) -> Result<(u32, String), String> {
     use std::ffi::c_void;
     use windows::core::{w, Error, HSTRING, PCWSTR};
     use windows::Win32::Networking::WinHttp::*;
@@ -125,14 +124,14 @@ fn head(path: &str) -> Result<(u32, String), String> {
         let connection = own(WinHttpConnect(session.0, &HSTRING::from(HOST), INTERNET_DEFAULT_HTTPS_PORT, 0))?;
         let request = own(WinHttpOpenRequest(
             connection.0,
-            w!("HEAD"),
+            w!("GET"),
             &HSTRING::from(path),
             PCWSTR::null(),
             PCWSTR::null(),
             std::ptr::null(),
             WINHTTP_FLAG_SECURE,
         ))?;
-        // 넘겨주는 주소만 읽으면 되므로 따라가지 않는다.
+        // 다른 곳으로 넘겨주면 따라가지 않는다.
         WinHttpSetOption(Some(request.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&WINHTTP_DISABLE_REDIRECTS.to_ne_bytes()))?;
         WinHttpSendRequest(request.0, None, None, 0, 0, 0)?;
         WinHttpReceiveResponse(request.0, std::ptr::null_mut())?;
@@ -146,17 +145,24 @@ fn head(path: &str) -> Result<(u32, String), String> {
             &mut size,
             std::ptr::null_mut(),
         )?;
-        let mut location = [0u16; 1024];
-        let mut size = size_of_val(&location) as u32; // 바이트 수
-        let found = WinHttpQueryHeaders(request.0, WINHTTP_QUERY_LOCATION, PCWSTR::null(), Some(location.as_mut_ptr().cast()), &mut size, std::ptr::null_mut());
-        let length = if found.is_ok() { size as usize / 2 } else { 0 };
-        Ok::<_, Error>((status, String::from_utf16_lossy(&location[..length])))
+        let mut text = [0u8; LONGEST];
+        let mut length = 0;
+        // 나뉘어 올 수 있다.
+        while length < LONGEST {
+            let mut read = 0;
+            WinHttpReadData(request.0, text[length..].as_mut_ptr().cast(), (LONGEST - length) as u32, &mut read)?;
+            if read == 0 {
+                break;
+            }
+            length += read as usize;
+        }
+        Ok::<_, Error>((status, String::from_utf8_lossy(&text[..length]).into_owned()))
     };
     get().map_err(|error| error.to_string())
 }
 
 #[cfg(not(windows))]
-fn head(_: &str) -> Result<(u32, String), String> {
+fn fetch(_: &str) -> Result<(u32, String), String> {
     Err("Windows 에서만 묻는다".into())
 }
 
@@ -182,9 +188,8 @@ mod tests {
 
     #[test]
     fn newer_version_is_found() {
-        assert_eq!(tag_of("https://github.com/a/b/releases/tag/v1.0.8"), Some("1.0.8"));
-        assert_eq!(tag_of("https://github.com/login"), None);
-        assert_eq!(tag_of("https://github.com/a/b/releases/tag/latest"), None);
+        assert_eq!(key("1.0.8"), Some(([1, 0, 8], true)));
+        assert_eq!(key("<!doctype html>"), None);
         for (mine, latest, newer) in [
             ("0.19.0", "1.0.0", true),
             ("1.0.8", "1.0.10", true),
@@ -204,12 +209,16 @@ mod tests {
 
     /// 실제로 묻는다. 인터넷이 확실한 GitHub Actions 의 Windows 에서만 돈다.
     #[test]
-    fn asks_github() {
+    fn asks_the_site() {
         if cfg!(not(windows)) || std::env::var_os("GITHUB_ACTIONS").is_none() {
             return;
         }
-        // 정식판이 나와 있는 같은 사람의 공개 저장소
-        assert!(ask("/Apdui-Creater/N-dir/releases/latest").unwrap().is_some());
-        assert_eq!(ask("/apdui-creater/n-office-not-here/releases/latest"), Ok(None));
+        // 첫 정식판을 올리기 전에는 파일이 없다.
+        ask(LATEST).unwrap();
+        assert_eq!(ask("/N-dir/not-here.txt"), Ok(None));
+        // 버전이 아닌 답은 새 버전으로 보지 않는다.
+        let (status, text) = fetch(SITE).unwrap();
+        assert_eq!((status, text.len()), (200, LONGEST));
+        assert!(ask(SITE).is_err());
     }
 }

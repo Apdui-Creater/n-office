@@ -60,6 +60,28 @@ test('뺀 슬라이드의 글, 노트, 차트는 새 파일에 남지 않는다'
   for (const path of files(second.zip, /\.xml$/)) assert.doesNotMatch(await second.zip.file(path)!.async('string'), /발표 자료 시험|첫 슬라이드 발표노트/, path);
 });
 
+test('레이아웃에 든 단추가 가리켜도 뺀 슬라이드는 딸려 오지 않는다', async () => {
+  const button = '<p:cNvPr id="1" name=""><a:hlinkClick xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" r:id="rId99" action="ppaction://hlinksldjump"/></p:cNvPr>';
+  const source = await changed((path, xml) => {
+    if (/slideLayouts\/_rels\//.test(path)) return xml.replace('</Relationships>', '<Relationship Id="rId99" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="../slides/slide1.xml"/></Relationships>');
+    return /slideLayouts\/slideLayout\d+\.xml$/.test(path) ? xml.replace(/<p:cNvPr id="1" name=""\s*(?:\/>|><\/p:cNvPr>)/, button) : xml;
+  });
+  const layoutOf = async (deck: Deck) => deck.text((await deck.linkTo(deck.slides[0].path, 'slideLayout'))!);
+  assert.match(await layoutOf(await Deck.open(source)), /hlinkClick/);
+  for (const sources of [[source], [original, source]]) {
+    const { zip, deck, changes } = await make(sources, sources.length > 1 ? [[1, 1], [0, 1]] : [[0, 1]]);
+    await whole(zip);
+    assert.deepEqual(changes, ['links']);
+    assert.equal(files(zip, /slides\/slide\d+\.xml$/).length, sources.length);
+    assert.doesNotMatch(await layoutOf(deck), /hlinkClick/);
+    for (const path of files(zip, /\.xml$/)) assert.doesNotMatch(await zip.file(path)!.async('string'), /발표 자료 시험|첫 슬라이드 발표노트/, path);
+  }
+  const { zip, deck, changes } = await make([source], [[0, 1], [0, 0]]);
+  await whole(zip);
+  assert.deepEqual(changes, []);
+  assert.equal(await deck.linkTo((await deck.linkTo(deck.slides[0].path, 'slideLayout'))!, 'slide'), deck.slides[1].path);
+});
+
 test('같은 슬라이드를 또 넣으면 차트와 노트를 따로 만든다', async () => {
   const { deck, zip } = await make([original], [[0, 1], [0, 1], [0, 0], [0, 0]]);
   await whole(zip);

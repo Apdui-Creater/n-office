@@ -104,6 +104,11 @@ export class Deck {
     return this.overrides.get(path.toLowerCase()) ?? this.defaults.get(extensionOf(path)) ?? 'application/octet-stream';
   }
 
+  /** 꾸러미에 든 부품 가운데 그 종류의 수 */
+  count(type: string): number {
+    return [...this.paths.values()].filter((path) => this.typeOf(path).endsWith(`.${type}+xml`)).length;
+  }
+
   /** 그 부품이 가리키는 것. 없는 파일을 가리키는 것은 뺀다. */
   async links(path: string): Promise<Link[]> {
     let found = this.known.get(path);
@@ -171,7 +176,16 @@ class Builder {
     const xml = /[+/]xml$/.test(deck.typeOf(path));
     let data: Uint8Array | string = xml ? await deck.text(path) : await deck.bytes(path);
     const links: Link[] = [];
-    for (const link of await deck.links(path)) links.push({ ...link, target: link.outside ? link.target : await this.move(deck, link.target, copied) });
+    for (const link of await deck.links(path)) {
+      const what = kind(link.type);
+      if (link.outside) links.push(link);
+      else if (what === 'slide') {
+        // 마스터나 레이아웃, SmartArt 에 든 "목차로" 같은 단추. 따라가면 뺀 슬라이드가 새 파일에 남는다.
+        const target = this.slides.get(deck)?.get(link.target);
+        if (target) links.push({ ...link, target });
+        else if (typeof data === 'string') data = this.unlink(data, link.id);
+      } else if (what !== 'notesSlide') links.push({ ...link, target: await this.move(deck, link.target, copied) });
+    }
     if (typeof data === 'string' && tags(data, 'sldMaster').length && deck !== this.base) {
       this.masters.push(to);
       // 마스터와 레이아웃의 번호는 파일 전체에서 겹치지 않아야 한다.
@@ -179,6 +193,12 @@ class Builder {
     }
     this.put(to, data, deck.typeOf(path), links);
     return to;
+  }
+
+  /** 갈 슬라이드가 빠진 단추는 모양만 남긴다. */
+  private unlink(xml: string, id: string): string {
+    this.changes.add('links');
+    return wholes(xml, 'hlink(?:Click|Hover|MouseOver)').reduce((text, [whole]) => (linkOf(whole.match(TAG)![0]) === id ? text.replace(whole, () => '') : text), xml);
   }
 
   private id(): number {
@@ -278,10 +298,7 @@ class Builder {
         // 다른 슬라이드로 가는 단추. 그 슬라이드가 빠졌으면 단추의 연결만 푼다.
         const target = this.slides.get(deck)!.get(link.target);
         if (target) links.push({ ...link, target });
-        else {
-          this.changes.add('links');
-          for (const [whole] of wholes(xml, 'hlink(?:Click|Hover|MouseOver)')) if (linkOf(whole.match(TAG)![0]) === link.id) xml = xml.replace(whole, () => '');
-        }
+        else xml = this.unlink(xml, link.id);
       } else if (what === 'notesSlide') links.push({ ...link, target: await this.note(deck, link.target, to, notes, again) });
       else if (/comments?$/i.test(what)) {
         // 메모를 쓴 사람의 목록은 틀이 되는 파일의 것뿐이다.
@@ -395,7 +412,8 @@ export async function buildDeck(decks: Deck[], picks: Pick[]): Promise<{ data: U
 async function verify(data: Uint8Array, decks: Deck[], picks: Pick[]): Promise<void> {
   const wrong = () => new DocumentError('만든 파일이 원본과 달라 저장하지 않음', '');
   const made = await Deck.open(data);
-  if (made.slides.length !== picks.length) throw wrong();
+  // 고르지 않은 슬라이드나 그 노트가 어디로든 딸려 왔으면 저장하지 않는다.
+  if (made.slides.length !== picks.length || made.count('slide') !== picks.length || made.count('notesSlide') > picks.length) throw wrong();
   for (const [i, { source, index }] of picks.entries()) {
     const [now, before] = [made.slides[i].path, decks[source].slides[index].path];
     if (!now || wordsIn(await made.text(now)) !== wordsIn(await decks[source].text(before))) throw wrong();

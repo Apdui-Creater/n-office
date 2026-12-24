@@ -44,6 +44,7 @@ import type { Paper } from './paper.ts';
 import type { PhotoPage } from './photos.ts';
 import { formPages } from './sheet.ts';
 import { decorate, drawPage, drawPhoto, Thumbs, type Look } from './thumbs.ts';
+import { turnOf, type Turns } from '../turned.ts';
 
 export type PdfTool = 'merge' | 'arrange' | 'split' | 'document' | 'word' | 'album' | 'image' | Decor | 'steps' | 'write' | 'form' | 'hide' | 'secret' | 'scan';
 
@@ -234,9 +235,10 @@ export class Organizer {
 
   /**
    * `own` 이면 이 창에서 보던 문서부터 담는다. 그 문서를 연 암호를 다시 묻지 않는다.
+   * `turns` 는 보면서 돌린 것이다. 그대로 담고 바로 저장한다. 암호가 걸렸으면 암호가 빠진다는 안내를 보고 직접 저장하게 한다.
    * `lent` 는 묶음 화면이 이미 담아 둔 파일이다. 닫을 때 그대로 돌려준다.
    */
-  async show(tool: PdfTool, { own = false, password = '', task, lent }: { own?: boolean; password?: string | ((file: ImageFile) => string); task?: Task; lent?: ImageFile[] }): Promise<void> {
+  async show(tool: PdfTool, { own = false, password = '', task, lent, turns }: { own?: boolean; turns?: Turns; password?: string | ((file: ImageFile) => string); task?: Task; lent?: ImageFile[] }): Promise<void> {
     this.lent = lent;
     this.host.hidden = false;
     this.turn++;
@@ -262,7 +264,11 @@ export class Organizer {
     this.result.replaceChildren();
     if (task) this.use(task);
     this.choose(tool);
-    this.add(lent ?? (await openBench('pdf', own)), password);
+    const { turn } = this;
+    this.add(lent ?? (await openBench('pdf', own)), password, turns);
+    if (!turns) return;
+    await this.adding;
+    if (turn === this.turn && !this.pages.some(({ entry }) => entry.password)) await this.saveAll();
   }
 
   /** 저장해 둔 작업의 단계와 값을 불러온다. */
@@ -320,7 +326,7 @@ export class Organizer {
   }
 
   /** 하나씩 차례로 연다. 암호를 묻는 창이 겹치지 않는다. */
-  private add(files: ImageFile[], password: string | ((file: ImageFile) => string) = ''): void {
+  private add(files: ImageFile[], password: string | ((file: ImageFile) => string) = '', turns?: Turns): void {
     const { turn } = this;
     for (const file of files) {
       const note = element('span', { className: 'recent-place' }, '여는 중…');
@@ -332,7 +338,7 @@ export class Organizer {
       this.loading++;
       this.adding = this.adding.then(async () => {
         if (turn !== this.turn) return;
-        if (this.entries.includes(entry)) await this.load(entry, turn);
+        if (this.entries.includes(entry)) await this.load(entry, turn, turns);
         if (turn !== this.turn) return;
         this.loading--;
         this.draw();
@@ -342,7 +348,7 @@ export class Organizer {
     this.draw();
   }
 
-  private async load(entry: Entry, turn: number): Promise<void> {
+  private async load(entry: Entry, turn: number, turns: Turns = { pages: [], rest: 0 }): Promise<void> {
     try {
       const data = await readFile(entry);
       const kind = detectImage(new Uint8Array(data));
@@ -356,7 +362,7 @@ export class Organizer {
       const warnings = (entry.warnings ?? []).map((text) => ` · ${text}`).join('');
       const moving = kind && isMoving(new Uint8Array(data), kind) ? ' · 첫 장면만' : '';
       entry.note.textContent = entry.what = kind ? `사진${many}${moving}` : `${count}페이지${entry.password ? ' · 암호' : ''}${warnings}`;
-      const added = Array.from({ length: count }, (_, index): Page => ({ entry, index, turns: 0 }));
+      const added = Array.from({ length: count }, (_, index): Page => ({ entry, index, turns: turnOf(turns, index) }));
       this.pages = [...this.pages, ...added];
       this.past = [];
     } catch (error) {

@@ -68,6 +68,8 @@ import { when } from './when.ts';
 import { Renamer } from './rename/renamer.ts';
 import { Show, type Source } from './show.ts';
 import { Side } from './side.ts';
+import { TurnMenu } from './turn-menu.ts';
+import { TurnedEngine, type Turns } from './turned.ts';
 import { PageView } from './viewer.ts';
 
 const SAVE_DELAY = 500;
@@ -335,10 +337,43 @@ function lendScreen(to: 'pdf-tools' | 'hwp-tools' | 'deck-tools' | 'versus'): { 
   return { own, back };
 }
 
-function openPdfTools(tool: PdfTool, task?: Task): void {
+function openPdfTools(tool: PdfTool, task?: Task, turns?: Turns): void {
   const { own, back } = lendScreen('pdf-tools');
   organizer.onClose = back;
-  void organizer.show(tool, { own, password: own ? password : '', task }).catch(console.error);
+  void organizer.show(tool, { own, password: own ? password : '', task, turns }).catch(console.error);
+}
+
+const turnMenu = $('turn-menu');
+
+/** 문서 하나를 볼 때만 돌린다. 이어 놓은 묶음은 파일마다 따로 저장해야 해서 돌리지 않는다. */
+function offerTurns(engine: TurnedEngine, file: Blob): void {
+  const redraw = () => {
+    // 발표하는 창이 따로 여는 문서도 같은 모양이어야 한다.
+    if (source) source.content = { file, password, turns: engine.turns };
+    view?.resized();
+    side?.resized();
+  };
+  const menu = new TurnMenu(turnMenu, {
+    get pageCount() {
+      return engine.pages.length;
+    },
+    get current() {
+      return view!.current;
+    },
+    get turned() {
+      return engine.changed;
+    },
+    turn: (by, pages) => (engine.turn(by, pages), redraw()),
+    reset: () => (engine.reset(), redraw()),
+    save: () => openPdfTools('arrange', undefined, engine.turns),
+  });
+  turnMenu.addEventListener('beforetoggle', (event) => {
+    if (event.newState !== 'open') return;
+    menu.refresh();
+    placeBelow($('turn'), turnMenu, TURN_WIDTH);
+  });
+  turnMenu.addEventListener('toggle', (event) => ($('turn').ariaExpanded = String(event.newState === 'open')));
+  $('turn').hidden = false;
 }
 
 const hangul = new HwpBench($('hwp-tools'));
@@ -410,8 +445,9 @@ function openComparer(): void {
 $('compare-big').onclick = openComparer;
 
 const toolMenu = $('tool-menu');
-/** style.css 의 #tool-menu 와 같다. */
+/** style.css 의 #tool-menu, #turn-menu 와 같다. */
 const MENU_WIDTH = 480;
+const TURN_WIDTH = 300;
 
 function menuCards(group: Group): HTMLElement[] {
   const pick = <T extends string, E extends { tool: T }>(all: E[], tools: T[]) => tools.map((tool) => all.find((each) => each.tool === tool)!);
@@ -442,10 +478,14 @@ function drawToolMenu(): void {
     element('p', { className: 'hint' }, '원본은 그대로 두고 새 파일을 만듭니다.'),
   );
   drawIcons(toolMenu);
-  const { left, bottom } = $('file-tools').getBoundingClientRect();
-  toolMenu.style.left = `${Math.max(8, Math.min(left, innerWidth - MENU_WIDTH - 8))}px`;
-  toolMenu.style.top = `${bottom + 6}px`;
-  toolMenu.style.maxHeight = `${innerHeight - bottom - 14}px`;
+  placeBelow($('file-tools'), toolMenu, MENU_WIDTH);
+}
+
+function placeBelow(opener: HTMLElement, menu: HTMLElement, width: number): void {
+  const { left, bottom } = opener.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(left, innerWidth - width - 8))}px`;
+  menu.style.top = `${bottom + 6}px`;
+  menu.style.maxHeight = `${innerHeight - bottom - 14}px`;
 }
 
 const editor = new BundleEditor($('bundle'));
@@ -764,11 +804,13 @@ async function load(): Promise<void> {
     const hash = await fingerprint(data);
     const format = detectFormat(new Uint8Array(data));
     password = '';
-    const engine = await openDocument(data, {
-      signal,
-      changes: true,
-      askPassword: async (retry) => (password = await askPassword(name, retry, () => void cancel())),
-    });
+    const engine = new TurnedEngine(
+      await openDocument(data, {
+        signal,
+        changes: true,
+        askPassword: async (retry) => (password = await askPassword(name, retry, () => void cancel())),
+      }),
+    );
     if (signal.aborted) return engine.close();
     // 기록을 읽지 못해도 문서는 보여 준다.
     const saved = await rememberDocument(prefs().keepRecent).catch((error) => (console.error(error), null));
@@ -779,6 +821,7 @@ async function load(): Promise<void> {
     const words = new Content(engine);
     const notebook = new Notebook(engine, words, name, hash);
     showDocument(engine, { name, words, saved, notes: notebook, books: [notebook], content: { file, password }, started, onLoaded: () => indexer.opened(words, hash, password !== '') });
+    offerTurns(engine, file);
     if (to) jump(to);
     if (task?.present) void startShow('dialog');
   } catch (error) {
@@ -865,7 +908,10 @@ toolMenu.addEventListener('toggle', (event) => {
   $('file-tools').ariaExpanded = String(open);
   if (open) toolMenu.querySelector('button')?.focus();
 });
-window.addEventListener('resize', () => toolMenu.hidePopover());
+window.addEventListener('resize', () => {
+  toolMenu.hidePopover();
+  turnMenu.hidePopover();
+});
 $('bundle-edit').onclick = () => void backToEditor();
 $('present-big').onclick = () => void pickFiles(true).catch(console.error);
 $('home').hidden = home;

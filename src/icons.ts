@@ -1,7 +1,8 @@
 import {
   ArrowLeftRight, BookOpen, ChevronLeft, ChevronRight, CircleQuestionMark, Copy, FolderOpen, Library, Maximize, Minus,
   FileImage, FileOutput, ScanText, FileType, Files, Images, LayoutGrid, TextCursorInput, NotebookPen, Split, Trash2, PanelLeft, Plus, Presentation, Search, Settings, createElement,
-  Crop, Expand, EyeOff, Minimize2, Pencil, RefreshCcw, RotateCw, Scaling, Stamp, SunMedium, FileDigit, FoldVertical, Frame, GalleryVertical, ListChecks, Layers, Columns2, LockKeyhole, Highlighter, FormInput, Eraser, ImageUpscale, Info, House, X, Wrench, type IconNode,
+  Crop, Expand, EyeOff, Minimize2, Pencil, RefreshCcw, RotateCcw,
+  RotateCw, Scaling, Stamp, SunMedium, FileDigit, FoldVertical, Frame, GalleryVertical, ListChecks, Layers, Columns2, LockKeyhole, Highlighter, FormInput, Eraser, ImageUpscale, Info, House, X, Wrench, type IconNode,
 } from 'lucide';
 import { element } from './dom.ts';
 
@@ -33,6 +34,7 @@ const ICONS: Record<string, IconNode> = {
   convert: RefreshCcw,
   crop: Crop,
   turn: RotateCw,
+  'turn-left': RotateCcw,
   mark: Stamp,
   tone: SunMedium,
   hide: EyeOff,

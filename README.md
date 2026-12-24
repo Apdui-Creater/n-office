@@ -17,7 +17,7 @@ PDF에 형광펜, 글, 메모, 도장 그림을 얹고, 양식을 채우고, 보
 - `src/detect.ts` 확장자가 아니라 내용으로 형식을 가립니다.
 - `src/engines/` 형식별 엔진. 모두 `types.ts` 의 공통 규칙을 따릅니다.
 - `src/excel/` 엑셀을 읽고 페이지로 나누는 곳. `book.ts` 가 파일을 읽고, `value.ts` 가 표시 형식대로 적고, `conditions.ts` 와 `table-style.ts` 가 조건부 서식과 표 모양을 정하고, `pages.ts` 가 페이지를 나눕니다. 차트와 그림은 `drawing.ts` 가 PPT 모양으로 바꿔 PPT 엔진이 그립니다.
-- `src/panel.ts`, `src-tauri/src/panels.rs` 따로 뜨는 도움말·설정·정보 창. 새 정식판은 `update.rs` 가 찾습니다.
+- `src/panel.ts`, `src-tauri/src/panels.rs` 따로 뜨는 도움말·설정·정보 창. 새 정식판은 `update.rs` 가 내려받는 사이트의 `n-vkit.txt` 에서 찾습니다. 정식판을 올릴 때 그 파일의 버전도 고칩니다.
 - `src/engines/hwp-check.ts` 한글 엔진이 글을 겹치거나 빠뜨린 페이지를 찾습니다.
 - `src-tauri/src/recent.rs` 최근 문서와 보던 페이지, 확대율을 저장합니다. 문서 내용은 저장하지 않습니다.
 - `src/side.ts` 왼쪽 칸(목차, 페이지 미리보기, 검색). `content.ts` 가 읽은 글을 `search.ts` 와 `outline.ts` 가 씁니다.
@@ -28,6 +28,7 @@ PDF에 형광펜, 글, 메모, 도장 그림을 얹고, 양식을 채우고, 보
 - `src/summary.ts` 문서에서 핵심 문장과 핵심어를 고릅니다. 새 문장을 만들지 않습니다.
 - `src/library.ts`, `indexer.ts` 전체 문서 검색과 뒤에서 하는 색인. 저장과 검색은 `src-tauri/src/index.rs` 가 SQLite 로 합니다. 색인한 뒤 파일이 바뀌었는지는 크기, 수정 시각, 파일 시스템의 변경 시각으로 보고, 애매하면 뒤에서 내용을 읽어 확인합니다.
 - `src/images/photo.ts` 사진 한 장을 보여 주는 화면. 넘겨 보기와 저장은 `src-tauri/src/images.rs` 가 합니다.
+- `src/turned.ts` 문서를 돌려서 보여 주는 겉옷 엔진. 고르는 창은 `turn-menu.ts` 이고, 돌린 대로 저장하는 일은 PDF 도구의 [페이지 정리]가 합니다.
 - `src/file-tools.ts` 문서나 사진을 보다가 누르는 도구 단추에 형식마다 무엇을 보여 줄지 정합니다. 펼치는 화면은 `main.ts` 에 있습니다.
 - `src/images/tools.ts` 사진 도구 화면. 처리는 `edit.worker.ts` 가 화면과 따로 하고, 크기와 자리 계산은 `edit.ts` 에 있습니다.
 - `src/ai/` 배경과 얼굴을 찾고 사진을 늘립니다. `helper.ts` 가 일을 나눠 맡기고, `ai.worker.ts` 가 `public/ai/` 의 모델을 돌리고, 모델에 넣고 꺼내는 셈은 `photo.ts` 에 있습니다. 글자 인식도 여기의 `pool.ts` 와 `ort.ts` 를 씁니다.

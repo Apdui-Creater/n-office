@@ -4,6 +4,7 @@ import { openDocument } from './engines/index.ts';
 import { openLink, type FromAudience, type Shown, type ToAudience } from './link.ts';
 import { windowLabel } from './platform.ts';
 import { AudienceStage } from './slide.ts';
+import { TurnedEngine } from './turned.ts';
 
 const host = document.body;
 const link = openLink(windowLabel());
@@ -15,7 +16,10 @@ let position: Position | undefined;
 const options = (password: string) => ({ signal: new AbortController().signal, askPassword: async () => password });
 
 async function engineOf(content: Shown) {
-  if ('file' in content) return openDocument(await content.file.arrayBuffer(), { ...options(content.password), changes: true });
+  if ('file' in content) {
+    const engine = await openDocument(await content.file.arrayBuffer(), { ...options(content.password), changes: true });
+    return content.turns ? new TurnedEngine(engine, content.turns) : engine;
+  }
   const opened = [];
   for (const { name, file, password, start } of content.members) opened.push({ name, start, engine: await openMember(file, options(password)) });
   return new JoinedEngine(opened);

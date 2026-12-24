@@ -1,8 +1,9 @@
 import type { Member } from './bundle/joined.ts';
+import type { Turns } from './turned.ts';
 import type { Move, Position, Size } from './deck.ts';
 
 /** 발표할 문서 하나, 또는 이어서 발표할 묶음 */
-export type Shown = { file: Blob; password: string } | { members: Member[] };
+export type Shown = { file: Blob; password: string; turns?: Turns } | { members: Member[] };
 
 /** 발표하는 창이 청중 화면에 보내는 말 */
 export type ToAudience =
