@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { degrees, PDFDocument, PDFHexString, PDFInvalidObject, PDFName, PDFNumber, PDFOperator, PDFOperatorNames, PDFRawStream, PDFRef, PDFString, StandardFonts } from '@cantoo/pdf-lib';
+import { decodePDFRawStream, degrees, PDFArray, PDFDict, PDFDocument, PDFHexString, PDFInvalidObject, PDFName, PDFNumber, PDFOperator, PDFOperatorNames, PDFRawStream, PDFRef, PDFString, StandardFonts } from '@cantoo/pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { assemble, openSource, type PageRef } from '../src/pdf/assemble.ts';
 import { every, moved, ranges } from '../src/pdf/order.ts';
@@ -44,8 +44,8 @@ async function make(files: [string, ArrayBuffer][], pages: [source: number, inde
 }
 
 /** 만든 파일을 다른 프로그램(PDF.js)으로 읽어 본다. */
-async function read(data: Uint8Array) {
-  const doc = await getDocument({ data: data.slice(), verbosity: 0 }).promise;
+async function read(data: Uint8Array, password = '') {
+  const doc = await getDocument({ data: data.slice(), password, verbosity: 0 }).promise;
   const pages = [];
   for (let i = 1; i <= doc.numPages; i++) {
     const page = await doc.getPage(i);
@@ -222,16 +222,21 @@ test('휴대폰으로 돌려 찍은 사진을 다시 압축하지 않고 PDF 로
   assert.equal(orientationOf(new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0, 20, 0x45, 0x78, 0x69, 0x66])), 1);
 });
 
+/** 화면에서는 칠한 그림이 가린 페이지를 대신한다. 여기서는 빈 그림을 쓴다. */
+async function blank(): Promise<Awaited<ReturnType<typeof openSource>>> {
+  const png = new Uint8Array(readFileSync(new URL('fixtures/photos/10 투명.png', import.meta.url))).buffer;
+  const sheet = { width: 600, height: 800 };
+  const cover = await openSource(await photoPdf([{ data: png, kind: 'png', size: sheet, sheet }], { size: 'photo', way: 'auto', margin: 0 }), '', '');
+  cover.cover = true;
+  return cover;
+}
+
 test('가린 페이지에 있던 번호는 파일 어디에도 남지 않는다', async () => {
   const data = await sensitivePdf();
   // 뒤지는 방법이 모든 자리의 번호를 찾아내는지부터 본다.
   assert.deepEqual(await traces(data), Object.keys(SECRETS));
   const source = await openSource(data.slice().buffer, '가.pdf', '');
-  // 화면에서는 칠한 그림이 가린 페이지를 대신한다. 여기서는 빈 그림을 쓴다.
-  const png = new Uint8Array(readFileSync(new URL('fixtures/photos/10 투명.png', import.meta.url))).buffer;
-  const sheet = { width: 600, height: 800 };
-  const cover = await openSource(await photoPdf([{ data: png, kind: 'png', size: sheet, sheet }], { size: 'photo', way: 'auto', margin: 0 }), '', '');
-  cover.cover = true;
+  const cover = await blank();
   const made = await assemble([source, cover], [{ source: 1, index: 0, turns: 0 }, { source: 0, index: 1, turns: 0 }]);
   assert.deepEqual(await traces(made.data), []);
   const { pages, outline } = await read(made.data);
@@ -239,3 +244,63 @@ test('가린 페이지에 있던 번호는 파일 어디에도 남지 않는다'
   assert.deepEqual([pages[0].fields, pages[0].links, outline], [[], [], []]);
   assert.deepEqual(made.losses, ['attachment']);
 });
+
+/** 그 페이지에서 이어지는 모든 스트림의 푼 내용. 다른 페이지로 가는 길은 따라가지 않는다. */
+function streamsOf(doc: PDFDocument, page: number): Set<string> {
+  const found = new Set<string>();
+  const seen = new Set<unknown>();
+  const { node } = doc.getPage(page);
+  const visit = (object: unknown): void => {
+    const real = object instanceof PDFRef ? doc.context.lookup(object) : object;
+    if (!real || seen.has(real)) return;
+    seen.add(real);
+    if (real instanceof PDFRawStream) {
+      try {
+        found.add(Buffer.from(decodePDFRawStream(real).decode()).toString('latin1'));
+      } catch {
+        found.add(Buffer.from(real.getContents()).toString('latin1'));
+      }
+      visit(real.dict);
+    } else if (real instanceof PDFDict) {
+      if (real !== node && real.get(PDFName.of('Type')) === PDFName.of('Page')) return;
+      for (const [key, value] of real.entries()) if (key !== PDFName.of('Parent')) visit(value);
+    } else if (real instanceof PDFArray) real.asArray().forEach(visit);
+  };
+  visit(node);
+  return found;
+}
+
+// 글자를 번호로 바꿔 적어 바이트로는 찾을 수 없는 파일들. 그래서 글을 뽑아 보고, 가린 페이지에만 쓰인 부품이 남았는지도 본다.
+for (const [name, maker, password] of [
+  ['browser.pdf', '웹 브라우저', ''],
+  ['office.pdf', 'LibreOffice', ''],
+  ['report.pdf', '보고서 프로그램(ReportLab)', ''],
+  ['locked.pdf', '암호가 걸린 파일', '1234'],
+]) {
+  test(`가린 페이지의 내용이 남지 않는다: ${maker}`, async () => {
+    const data = new Uint8Array(readFileSync(new URL(`fixtures/makers/${name}`, import.meta.url)));
+    const secret = /1234567|567890|2456789|홍길동/;
+    const textOf = async (bytes: Uint8Array) => (await read(bytes.slice(), password)).pages.map(({ text }) => text.replace(/\s/g, ''));
+    const before = await textOf(data);
+    assert.match(before[0], secret);
+    const source = await openSource(data.slice().buffer, name, password);
+    const whole = await PDFDocument.load(data, { password });
+    const shared = streamsOf(whole, 1);
+    const own = [...streamsOf(whole, 0)].filter((stream) => stream.length > 40 && !shared.has(stream));
+    assert.ok(own.length);
+    const { data: made } = await assemble([source, await blank()], [{ source: 1, index: 0, turns: 0 }, { source: 0, index: 1, turns: 0 }]);
+    assert.deepEqual(await textOf(made), ['', before[1]]);
+    const doc = await PDFDocument.load(made);
+    const left = doc.context.enumerateIndirectObjects().map(([, object]) => {
+      if (!(object instanceof PDFRawStream)) return object.toString();
+      try {
+        return Buffer.from(decodePDFRawStream(object).decode()).toString('latin1');
+      } catch {
+        return Buffer.from(object.getContents()).toString('latin1');
+      }
+    });
+    assert.deepEqual(own.filter((stream) => left.includes(stream)).length, 0);
+    assert.deepEqual(await traces(made), []);
+    assert.ok(!left.some((part) => /1234567|567890|2456789/.test(part)));
+  });
+}
