@@ -53,14 +53,24 @@ jobs:
           foreach ($x in 'pdf', 'hwp', 'txt') { Set-Content "$PWD/sample.$x" 'x'; Choice ".$x" }
           Add-Type -Namespace W -Name M -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassNameW(IntPtr h, System.Text.StringBuilder t, int n);'
           function Tap($x, $y) { [W.M]::SetCursorPos($x, $y) | Out-Null; Start-Sleep -Milliseconds 300; [W.M]::mouse_event(2,0,0,0,[UIntPtr]::Zero); [W.M]::mouse_event(4,0,0,0,[UIntPtr]::Zero); Start-Sleep 2 }
-          foreach ($x in 'pdf', 'txt', 'png') {
-            $f = "$PWD\sample.$x"; Set-Content $f 'x'
+          Add-Type -Namespace S -Name P -MemberDefinition '[DllImport("shell32.dll", CharSet=CharSet.Unicode)] public static extern bool SHObjectProperties(IntPtr h, uint t, string n, string p);'
+          Copy-Item tests/fixtures/elements.pdf sample.pdf -Force; Copy-Item 'tests/fixtures/photos/10 *.png' sample.png -Force
+          foreach ($x in 'pdf', 'png') {
+            $f = "$PWD\sample.$x"
             "=== $x"; Choice ".$x"
-            $p = Start-Process rundll32 "shell32.dll,OpenAs_RunDLL $f" -PassThru
-            Start-Sleep 5
-            "rundll32 exited: $($p.HasExited)"; Get-Process OpenWith -EA Ignore | Out-Host
-            $c = [Text.StringBuilder]::new(200); [W.M]::GetClassNameW([W.M]::GetForegroundWindow(), $c, 200) | Out-Null; "front $c"
-            Shot "$x-1"; Tap 353 297; Shot "$x-2"; Tap 405 666; Start-Sleep 3; Shot "$x-3"
-            Choice ".$x"; Get-Process n-vkit, OpenWith -EA Ignore | Out-Host
-            Get-Process OpenWith, n-vkit -EA Ignore | Stop-Process -Force
+            Start-Process $f; Start-Sleep 8; Shot "$x-open"
+            Get-Process OpenWith, n-vkit, msedge, mspaint -EA Ignore | Select-Object -Expand ProcessName | Sort-Object -Unique
+            Get-Process OpenWith, n-vkit, msedge, mspaint -EA Ignore | Stop-Process -Force; Start-Sleep 2
+            Start-Process explorer.exe "`"$f`""; Start-Sleep 8; Shot "$x-explorer"
+            Get-Process OpenWith, n-vkit, msedge, mspaint -EA Ignore | Stop-Process -Force; Start-Sleep 2
           }
+          [S.P]::SHObjectProperties([IntPtr]::Zero, 2, "$PWD\sample.pdf", $null); Start-Sleep 4; Shot props
+          $root = [Windows.Automation.AutomationElement]::RootElement
+          foreach ($w in $root.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)) { if ($w.Current.Name -like 'sample*') { foreach ($e in $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) { if ($e.Current.Name -match 'Change') { $r = $e.Current.BoundingRectangle; "change at $r"; Tap ([int]($r.X + $r.Width / 2)) ([int]($r.Y + $r.Height / 2)) } } } }
+          Start-Sleep 4; Shot props-change
+          Tap 353 297; Shot props-pick
+          Get-Process OpenWith -EA Ignore | Stop-Process -Force
+          Start-Process 'ms-settings:defaultapps?registeredAppUser=N-Vkit'; Start-Sleep 10
+          foreach ($w in $root.FindAll('Children', [Windows.Automation.Condition]::TrueCondition)) { if ($w.Current.Name -eq 'Settings') { foreach ($e in $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) { if ($e.Current.Name -match '^\.pdf, ' -and $e.Current.ControlType.ProgrammaticName -match 'Button') { $p = $null; if ($e.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); 'invoked' } } } } }
+          Start-Sleep 4; Shot settings-pdf; Tap 353 297; Shot settings-pick
+          Choice '.pdf'
