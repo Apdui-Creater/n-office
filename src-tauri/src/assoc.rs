@@ -4,7 +4,8 @@
 //!
 //! 설치할 때 고른 종류는 확장자의 기본 이름(`Software\Classes\.pdf`)에 이어 두 번 누르면 바로 이 프로그램으로 열린다.
 //! 사용자가 이미 기본 앱을 고른 확장자는 Windows 가 그 선택(UserChoice)을 앞세우고 프로그램이 바꾸지 못하게 막는다.
-//! 그 선택은 건드리지 않고, Windows 설정에서 직접 고르도록 알린다.
+//! 그 선택은 건드리지 않는다. 대신 새 프로그램을 설치한 뒤 그 형식의 파일을 처음 열 때 Windows 가 스스로 띄우는
+//! "앱 선택" 창을, 확인용 파일을 열어 설치하는 그 자리에서 뜨게 한다. 사용자는 N-Vkit 와 [항상]만 누르면 된다.
 
 use serde::Serialize;
 
@@ -39,6 +40,18 @@ const KINDS: &[&str] = &["pdf", "hwp", "show", "pptx", "docx", "xlsx", "photo"];
 /// 처음 설치할 때 미리 골라 두는 종류
 #[cfg(any(windows, test))]
 const FIRST: &[&str] = &["pdf", "hwp", "show"];
+
+/// 확인용 파일이 있는 형식: (확장자, 파일). 사진은 흔한 두 가지만 묻는다.
+#[cfg(any(windows, test))]
+const SAMPLES: &[(&str, &str)] =
+    &[("pdf", "pdf"), ("hwp", "hwp"), ("hwpx", "hwpx"), ("show", "pptx"), ("pptx", "pptx"), ("docx", "docx"), ("xlsx", "xlsx"), ("jpg", "jpg"), ("png", "png")];
+
+/// 확인용 파일을 두는 임시 폴더. 여기 있는 파일로 켜지면 고른 결과일 뿐이므로 창을 띄우지 않는다.
+const SAMPLE_FOLDER: &str = "N-Vkit 기본 앱 확인";
+
+fn is_sample(argument: &str) -> bool {
+    std::path::Path::new(argument).parent().and_then(|folder| folder.file_name()).is_some_and(|name| name == SAMPLE_FOLDER)
+}
 
 #[cfg(any(windows, test))]
 fn bits(kinds: impl Fn(&str) -> bool) -> i32 {
@@ -112,6 +125,8 @@ const FAILED: i32 = 256;
 ///
 /// - `--kinds [종류…]`: 설치 창에서 미리 골라 둘 종류의 비트. 종류를 주면 전에 고른 것으로 본다.
 /// - `--defaults 종류…`: 고른 종류를 기본 앱으로 잇고, Windows 설정에서 직접 골라야 하는 종류의 비트를 준다.
+/// - `--blocked`: 다른 기본 앱이 정해져 있어 Windows 가 한 번 더 묻는 종류의 비트
+/// - `--ask 종류…`: 그런 종류마다 Windows 의 "앱 선택" 창을 띄우고, 그래도 남은 종류의 비트를 준다.
 pub fn asked_by_installer() -> Option<i32> {
     let mut args = std::env::args().skip(1);
     let asked = args.next()?;
@@ -121,6 +136,9 @@ pub fn asked_by_installer() -> Option<i32> {
         "--unregister" => unregister().map(|()| 0),
         "--kinds" => Ok(first_kinds(&rest)),
         "--defaults" => set_defaults(&rest),
+        "--blocked" => Ok(blocked("")),
+        "--ask" => Ok(ask(&rest)),
+        file if is_sample(file) => Ok(0),
         _ => return None,
     };
     Some(done.unwrap_or_else(|error| {
@@ -142,7 +160,7 @@ pub fn refresh() {
 }
 
 #[cfg(windows)]
-use registry::{first_kinds, register, set_defaults, unregister};
+use registry::{ask, blocked, first_kinds, register, set_defaults, unregister};
 #[cfg(not(windows))]
 fn register() -> Result<(), String> {
     Ok(())
@@ -156,6 +174,14 @@ fn first_kinds(_: &str) -> i32 {
     0
 }
 #[cfg(not(windows))]
+fn blocked(_: &str) -> i32 {
+    0
+}
+#[cfg(not(windows))]
+fn ask(_: &str) -> i32 {
+    0
+}
+#[cfg(not(windows))]
 fn set_defaults(_: &str) -> Result<i32, String> {
     Ok(0)
 }
@@ -163,11 +189,17 @@ fn set_defaults(_: &str) -> Result<i32, String> {
 #[cfg(windows)]
 mod registry {
     use std::path::{Path, PathBuf};
+    use std::thread::sleep;
+    use std::time::{Duration, Instant};
 
-    use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+    use windows::core::{w, HSTRING, PCWSTR, PWSTR};
+    use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows::Win32::UI::Shell::{SHChangeNotify, ShellExecuteW, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+    use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, EnumWindows, GetWindowThreadProcessId, IsWindowVisible, ASFW_ANY, SW_SHOWNORMAL};
     use windows_registry::{Key, CLASSES_ROOT, CURRENT_USER, LOCAL_MACHINE};
 
-    use super::{bits, kinds_in, makers, split_icon, tells_type, Defaults, FIRST, TYPES};
+    use super::{bits, kinds_in, makers, split_icon, tells_type, Defaults, FIRST, KINDS, SAMPLES, SAMPLE_FOLDER, TYPES};
 
     const CLASSES: &str = r"Software\Classes";
     const APP: &str = r"Software\N-Vkit";
@@ -178,6 +210,8 @@ mod registry {
     const WANTED: &str = "DefaultKinds";
     const APPS: &str = r"Software\RegisteredApplications";
     const CHOICES: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts";
+    /// Windows 가 "앱 선택" 창에서 이미 알린 프로그램. 읽기만 한다.
+    const TOLD: &str = r"Software\Microsoft\Windows\CurrentVersion\ApplicationAssociationToasts";
 
     fn id(extension: &str) -> String {
         format!("NVkit.{extension}")
@@ -267,6 +301,86 @@ mod registry {
         done.map_err(|e| e.to_string())?;
         // 골랐는데 다른 앱이 열거나, 고르지 않았는데 이 프로그램이 여는 것은 사용자가 Windows 설정에서 바꿔야 한다.
         Ok(bits(|kind| extensions(kind).any(|it| chosen(it).is_some_and(|program| is_ours(&program, it) != wanted.contains(&kind)))))
+    }
+
+    /// 사용자가 다른 프로그램을 골라 두어 프로그램이 바꿀 수 없는 형식
+    fn is_blocked(extension: &str) -> bool {
+        chosen(extension).is_some_and(|program| !is_ours(&program, extension))
+    }
+
+    pub fn blocked(asked: &str) -> i32 {
+        let kinds = if asked.is_empty() { KINDS.to_vec() } else { kinds_in(asked) };
+        bits(|kind| kinds.contains(&kind) && extensions(kind).any(is_blocked))
+    }
+
+    /// 고른 종류 가운데 막힌 형식마다 확인용 파일을 열어 Windows 가 묻게 한다. 답은 사용자가 고르고 Windows 가 적는다.
+    pub fn ask(asked: &str) -> i32 {
+        let wanted = kinds_in(asked);
+        let folder = std::env::temp_dir().join(SAMPLE_FOLDER);
+        for (extension, sample) in SAMPLES {
+            let picked = TYPES.iter().any(|(it, _, kind)| it == extension && wanted.contains(kind));
+            // 이미 알린 형식은 창이 뜨지 않고 지금 쓰는 프로그램이 파일을 열어 버린다.
+            let told = CURRENT_USER.open(TOLD).is_ok_and(|key| key.get_type(format!("{}_.{extension}", id(extension))).is_ok());
+            if picked && !told && is_blocked(extension) {
+                if let Err(error) = ask_windows(&folder, extension, sample) {
+                    eprintln!("{extension} 확인용 파일을 열지 못함: {error}");
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(folder);
+        blocked(asked)
+    }
+
+    fn ask_windows(folder: &Path, extension: &str, sample: &str) -> std::io::Result<()> {
+        let source = std::env::current_exe()?.with_file_name("samples").join(format!("sample.{sample}"));
+        let file = folder.join(format!("N-Vkit 확인용.{extension}"));
+        std::fs::create_dir_all(folder)?;
+        std::fs::copy(source, &file)?;
+        let opened = unsafe {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+            ShellExecuteW(None, w!("open"), &HSTRING::from(file.as_path()), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL)
+        };
+        if opened.0 as isize <= 32 {
+            return Err(std::io::Error::other(format!("{:?}", opened.0)));
+        }
+        let waits = |most: u64, done: &dyn Fn() -> bool| {
+            let end = Instant::now() + Duration::from_secs(most);
+            while !done() && Instant::now() < end {
+                sleep(Duration::from_millis(200));
+            }
+        };
+        waits(6, &|| is_asking() || !is_blocked(extension));
+        waits(180, &|| !is_asking() || !is_blocked(extension));
+        // 창이 닫힌 뒤에 고른 것이 적힌다.
+        waits(2, &|| !is_blocked(extension));
+        Ok(())
+    }
+
+    /// Windows 의 "앱 선택" 창이 떠 있는가
+    fn is_asking() -> bool {
+        unsafe extern "system" fn each(window: HWND, found: LPARAM) -> windows::core::BOOL {
+            if IsWindowVisible(window).as_bool() && program_of(window).is_some_and(|it| it.to_lowercase().ends_with(r"\openwith.exe")) {
+                *(found.0 as *mut bool) = true;
+                return false.into();
+            }
+            true.into()
+        }
+        let mut found = false;
+        // 찾으면 그만 돌게 하는 것도 오류로 답한다.
+        let _ = unsafe { EnumWindows(Some(each), LPARAM(&raw mut found as isize)) };
+        found
+    }
+
+    unsafe fn program_of(window: HWND) -> Option<String> {
+        let mut id = 0;
+        GetWindowThreadProcessId(window, Some(&mut id));
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).ok()?;
+        let mut name = [0u16; 1024];
+        let mut length = name.len() as u32;
+        let read = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(name.as_mut_ptr()), &mut length);
+        let _ = CloseHandle(process);
+        read.ok()?;
+        Some(String::from_utf16_lossy(&name[..length as usize]))
     }
 
     /// "%SystemRoot%\a.dll" 의 % 부분을 채운다. 모르는 이름이 있으면 없다.
@@ -407,6 +521,24 @@ mod tests {
         }
         assert!(TYPES.iter().all(|it| KINDS.contains(&it.2)));
         assert_eq!(bits(|kind| FIRST.contains(&kind)), 7);
+    }
+
+    #[test]
+    fn every_kind_can_be_asked_with_a_sample() {
+        for kind in KINDS {
+            assert!(TYPES.iter().any(|it| it.2 == *kind && SAMPLES.iter().any(|(extension, _)| *extension == it.0)), "{kind}");
+        }
+        for (extension, sample) in SAMPLES {
+            assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("samples/sample.{sample}")).is_file(), "{extension}");
+        }
+    }
+
+    #[test]
+    fn only_samples_are_not_opened() {
+        let at = |folder: &str| std::env::temp_dir().join(folder).join("a.pdf").to_string_lossy().into_owned();
+        assert!(is_sample(&at(SAMPLE_FOLDER)));
+        assert!(!is_sample(&at("문서")));
+        assert!(!is_sample("a.pdf"));
     }
 
     #[test]

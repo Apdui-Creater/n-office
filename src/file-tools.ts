@@ -9,10 +9,10 @@ export type Group = { title: string } & ({ bench: 'pdf'; tools: PdfTool[]; names
 const COMPARE: Group = { title: '비교', bench: 'compare' };
 
 /** 문서를 PDF 로 바꿔서 하는 도구. 새 파일은 PDF, 그림, Word 가운데 하나가 된다. */
-const asPdf = (...more: PdfTool[]): Group => ({
+const asPdf = (tools: PdfTool[]): Group => ({
   title: '다른 형식으로 바꾸기',
   bench: 'pdf',
-  tools: ['document', ...more, 'image', 'merge', 'number', 'mark', 'secret'],
+  tools,
   // 원본 형식을 지키는 도구와 헷갈리지 않게 적는다.
   names: {
     merge: { name: 'PDF로 합치기', what: '다른 문서와 함께 PDF 하나로 만듭니다' },
@@ -33,8 +33,9 @@ export function toolsFor(kind: Format | 'photo'): Group[] {
       return [{ title: 'PDF 도구', bench: 'pdf', tools: ['arrange', 'merge', 'split', 'word', 'image', 'scan', 'compress', 'write', 'form', 'hide', 'number', 'mark', 'trim', 'secret', 'steps'] }, COMPARE];
     case 'hwp':
     case 'hwpx':
-      return [{ title: '한글 도구', bench: 'hwp', tools: ['replace', 'fill', 'join', 'split', 'convert', 'lock', 'images', 'clean'] }, asPdf('word'), COMPARE];
+      // PDF 와 Word 로 바꾸기는 한글 도구 묶음에 함께 나온다.
+      return [{ title: '한글 도구', bench: 'hwp', tools: ['replace', 'fill', 'join', 'split', 'convert', 'lock', 'images', 'clean'] }, asPdf(['image', 'merge', 'number', 'mark', 'secret']), COMPARE];
     default:
-      return [asPdf(), COMPARE];
+      return [asPdf(['document', 'image', 'merge', 'number', 'mark', 'secret']), COMPARE];
   }
 }

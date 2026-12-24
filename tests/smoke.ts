@@ -487,6 +487,14 @@ async function hwpTools(): Promise<void> {
   await save('convert', `pick('HWPX');`);
   await save('split', `type(0, '1-2, 3-');`);
   await save('lock', `type(0, '가나다12'); type(1, '가나다12');`);
+  // 담아 둔 문서를 그대로 넘겨 Word 로 바꾸고, 닫으면 한글 도구로 돌아온다.
+  await press(target, 'Word로 바꾸기');
+  await until('한글 문서를 Word 도구에 담기', async () => (await evaluate<boolean>(target, `document.body.dataset.part === 'pdf-tools' && !document.querySelector('#pdf-tools .tool-save').disabled`)) || undefined);
+  await evaluate(target, `document.querySelector('#pdf-tools .tool-save').click()`);
+  await until('한글을 Word로', async () => existsSync(join(folder, '한글 시험.docx')) || undefined);
+  await until('저장 안내', async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-result').textContent`)).includes('저장했습니다') || undefined);
+  await evaluate(target, `document.querySelector('#pdf-tools .tool-back').click()`);
+  check((await evaluate<string>(target, 'document.body.dataset.part')) === 'hwp-tools' && (await evaluate<number>(target, `document.querySelectorAll('.hwp-list li').length`)) === 1, 'Word로 바꾼 뒤 한글 도구로 돌아옴');
   const made = readdirSync(folder).sort();
   check(['한글 시험_바꾸기.hwp', '한글 시험.hwpx', '한글 시험_1-2페이지.hwp', '한글 시험_3-5페이지.hwp', '한글 시험_암호.hwp'].every((name) => made.includes(name)), '한글 도구가 만든 파일', made);
   check(readFileSync(file).equals(original), '한글 도구가 원본을 그대로 둠');
@@ -509,7 +517,7 @@ async function hwpTools(): Promise<void> {
   await until('암호 문서를 비교에 담기', async () => (await asked()) || (await evaluate<string>(locked, `document.getElementById('versus').innerText`)).includes('5페이지') || undefined);
   check(!(await asked()), '비교에서 암호를 다시 묻지 않음');
   await evaluate(locked, `document.querySelector('#versus .tool-back').click()`);
-  await openTool(locked, '문서를 PDF로');
+  await openTool(locked, 'PDF로 바꾸기');
   await until('암호 문서를 PDF로 바꾸기', async () => (await asked()) || (await evaluate<boolean>(locked, `!document.querySelector('#pdf-tools .tool-save').disabled`)) || undefined);
   check(!(await asked()), 'PDF로 바꿀 때 암호를 다시 묻지 않음');
   await evaluate(locked, `document.querySelector('#pdf-tools .tool-save').click()`);

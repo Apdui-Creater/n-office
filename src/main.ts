@@ -11,7 +11,7 @@ import { openDocument } from './engines/index.ts';
 import type { Engine, Limit } from './engines/types.ts';
 import { DocumentError } from './errors.ts';
 import { toolsFor, type Group } from './file-tools.ts';
-import { HWP_TOOLS, HwpBench, hwpIcon, type HwpTool } from './hwp/bench.ts';
+import { HWP_EXITS, HWP_TOOLS, HwpBench, hwpIcon, type HwpTool } from './hwp/bench.ts';
 import { fingerprint } from './fingerprint.ts';
 import { drawIcons, fileIcon } from './icons.ts';
 import { Indexer } from './indexer.ts';
@@ -346,6 +346,18 @@ function openHwpTools(tool: HwpTool): void {
   void hangul.show(tool, own, own ? password : '').catch(console.error);
 }
 
+// 한글 도구에 담아 둔 문서를 PDF 도구에 빌려주고, 닫으면 한글 도구로 돌아온다.
+hangul.onExit = (tool, lent, password) => {
+  showPart('pdf-tools');
+  organizer.onClose = () => showPart('hwp-tools');
+  void organizer.show(tool, { lent, password }).catch(console.error);
+};
+
+const hwpCards = (tools = HWP_TOOLS): HTMLElement[] => [
+  ...toolCards(HWP_EXITS, (tool) => openPdfTools(tool)),
+  ...toolCards(tools.map((each) => ({ ...each, icon: hwpIcon(each.tool) })), openHwpTools),
+];
+
 /** 저장해 둔 작업을 시작 화면에 단추로 보여 준다. */
 function showTasks(): void {
   const cards = [...tasksOf('pdf'), ...tasksOf('photo')].map((task) => {
@@ -386,7 +398,7 @@ function menuCards(group: Group): HTMLElement[] {
     case 'pdf':
       return toolCards(pick(PDF_TOOLS, group.tools).map((each) => ({ ...each, ...group.names?.[each.tool] })), (tool) => openPdfTools(tool));
     case 'hwp':
-      return toolCards(pick(HWP_TOOLS, group.tools).map((each) => ({ ...each, icon: hwpIcon(each.tool) })), openHwpTools);
+      return hwpCards(pick(HWP_TOOLS, group.tools));
     case 'photo':
       return toolCards(pick(TOOLS, group.tools), (tool) => openTools(tool));
     case 'compare':
@@ -971,7 +983,7 @@ onCloseAsked(() => {
 drawIcons(document);
 $('formats').append(...['hwp', 'hwpx', 'pptx', 'xlsx', 'pdf', 'docx', 'jpg'].map((kind) => fileIcon(`.${kind}`)));
 $('tool-cards').append(...toolCards(TOOLS, (tool) => openTools(tool)), ...toolCards([{ tool: 'rename', name: '이름 바꾸기', what: '사진과 문서의 이름을 한꺼번에 바꿉니다' }], openRenamer));
-$('hwp-cards').append(...toolCards(HWP_TOOLS.map((each) => ({ ...each, icon: hwpIcon(each.tool) })), openHwpTools));
+$('hwp-cards').append(...hwpCards());
 $('pdf-cards').append(...toolCards(PDF_TOOLS, (tool) => openPdfTools(tool)));
 drawIcons($('start'));
 applyListSize();

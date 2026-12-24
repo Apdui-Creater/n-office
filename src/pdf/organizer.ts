@@ -236,7 +236,7 @@ export class Organizer {
    * `own` 이면 이 창에서 보던 문서부터 담는다. 그 문서를 연 암호를 다시 묻지 않는다.
    * `lent` 는 묶음 화면이 이미 담아 둔 파일이다. 닫을 때 그대로 돌려준다.
    */
-  async show(tool: PdfTool, { own = false, password = '', task, lent }: { own?: boolean; password?: string; task?: Task; lent?: ImageFile[] }): Promise<void> {
+  async show(tool: PdfTool, { own = false, password = '', task, lent }: { own?: boolean; password?: string | ((file: ImageFile) => string); task?: Task; lent?: ImageFile[] }): Promise<void> {
     this.lent = lent;
     this.host.hidden = false;
     this.turn++;
@@ -320,11 +320,11 @@ export class Organizer {
   }
 
   /** 하나씩 차례로 연다. 암호를 묻는 창이 겹치지 않는다. */
-  private add(files: ImageFile[], password = ''): void {
+  private add(files: ImageFile[], password: string | ((file: ImageFile) => string) = ''): void {
     const { turn } = this;
     for (const file of files) {
       const note = element('span', { className: 'recent-place' }, '여는 중…');
-      const entry: Entry = { file, note, password, what: '', row: element('li'), forms: new Set(), answers: new Map() };
+      const entry: Entry = { file, note, password: typeof password === 'string' ? password : password(file), what: '', row: element('li'), forms: new Set(), answers: new Map() };
       const name = element('div', { className: 'tool-name', title: `${file.folder}\\${file.name}` }, element('b', {}, file.name), note);
       entry.row.append(name, button('×', () => this.remove(entry), { className: 'tool-remove', ariaLabel: `${file.name} 빼기`, title: '목록에서 빼기' }));
       this.entries.push(entry);

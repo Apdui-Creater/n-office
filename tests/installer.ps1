@@ -22,6 +22,13 @@ public static class Win {
   public static void Press(IntPtr dialog, IntPtr button) { PostMessageW(dialog, 0x111, (IntPtr)GetDlgCtrlID(button), button); }
   public static void Check(IntPtr window, bool on) { IntPtr r; SendMessageTimeoutW(window, 0xF1, (IntPtr)(on ? 1 : 0), IntPtr.Zero, 2, 2000, out r); }
   public static IntPtr[] Dialogs() { var found = new List<IntPtr>(); EnumWindows((w, d) => { var name = new StringBuilder(64); GetClassNameW(w, name, 64); if (name.ToString() == "#32770" && IsWindowVisible(w) && Text(w).StartsWith("N-Vkit")) found.Add(w); return true; }, IntPtr.Zero); return found.ToArray(); }
+  [DllImport("user32.dll")] static extern int GetWindowThreadProcessId(IntPtr window, out int process);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr window, [Out] int[] sides);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(int what, int x, int y, int data, IntPtr extra);
+  // Windows 의 "앱 선택" 창 자리(왼쪽, 위, 오른쪽, 아래)
+  public static int[] Chooser() { int[] found = null; EnumWindows((w, d) => { int id; GetWindowThreadProcessId(w, out id); var r = new int[4]; if (IsWindowVisible(w) && GetWindowRect(w, r) && r[3] - r[1] > 300) { try { if (System.Diagnostics.Process.GetProcessById(id).ProcessName == "OpenWith") found = r; } catch (ArgumentException) { } } return true; }, IntPtr.Zero); return found; }
+  public static void Tap(int x, int y) { SetCursorPos(x, y); System.Threading.Thread.Sleep(300); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(1200); }
   public static IntPtr[] Children(IntPtr parent) { var found = new List<IntPtr>(); EnumChildWindows(parent, (w, d) => { if (IsWindowVisible(w)) found.Add(w); return true; }, IntPtr.Zero); return found.ToArray(); }
 }
 '@
@@ -38,12 +45,25 @@ function Save-Screen($name) {
 # 설치를 끝까지 넘긴다. 고르는 화면에서 미리 골라져 있던 것을 확인하고 $flip 을 뒤집는다.
 function Install($name, $expected, $flip) {
   $process = Start-Process $Setup -PassThru
-  $script:seen = $false; $script:asked = ''
+  $script:seen = $false; $script:asked = ''; $script:chosen = 0
   $until = (Get-Date).AddMinutes(3)
   $last = ''
   while (-not $process.HasExited) {
     if ((Get-Date) -gt $until) { Save-Screen "$name-stuck"; Stop-Process $process; throw "$name 설치 창이 끝나지 않음" }
     Start-Sleep -Milliseconds 700
+    $chooser = [Win]::Chooser()
+    if ($chooser) {
+      # 사람처럼 지금 앱 바로 아래에 새 앱으로 나온 N-Vkit 를 고르고 왼쪽 아래의 [항상]을 누른다.
+      Start-Sleep 2
+      $left, $top, $right, $bottom = $chooser
+      "$name 앱 선택 창: $chooser"
+      [Win]::Tap($left + 65, $top + 225)
+      Save-Screen "$name-chooser"
+      [Win]::Tap($left + 120, $bottom - 30)
+      $script:chosen++
+      Start-Sleep 2
+      continue
+    }
     foreach ($dialog in [Win]::Dialogs()) {
       $children = [Win]::Children($dialog)
       $shown = ($children | ForEach-Object { [Win]::Text($_) } | Where-Object { $_ }) -join ' / '
@@ -96,10 +116,18 @@ Set-Item 'HKCU:/Software/Classes/.show' 'Other.Show'
 New-Item "$choices/.pptx/UserChoice" -Force | Out-Null
 Set-ItemProperty "$choices/.pptx/UserChoice" ProgId 'Other.Pptx'
 
+# Windows 가 이미 알린 형식은 창이 다시 뜨지 않으므로 설정 화면으로 안내해야 한다.
+$told = 'HKCU:/Software/Microsoft/Windows/CurrentVersion/ApplicationAssociationToasts'
+if (-not (Test-Path $told)) { New-Item $told -Force | Out-Null }
+New-ItemProperty $told 'NVkit.pptx_.pptx' -Value 0 -PropertyType DWord -Force | Out-Null
+
 Install '1-first' 'PDF 한글 한쇼' @('PowerPoint')
 Assert-Defaults '첫 설치' @{ '.pdf' = 'NVkit.pdf'; '.hwp' = 'NVkit.hwp'; '.hwpx' = 'NVkit.hwpx'; '.show' = 'NVkit.show'; '.docx' = ''; '.xlsx' = ''; '.jpg' = '' }
 "물은 것: $asked"
 if ($asked -notmatch 'PowerPoint') { throw '이미 기본 앱이 있는 형식을 알리지 않음' }
+$pdf = (Get-ItemProperty "$choices/.pdf/UserChoice" -ErrorAction Ignore).ProgId
+"앱 선택 창 $chosen번, PDF 기본 앱 $pdf"
+if ($chosen -ne 1 -or $pdf -ne 'NVkit.pdf' -or $asked -match 'PDF') { throw '설치하는 자리에서 PDF 의 기본 앱을 정하지 못함' }
 if ($asked -match '한글|한쇼') { throw '바로 정한 형식도 Windows 설정에서 고르라고 함' }
 if ((Get-ItemProperty "$choices/.pptx/UserChoice").ProgId -ne 'Other.Pptx') { throw '사용자가 고른 기본 앱을 건드림' }
 Remove-Item "$choices/.pptx/UserChoice" -Recurse

@@ -21,6 +21,12 @@ export const HWP_TOOLS: { tool: HwpTool; name: string; what: string }[] = [
   { tool: 'images', name: '그림 꺼내기', what: '문서에 든 그림을 원래 파일로 꺼냅니다' },
   { tool: 'clean', name: '정보 지우기', what: '보내기 전에 작성자 이름과 메모를 지웁니다' },
 ];
+/** 한글 문서로 가장 많이 하는 일이라 맨 앞에 두지만, 문서를 PDF 도구로 넘겨서 한다. */
+export type HwpExit = 'document' | 'word';
+export const HWP_EXITS: { tool: HwpExit; name: string; what: string }[] = [
+  { tool: 'document', name: 'PDF로 바꾸기', what: '한글 문서를 보이는 모양대로 PDF로 만듭니다' },
+  { tool: 'word', name: 'Word로 바꾸기', what: '글, 표, 그림을 고칠 수 있는 Word로 옮깁니다. 복잡한 서식은 달라질 수 있습니다' },
+];
 const ICON: Record<HwpTool, string> = { join: 'merge', split: 'split', convert: 'convert', replace: 'rename', fill: 'form', lock: 'secret', images: 'image', clean: 'cut' };
 
 /** 화면의 단추에 쓸 그림 */
@@ -87,6 +93,8 @@ export class HwpBench {
   private life = new AbortController();
   private output: string | null = null;
   onClose?: () => void;
+  /** 담아 둔 문서를 그대로 넘긴다. */
+  onExit?: (to: HwpExit, files: ImageFile[], passwordOf: (file: ImageFile) => string) => void;
 
   private to: HwpKind = 'hwp';
   private restart = true;
@@ -130,6 +138,12 @@ export class HwpBench {
       ),
     );
     this.tabs.append(
+      ...HWP_EXITS.map(({ tool, name, what }) => {
+        const exit = button('', () => this.exit(tool), { title: what });
+        exit.dataset.icon = tool;
+        exit.append(element('span', {}, name));
+        return exit;
+      }),
       ...HWP_TOOLS.map(({ tool, name, what }) => {
         const tab = button('', () => this.choose(tool), { title: what, role: 'tab' });
         tab.dataset.icon = ICON[tool];
@@ -167,6 +181,12 @@ export class HwpBench {
     this.host.hidden = true;
     this.onClose?.();
     await closeBench();
+  }
+
+  private exit(to: HwpExit): void {
+    if (this.job) return;
+    const { entries } = this;
+    this.onExit?.(to, entries.map(({ file }) => file), (file) => entries.find((entry) => entry.file === file)?.password ?? '');
   }
 
   private choose(tool: HwpTool): void {
