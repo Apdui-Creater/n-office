@@ -576,6 +576,8 @@ async function lightPages(): Promise<void> {
     ['elements.hwp', readFileSync('tests/fixtures/elements.hwp'), flat],
     ['elements.docx', readFileSync('tests/fixtures/elements.docx'), flat],
     ['elements.xlsx', readFileSync('tests/fixtures/elements.xlsx'), flat],
+    // 권한만 막아 암호 없이 열리는 PDF
+    ['owner.pdf', readFileSync('tests/fixtures/makers/owner.pdf'), [[0.05, 0.05, 0.9, 0.4], [0.05, 0.1, 0.3, 0.1]]],
   ] as const) {
     const own = `표시 ${name}`;
     const file = join(folder, own);
@@ -621,6 +623,12 @@ async function lightPages(): Promise<void> {
     await shoot(target, `light-${name.replace('.', '-')}`);
     await closeTab(own);
     await until(`${own} 닫기`, async () => ((await targets()).every(({ title }) => !title.startsWith(own))) || undefined);
+    if (name === 'owner.pdf') {
+      const saved = join(process.env.LOCALAPPDATA!, 'kr.n-office.viewer', 'notes');
+      const written = readdirSync(saved).map((each) => readFileSync(join(saved, each), 'utf8')).filter((text) => text.includes('다시 볼 곳'));
+      check(written.length > 0 && !written.some((text) => /홍길동|900101|계약 당사자/.test(text)), '암호화된 문서의 글을 기록에 남기지 않음', written.length);
+      continue;
+    }
     target = await open();
     await evaluate(target, `document.getElementById('side').hidden && document.getElementById('side-toggle').click(); [...document.querySelectorAll('.side-tabs button')].find((each) => each.textContent === '표시').click()`);
     const kept = await until('남은 표시', async () => {

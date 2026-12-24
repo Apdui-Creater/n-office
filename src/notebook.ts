@@ -51,7 +51,7 @@ export class Notebook implements Notes {
   /** 노트를 불러와 페이지에 연결하기 전에는 고칠 수 없다. */
   ready = false;
   locked = false;
-  /** 암호가 걸린 문서. 문서의 글을 기록에 남기지 않는다. */
+  /** 암호를 넣어 열었거나 암호화된 문서. 문서의 글을 기록에 남기지 않는다. */
   readonly secret: boolean;
   state: SaveState = 'idle';
   onChange?: () => void;
@@ -71,8 +71,8 @@ export class Notebook implements Notes {
   /** 불러오는 사이에 처음부터 다시 불러오면 앞의 것을 버린다. */
   private opening = 0;
 
-  constructor(engine: Engine, content: Content, name: string, hash: string, secret: boolean, file?: number) {
-    this.secret = secret;
+  constructor(engine: Engine, content: Content, name: string, hash: string, opened: boolean, file?: number) {
+    this.secret = opened || !!engine.encrypted;
     this.file = file;
     this.engine = engine;
     this.content = content;
@@ -106,7 +106,7 @@ export class Notebook implements Notes {
     this.locked = loaded.locked;
     this.book = book;
     if (!this.unsure.length) book.reviewed = true;
-    const told = this.secret && [...book.notes, ...(book.previous ?? [])].some(({ excerpt }) => excerpt);
+    const told = this.secret && ([...book.notes, ...(book.previous ?? [])].some(({ excerpt }) => excerpt) || !!book.lights?.some(({ quote }) => quote));
     if (!this.locked && (draft || !same || told)) this.touch();
     this.ready = true;
     this.onChange?.();
@@ -291,7 +291,10 @@ export class Notebook implements Notes {
   private touch(): void {
     this.changed = true;
     this.state = 'saving';
-    if (this.secret) for (const note of [...this.book.notes, ...(this.book.previous ?? [])]) note.excerpt = '';
+    if (this.secret) {
+      for (const note of [...this.book.notes, ...(this.book.previous ?? [])]) note.excerpt = '';
+      this.book.lights = this.book.lights?.map((light) => ({ ...light, quote: '', before: '', after: '' }));
+    }
     try {
       localStorage.setItem(this.draftKey, JSON.stringify(this.book));
     } catch (error) {

@@ -111,3 +111,15 @@ test('파일이 같아도 페이지 나눔이 달라지면 표시를 옮긴다',
   const notebook = await open();
   assert.deepEqual(notebook.lights.map(({ page, from }) => [page, from]), [[1, 0]]);
 });
+
+test('권한만 막아 암호 없이 열리는 PDF 의 글도 남기지 않는다', async () => {
+  const disk = store();
+  const light = { id: 1, page: 1, from: 0, to: 2, quote: '둘째', before: '', after: ' 페이지', key: markOf('둘째 페이지').key, color: '#ffe14d', memo: '메모' };
+  disk.saved = { hash: 'hash', notes: [{ text: '노트', page: 0, key: '', excerpt: '첫째 페이지' }], lights: [light], reviewed: true };
+  const engine = Object.assign(fakeEngine(['첫째 페이지', '둘째 페이지']), { encrypted: true });
+  const notebook = new Notebook(engine, new Content(engine), 'a.pdf', 'hash', false);
+  await notebook.open();
+  await notebook.flush();
+  assert.doesNotMatch(JSON.stringify(disk.saved), /째/);
+  assert.deepEqual(disk.saved.lights.map(({ page, from, to, memo }: typeof light) => [page, from, to, memo]), [[1, 0, 2, '메모']]);
+});

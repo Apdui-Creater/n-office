@@ -3,6 +3,7 @@ import test from 'node:test';
 import { Caret } from '../src/caret.ts';
 import { PieceText, type Box } from '../src/engines/text.ts';
 import { around, painted, placeIn, replace, trimmed, wordAt, type Light } from '../src/lights.ts';
+import { markOf } from '../src/note-links.ts';
 import { turnBox } from '../src/turned.ts';
 
 const light = (change: Partial<Light> = {}): Light => ({ id: 1, page: 0, from: 3, to: 5, quote: '계약', before: '', after: '', key: '', color: '#ffe14d', memo: '', ...change });
@@ -33,6 +34,27 @@ test('돌린 페이지에서도 같은 글자를 찾는다', () => {
       const { x: across, y: down } = spot(x, y);
       assert.equal(caret.near(across, down), at, `${turns}번 돌림 ${x},${y}`);
     }
+  }
+});
+
+test('두 코드로 적은 글자를 반으로 가르지 않는다', () => {
+  // 이모지, 묶음 이모지, 드문 한자, 수학 기호, 덧붙인 부호
+  for (const letter of ['😀', '👨‍👩‍👧', '𠮷', '𝑥', 'é']) {
+    const text = `가${letter}나`;
+    const page = new PieceText([piece(text, 0, 0)]);
+    const caret = new Caret({ text, boxes: (from, to) => page.boxes(from, to) });
+    const spots = Array.from({ length: text.length * 10 }, (_, x) => caret.near(x, 5)!);
+    assert.deepEqual([...new Set(spots)], [0, 1, 1 + letter.length, text.length], letter);
+    assert.equal(caret.letter(12, 5), 1);
+    const [from, to] = wordAt(text, 1);
+    assert.ok(text.slice(from, to).isWellFormed() && text.slice(from, to).includes(letter), letter);
+  }
+  assert.deepEqual(wordAt('가 😀 나', 2), [2, 4]);
+  // 앞뒤 글과 노트의 발췌도 반쪽을 남기면 저장하지 못한다.
+  for (let shift = 0; shift < 3; shift++) {
+    const text = '가'.repeat(shift) + '😀'.repeat(300);
+    const { before, after } = around(text, shift + 100, shift + 102);
+    assert.ok(before.isWellFormed() && after.isWellFormed() && markOf(text).excerpt.isWellFormed());
   }
 });
 

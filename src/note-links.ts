@@ -1,3 +1,4 @@
+import { cut } from './letters.ts';
 import { fold } from './search.ts';
 
 /** 한 페이지의 노트 */
@@ -27,7 +28,7 @@ const MAX_CANDIDATES = 5;
 
 export function markOf(text: string): PageMark {
   const { text: folded } = fold(text);
-  return { key: folded && `${folded.length}-${hash(folded)}`, excerpt: text.replace(/\s+/g, ' ').trim().slice(0, EXCERPT) };
+  return { key: folded && `${folded.length}-${hash(folded)}`, excerpt: cut(text.replace(/\s+/g, ' ').trim(), 0, EXCERPT) };
 }
 
 /** 같은 글인지만 가리면 되므로 짧은 값이면 충분하다(cyrb53). */

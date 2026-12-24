@@ -1,10 +1,12 @@
+import { letters } from './letters.ts';
 import type { Box } from './engines/text.ts';
 import type { PageText } from './engines/types.ts';
 
 /** 글자 하나하나의 자리. 마우스로 가리킨 곳이 몇 번째 글자인지 찾는다. */
 export class Caret {
   readonly text: string;
-  private at: number[] = [];
+  /** 글자마다의 처음과 끝 */
+  private at: [from: number, to: number][] = [];
   private boxes: Box[] = [];
   /** 글이 세로로 흐르는가. 페이지를 돌리면 그렇게 된다. */
   private upright: boolean;
@@ -14,16 +16,16 @@ export class Caret {
   constructor(page: PageText) {
     const { text } = page;
     this.text = text;
-    for (let i = 0; i < text.length; i++) {
-      if (text[i] === '\n') continue;
-      const [box] = page.boxes(i, i + 1);
+    for (const [from, to] of letters(text)) {
+      if (/[\r\n]/.test(text[from])) continue;
+      const [box] = page.boxes(from, to);
       if (!box) continue;
-      this.at.push(i);
+      this.at.push([from, to]);
       this.boxes.push(box);
     }
     let [across, down] = [0, 0];
     for (let i = 1; i < this.boxes.length; i++) {
-      if (this.at[i] !== this.at[i - 1] + 1) continue;
+      if (this.at[i][0] !== this.at[i - 1][1]) continue;
       const [a, b] = [this.boxes[i - 1], this.boxes[i]];
       const [x, y] = [b.x + b.w / 2 - a.x - a.w / 2, b.y + b.h / 2 - a.y - a.h / 2];
       // 줄이 바뀌는 데는 멀리 뛴다.
@@ -42,6 +44,19 @@ export class Caret {
 
   /** 가장 가까운 글자의 앞이나 뒤. 같은 줄에 있는 글자를 먼저 본다. 글이 없으면 없다. */
   near(x: number, y: number): number | undefined {
+    const best = this.closest(x, y);
+    if (best < 0) return undefined;
+    const box = this.boxes[best];
+    const past = this.upright ? y - box.y - box.h / 2 : x - box.x - box.w / 2;
+    return this.at[best][past * this.way > 0 ? 1 : 0];
+  }
+
+  /** 가장 가까운 글자가 시작하는 자리 */
+  letter(x: number, y: number): number | undefined {
+    return this.at[this.closest(x, y)]?.[0];
+  }
+
+  private closest(x: number, y: number): number {
     let best = -1;
     let least = Infinity;
     this.boxes.forEach((box, i) => {
@@ -49,9 +64,6 @@ export class Caret {
       const far = this.upright ? dx * 8 + dy : dy * 8 + dx;
       if (far < least) [best, least] = [i, far];
     });
-    if (best < 0) return undefined;
-    const box = this.boxes[best];
-    const past = this.upright ? y - box.y - box.h / 2 : x - box.x - box.w / 2;
-    return this.at[best] + (past * this.way > 0 ? 1 : 0);
+    return best;
   }
 }

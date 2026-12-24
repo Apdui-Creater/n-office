@@ -285,7 +285,7 @@ export class Marker {
       const { page, x, y } = this.view.spotAt(event.clientX, event.clientY);
       const caret = await this.caretOf(page);
       if (!caret.over(x, y)) return;
-      const [from, to] = wordAt(caret.text, caret.near(x, y)!);
+      const [from, to] = wordAt(caret.text, caret.letter(x, y)!);
       this.picked = { from: { page, at: from }, to: { page, at: to } };
       this.paint();
       await this.offer();

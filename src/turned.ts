@@ -107,6 +107,10 @@ export class TurnedEngine implements Engine {
     return this.inner.outline();
   }
 
+  get encrypted(): boolean {
+    return !!this.inner.encrypted;
+  }
+
   copyBlocked(page: number): boolean {
     return !!this.inner.copyBlocked?.(page);
   }

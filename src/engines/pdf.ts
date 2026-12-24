@@ -150,6 +150,8 @@ export async function openPdf(data: ArrayBuffer, { signal, askPassword }: OpenOp
     text: async (index) => textOf(await doc.getPage(index + 1)),
     outline: () => outlineOf(doc),
     copyBlocked: () => blocked,
+    // 암호화하지 않은 파일에는 권한도 적혀 있지 않다.
+    encrypted: !!allowed,
     close() {
       closed = true;
       void task.destroy();

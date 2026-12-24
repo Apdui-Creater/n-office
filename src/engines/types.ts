@@ -61,5 +61,7 @@ export interface Engine {
   notes?(): Promise<string[]>;
   /** 만든 사람이 글을 복사하지 못하게 막은 페이지인가. 모르면 막지 않은 것이다. */
   copyBlocked?(page: number): boolean;
+  /** 암호화된 파일인가. 권한만 막아 두어 암호 없이 열리는 PDF 도 그렇다. */
+  readonly encrypted?: boolean;
   close(): void;
 }

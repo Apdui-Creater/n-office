@@ -1,3 +1,5 @@
+import { cut, letters } from './letters.ts';
+
 /** 글에 칠한 형광펜 하나. 원본 파일에는 쓰지 않고 발표노트와 함께 저장한다. */
 export interface Light {
   id: number;
@@ -33,21 +35,22 @@ export function trimmed({ page, from, to }: Span, text: string): Span | undefine
   return from < to ? { page, from, to } : undefined;
 }
 
-/** 더블클릭한 자리의 낱말 */
+/** `at` 에서 시작하는 글자가 든 낱말. 빈칸이면 앞 낱말, 다른 부호면 그 글자 하나 */
 export function wordAt(text: string, at: number): [from: number, to: number] {
-  const letter = (i: number) => i >= 0 && i < text.length && /[\p{L}\p{N}]/u.test(text[i]);
-  let from = letter(at) ? at : at - 1;
-  if (!letter(from)) return [at, Math.min(text.length, at + 1)];
-  let to = from + 1;
-  while (letter(from - 1)) from--;
-  while (letter(to)) to++;
-  return [from, to];
+  let before: [number, number] | undefined;
+  for (const { index, 0: word } of text.matchAll(/[\p{L}\p{N}\p{M}]+/gu)) {
+    const end = index + word.length;
+    if (index <= at && at < end) return [index, end];
+    if (end === at && !/\S/.test(text[at] ?? '')) before = [index, end];
+    if (index > at) break;
+  }
+  return before ?? letters(text).find(([, to]) => at < to) ?? [at, at];
 }
 
 /** 앞뒤로 남겨 두는 글자 수 */
 const AROUND = 20;
 
-export const around = (text: string, from: number, to: number) => ({ before: text.slice(Math.max(0, from - AROUND), from), after: text.slice(to, to + AROUND) });
+export const around = (text: string, from: number, to: number) => ({ before: cut(text, from - AROUND, from), after: cut(text, to, to + AROUND) });
 
 /** 칠한 자리. 그 자리의 글이 칠할 때와 다르면 없다. */
 export function placeIn(text: string, { from, to, quote }: Pick<Light, 'from' | 'to' | 'quote'>): [from: number, to: number] | undefined {
