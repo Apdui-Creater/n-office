@@ -339,7 +339,7 @@ function lendScreen(to: 'pdf-tools' | 'hwp-tools' | 'deck-tools' | 'versus'): { 
   return { own, back };
 }
 
-function openPdfTools(tool: PdfTool, task?: Task, seen?: { turns: Turns; strokes?: Stroke[] }): void {
+function openPdfTools(tool: PdfTool, task?: Task, seen?: { turns: Turns; strokes?: Stroke[]; lost?: number }): void {
   const { own, back } = lendScreen('pdf-tools');
   organizer.onClose = back;
   void organizer.show(tool, { own, password: own ? password : '', task, seen }).catch(console.error);
@@ -370,7 +370,7 @@ function offerTurns(engine: TurnedEngine, file: Blob): void {
     reset: () => (engine.reset(), redraw()),
     save: () => openPdfTools('arrange', undefined, { turns: engine.turns }),
   });
-  side!.onSaveLights = () => void marker!.strokes().then((strokes) => openPdfTools('write', undefined, { turns: engine.turns, strokes })).catch(console.error);
+  side!.onSaveLights = () => void marker!.strokes().then(({ strokes, lost }) => openPdfTools('write', undefined, { turns: engine.turns, strokes, lost })).catch(console.error);
   turnMenu.addEventListener('beforetoggle', (event) => {
     if (event.newState !== 'open') return;
     menu.refresh();
@@ -623,7 +623,7 @@ async function openJoined(present: boolean): Promise<void> {
       });
       if (signal.aborted) return engine.close();
       member.password = secret;
-      opened.push({ name, start, engine, member, notebook: new Notebook(engine, new Content(engine), name, hash, id) });
+      opened.push({ name, start, engine, member, notebook: new Notebook(engine, new Content(engine), name, hash, secret !== '', id) });
     } catch (error) {
       if (signal.aborted) return;
       const known = error instanceof DocumentError;
@@ -694,7 +694,7 @@ function showDocument(engine: Engine, { name, words, saved, notes: notebook, boo
   showPart('pages');
   const current = (view = new PageView(scroller, $('pages'), engine));
   content = words;
-  const shelves = group ? books.map((book, i) => ({ book, first: (engine as JoinedEngine).parts[i].first, secret: 'members' in file && !!file.members[i].password })) : [{ book: books[0], first: 0, secret: password !== '' }];
+  const shelves = group ? books.map((book, i) => ({ book, first: (engine as JoinedEngine).parts[i].first })) : [{ book: books[0], first: 0 }];
   const highlighter = (marker = new Marker(scroller, $('pages'), current, engine, words, shelves));
   const panel = (side = new Side($('side'), current, engine, words, name, highlighter));
   const memory = new ViewMemory(current, panel, saved, !group);
@@ -829,7 +829,7 @@ async function load(): Promise<void> {
     if (to && saved) saved.page = 0;
     fileKind = format;
     const words = new Content(engine);
-    const notebook = new Notebook(engine, words, name, hash);
+    const notebook = new Notebook(engine, words, name, hash, password !== '');
     showDocument(engine, { name, words, saved, notes: notebook, books: [notebook], content: { file, password }, started, onLoaded: () => indexer.opened(words, hash, password !== '') });
     offerTurns(engine, file);
     if (to) jump(to);

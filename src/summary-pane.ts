@@ -95,10 +95,12 @@ export class SummaryPane {
   }
 
   private async copy(summary: Summary, copy: HTMLButtonElement): Promise<void> {
-    copy.textContent = await navigator.clipboard.writeText(toText(summary, this.name)).then(
-      () => '복사함',
-      (error) => (console.error(error), '복사 실패'),
-    );
+    copy.textContent = this.content.copyBlocked
+      ? '복사 막힌 문서'
+      : await navigator.clipboard.writeText(toText(summary, this.name)).then(
+          () => '복사함',
+          (error) => (console.error(error), '복사 실패'),
+        );
     setTimeout(() => (copy.textContent = '복사'), 1500);
   }
 }

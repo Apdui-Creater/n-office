@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { answer, drafts, fakeEngine, later, settle } from './tauri.ts';
 import { Content } from '../src/content.ts';
+import { markOf } from '../src/note-links.ts';
 import { Notebook } from '../src/notebook.ts';
 
 /** Rust 쪽 노트 저장소와 같은 약속으로 움직인다. */
@@ -21,7 +22,7 @@ function store() {
 
 async function open(): Promise<Notebook> {
   const engine = fakeEngine(['첫째 페이지', '둘째 페이지']);
-  const notebook = new Notebook(engine, new Content(engine), 'a.hwp', 'hash');
+  const notebook = new Notebook(engine, new Content(engine), 'a.hwp', 'hash', false);
   await notebook.open();
   return notebook;
 }
@@ -71,7 +72,7 @@ test('노트를 불러오는 도중에 지우면 앞서 읽은 노트를 버린�
   const disk = store();
   disk.saved = { hash: 'hash', notes: [{ text: '지울 노트', page: 0, key: '', excerpt: '' }], reviewed: true };
   const engine = fakeEngine(['첫째 페이지']);
-  const notebook = new Notebook(engine, new Content(engine), 'a.hwp', 'hash');
+  const notebook = new Notebook(engine, new Content(engine), 'a.hwp', 'hash', false);
   const opening = notebook.open();
   disk.saved = undefined;
   disk.cleared++;
@@ -88,4 +89,25 @@ test('지우지 못하고 남은 노트는 화면에도 남는다', async () => 
   disk.cleared++;
   await notebook.reset();
   assert.equal(notebook.textAt(0), '남은 노트');
+});
+
+test('암호 문서의 글은 노트에도 초안에도 남기지 않고, 전에 남긴 것도 지운다', async () => {
+  const disk = store();
+  disk.saved = { hash: 'hash', notes: [{ text: '노트', page: 1, key: '', excerpt: '둘째 페이지' }], reviewed: true };
+  const engine = fakeEngine(['첫째 페이지', '둘째 페이지']);
+  const notebook = new Notebook(engine, new Content(engine), 'a.pdf', 'hash', true);
+  await notebook.open();
+  notebook.write(0, '새 노트');
+  assert.doesNotMatch(JSON.stringify(Object.values(localStorage)), /페이지/);
+  await notebook.flush();
+  assert.equal(disk.saved.notes.length, 2);
+  assert.doesNotMatch(JSON.stringify(disk.saved), /페이지/);
+});
+
+test('파일이 같아도 페이지 나눔이 달라지면 표시를 옮긴다', async () => {
+  const disk = store();
+  const light = { id: 1, page: 0, from: 0, to: 2, quote: '둘째', before: '', after: ' 페이지', key: markOf('둘째 페이지').key, color: '#ffe14d', memo: '' };
+  disk.saved = { hash: 'hash', notes: [], lights: [light], reviewed: true };
+  const notebook = await open();
+  assert.deepEqual(notebook.lights.map(({ page, from }) => [page, from]), [[1, 0]]);
 });

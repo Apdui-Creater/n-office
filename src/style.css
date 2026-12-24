@@ -543,6 +543,7 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 .versus-kind.removed { background: #fbe4e4; color: #a02020; }
 .versus-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .versus-cell { padding: 12px 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.versus-cell.sealed { user-select: none; }
 .versus-cell + .versus-cell { border-left: 1px solid var(--line); }
 .versus-cell.none { color: var(--muted); }
 .docx ins, .docx ins * { color: #0b57d0 !important; text-decoration: underline; }

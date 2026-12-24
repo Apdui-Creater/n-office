@@ -58,7 +58,16 @@ async function textOf(page: Page): Promise<PieceText> {
       const { fontFamily } = styles[item.fontName];
       const h = item.height * PX_PER_PT || Math.hypot(a, b);
       const w = item.width * PX_PER_PT;
-      pieces.push({ text: item.str, x, y: y - h * TOP, w, h: h * (TOP + BOTTOM), edges: edgesOf(item.str, w, fontFamily), starts });
+      // 파일에 회전값이 있거나 글을 눕혀 쓴 페이지에서는 글이 아래나 위로 흐른다.
+      const turns = (Math.round(Math.atan2(b, a) / (Math.PI / 2)) + 4) % 4;
+      const [up, down, tall] = [h * TOP, h * BOTTOM, h * (TOP + BOTTOM)];
+      const box = [
+        { x, y: y - up, w, h: tall },
+        { x: x - down, y, w: tall, h: w },
+        { x: x - w, y: y - down, w, h: tall },
+        { x: x - up, y: y - w, w: tall, h: w },
+      ][turns];
+      pieces.push({ text: item.str, ...box, turns, edges: edgesOf(item.str, w, fontFamily), starts });
       starts = false;
     }
     // PDF 에는 문단이 없어 줄마다 나눈다.

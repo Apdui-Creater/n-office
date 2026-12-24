@@ -42,6 +42,11 @@ export class Content {
     return this.engine.placeOf?.(page) ?? `${page + 1}페이지`;
   }
 
+  /** 만든 사람이 복사를 막아 둔 페이지가 있는가 */
+  get copyBlocked(): boolean {
+    return this.engine.pages.some((_, page) => this.engine.copyBlocked?.(page));
+  }
+
   textOf(page: number): Promise<PageText> {
     const known = this.texts[page];
     if (known) return Promise.resolve(known);

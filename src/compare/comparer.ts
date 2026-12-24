@@ -282,7 +282,7 @@ export class Comparer {
     const label = this.labelOf(row);
     const cell = (clause: Clause | undefined, ranges: Range[], tag: 'del' | 'ins', side: 0 | 1) => {
       if (!clause) return element('div', { className: 'versus-cell none' }, side ? '삭제됨' : '없던 내용');
-      return element('div', { className: 'versus-cell' }, ...this.text(row, clause, ranges, tag, side));
+      return element('div', { className: `versus-cell${this.sealed ? ' sealed' : ''}` }, ...this.text(row, clause, ranges, tag, side));
     };
     const pages = [row.before, row.after].map((clause) => (clause ? `${clause.pieces[0].page + 1}페이지` : '없음'));
     const made = element(
@@ -488,8 +488,18 @@ export class Comparer {
     this.index.children[i].scrollIntoView({ block: 'nearest' });
   }
 
+  /** 복사를 막아 둔 문서가 있는가 */
+  private get sealed(): boolean {
+    return this.versions.some((version) => version?.content?.copyBlocked);
+  }
+
   /** 신구조문대비표처럼 두 칸 표로 복사한다. 표를 받지 않는 곳에는 글로 붙는다. */
   private async copy(): Promise<void> {
+    if (this.sealed) {
+      this.status.textContent = '만든 사람이 복사를 막아 둔 문서가 있어 복사할 수 없습니다.';
+      this.status.classList.add('failed');
+      return;
+    }
     const cell = (clause: Clause | undefined, ranges: Range[], none: string) => {
       const box = element('td', {}, ...(clause ? marked(clause.text, ranges, 'ins').map((part) => (typeof part === 'string' ? part : element('u', {}, element('b', {}, part.textContent!)))) : [none]));
       box.style.cssText = 'border:1px solid #000;padding:6px;vertical-align:top;white-space:pre-wrap;text-decoration:none';

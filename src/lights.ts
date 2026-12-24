@@ -8,6 +8,11 @@ export interface Light {
   to: number;
   /** 칠한 글. 문서가 바뀌었을 때 자리를 다시 찾는다. 암호가 걸린 문서의 글은 남기지 않으므로 빈 값이다. */
   quote: string;
+  /** 칠한 글의 바로 앞과 뒤. 같은 글이 여러 곳에 있을 때 가려낸다. 암호가 걸린 문서에서는 빈 값이다. */
+  before: string;
+  after: string;
+  /** 칠한 페이지의 글을 나타내는 값 */
+  key: string;
   color: string;
   memo: string;
 }
@@ -39,27 +44,45 @@ export function wordAt(text: string, at: number): [from: number, to: number] {
   return [from, to];
 }
 
-/** 칠할 때와 글이 같은 자리. 글이 조금 바뀌었으면 가장 가까운 같은 글을 찾는다. */
+/** 앞뒤로 남겨 두는 글자 수 */
+const AROUND = 20;
+
+export const around = (text: string, from: number, to: number) => ({ before: text.slice(Math.max(0, from - AROUND), from), after: text.slice(to, to + AROUND) });
+
+/** 칠한 자리. 그 자리의 글이 칠할 때와 다르면 없다. */
 export function placeIn(text: string, { from, to, quote }: Pick<Light, 'from' | 'to' | 'quote'>): [from: number, to: number] | undefined {
   if (!quote) return to <= text.length ? [from, to] : undefined;
-  if (text.slice(from, to) === quote) return [from, to];
-  let best = -1;
-  for (let at = text.indexOf(quote); at >= 0; at = text.indexOf(quote, at + 1)) if (best < 0 || Math.abs(at - from) < Math.abs(best - from)) best = at;
-  return best < 0 ? undefined : [best, best + quote.length];
+  return text.slice(from, to) === quote ? [from, to] : undefined;
 }
 
-/** 바뀐 문서에서 자리를 다시 찾는다. 원래 페이지에 없으면, 문서에 하나뿐인 같은 글로 옮긴다. */
-export function replace(lights: readonly Light[], texts: readonly string[]): Light[] {
+/** 앞뒤 글이 칠할 때와 얼마나 같은가. 칠한 글에 붙은 쪽부터 센다. */
+function likeness(text: string, at: number, { quote, before, after }: Light): number {
+  const now = around(text, at, at + quote.length);
+  let same = 0;
+  for (let i = 1; i <= before.length && now.before.at(-i) === before.at(-i); i++) same++;
+  for (let i = 0; i < after.length && now.after[i] === after[i]; i++) same++;
+  return same;
+}
+
+/** 바뀐 문서에서 자리를 다시 찾는다. 글이 그대로인 페이지로 옮기고, 없으면 앞뒤 글까지 맞는 한 곳으로 옮긴다. 확실하지 않으면 자리를 비운다. */
+export function replace(lights: readonly Light[], pages: readonly { text: string; key: string }[]): Light[] {
   return lights.map((light) => {
-    if (!light.quote) return { ...light, page: null };
-    const here = light.page !== null && texts[light.page] !== undefined ? placeIn(texts[light.page], light) : undefined;
-    if (here) return { ...light, from: here[0], to: here[1] };
-    const found = texts.flatMap((text, page) => {
-      const spots: { page: number; from: number }[] = [];
-      for (let at = text.indexOf(light.quote); at >= 0; at = text.indexOf(light.quote, at + 1)) spots.push({ page, from: at });
-      return spots;
+    const { quote, key, before, after } = light;
+    const same = key ? pages.flatMap((page, i) => (page.key === key ? [i] : [])) : [];
+    if (same.length === 1 && placeIn(pages[same[0]].text, light)) return { ...light, page: same[0] };
+    if (!quote || same.length > 1) return { ...light, page: null };
+    const spots = pages.flatMap(({ text }, page) => {
+      const found: { page: number; from: number; score: number }[] = [];
+      for (let at = text.indexOf(quote); at >= 0; at = text.indexOf(quote, at + 1)) found.push({ page, from: at, score: likeness(text, at, light) });
+      return found;
     });
-    return found.length === 1 ? { ...light, page: found[0].page, from: found[0].from, to: found[0].from + light.quote.length } : { ...light, page: null };
+    const most = Math.max(...spots.map(({ score }) => score));
+    const best = spots.filter(({ score }) => score === most);
+    // 짧은 글은 한 곳뿐이어도 다른 이야기일 수 있어 앞뒤 글이 반은 맞아야 한다.
+    const sure = best.length === 1 && (most * 2 >= before.length + after.length || (quote.length >= AROUND && spots.length === 1));
+    if (!sure) return { ...light, page: null };
+    const [{ page, from }] = best;
+    return { ...light, page, from, to: from + quote.length, key: pages[page].key, ...around(pages[page].text, from, from + quote.length) };
   });
 }
 

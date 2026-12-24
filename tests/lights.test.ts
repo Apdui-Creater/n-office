@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Caret } from '../src/caret.ts';
 import { PieceText, type Box } from '../src/engines/text.ts';
-import { painted, placeIn, replace, trimmed, wordAt, type Light } from '../src/lights.ts';
+import { around, painted, placeIn, replace, trimmed, wordAt, type Light } from '../src/lights.ts';
 import { turnBox } from '../src/turned.ts';
 
-const light = (change: Partial<Light> = {}): Light => ({ id: 1, page: 0, from: 3, to: 5, quote: '계약', color: '#ffe14d', memo: '', ...change });
+const light = (change: Partial<Light> = {}): Light => ({ id: 1, page: 0, from: 3, to: 5, quote: '계약', before: '', after: '', key: '', color: '#ffe14d', memo: '', ...change });
 
 /** 글자마다 폭 10, 줄 높이 12. 둘째 줄은 짧다. */
 const piece = (text: string, x: number, y: number, starts = false) => ({ text, x, y, w: text.length * 10, h: 12, edges: Array.from({ length: text.length + 1 }, (_, i) => i * 10), starts });
@@ -43,13 +43,51 @@ test('낱말과 빈칸을 가려 고른다', () => {
   assert.equal(trimmed({ page: 0, from: 0, to: 2 }, ' \n'), undefined);
 });
 
-test('문서가 바뀌면 칠한 글을 다시 찾고, 못 찾거나 헷갈리면 자리를 비운다', () => {
-  assert.deepEqual(placeIn('이 계약과 그 계약', light({ from: 6 })), [8, 10]);
-  assert.equal(placeIn('없음', light()), undefined);
-  assert.deepEqual(replace([light()], ['앞에 넣은 계약']).map(({ page, from }) => [page, from]), [[0, 6]]);
-  assert.deepEqual(replace([light()], ['표지', '이 계약']).map(({ page, from }) => [page, from]), [[1, 2]]);
-  assert.equal(replace([light()], ['표지', '계약', '계약'])[0].page, null);
-  assert.equal(replace([light({ quote: '' })], ['계약'])[0].page, null);
+/** 글로 만든 페이지들. key 는 글 자체로 대신한다. */
+const pages = (...texts: string[]) => texts.map((text) => ({ text, key: `k:${text}` }));
+/** 그 글에서 처음 나오는 `quote` 를 칠한 것 */
+const on = (text: string, quote: string, change: Partial<Light> = {}): Light => {
+  const from = text.indexOf(quote);
+  return light({ from, to: from + quote.length, quote, key: `k:${text}`, ...around(text, from, from + quote.length), ...change });
+};
+const places = (lights: Light[]) => lights.map(({ page, from }) => (page === null ? null : [page, from]));
+
+test('칠할 때와 다른 글에는 칠하지 않는다', () => {
+  assert.deepEqual(placeIn('이 계약과 그 계약', light({ from: 2, to: 4 })), [2, 4]);
+  assert.equal(placeIn('이 계약과 그 계약', light({ from: 5, to: 7 })), undefined);
+});
+
+test('문서가 바뀌면 칠한 글을 앞뒤 글까지 보고 다시 찾는다', () => {
+  const page = '매수인은 계약금을 이달 말까지 지급한다';
+  const other = '해제하면 계약금을 두 배로 돌려준다';
+  // 앞에 한 페이지가 들어가 같은 번호에 다른 계약금이 왔다.
+  assert.deepEqual(places(replace([on(page, '계약금', { page: 1 })], pages('표지', other, page))), [[2, 5]]);
+  // 그 페이지의 다른 곳이 바뀌었다.
+  assert.deepEqual(places(replace([on(page, '계약금')], pages(`새 머리말 ${page}`, other))), [[0, 11]]);
+  // 앞뒤 글이 맞지 않는 같은 낱말에는 붙이지 않는다.
+  assert.deepEqual(places(replace([on(page, '계약금')], pages(other))), [null]);
+  // 똑같은 문장이 둘이면 알 수 없다.
+  assert.deepEqual(places(replace([on(page, '계약금')], pages(`가 ${page}`, `나 ${page}`))), [null]);
+  assert.deepEqual(places(replace([on(page, '계약금')], pages('표지'))), [null]);
+});
+
+test('암호 문서의 표시는 글이 그대로인 페이지로만 옮긴다', () => {
+  const page = '매수인은 계약금을 이달 말까지 지급한다';
+  const secret = on(page, '계약금', { quote: '', before: '', after: '' });
+  assert.deepEqual(places(replace([secret], pages('표지', page))), [[1, 5]]);
+  assert.deepEqual(places(replace([secret], pages(`${page}.`))), [null]);
+});
+
+test('눕혀 쓴 글도 글이 흐르는 쪽으로 자리를 잰다', () => {
+  const edges = [0, 10, 20, 30];
+  const boxes = (turns: number, w: number, h: number) => new PieceText([{ text: '가나다', x: 100, y: 200, w, h, edges, turns }]).boxes(0, 1);
+  assert.deepEqual(boxes(0, 30, 12), [{ x: 100, y: 200, w: 10, h: 12 }]);
+  assert.deepEqual(boxes(1, 12, 30), [{ x: 100, y: 200, w: 12, h: 10 }]);
+  assert.deepEqual(boxes(2, 30, 12), [{ x: 120, y: 200, w: 10, h: 12 }]);
+  assert.deepEqual(boxes(3, 12, 30), [{ x: 100, y: 220, w: 12, h: 10 }]);
+  // 나란한 두 줄은 잇지 않고, 한 줄에서 이어지는 조각은 잇는다.
+  const down = (x: number, y: number) => ({ text: '가나다', x, y, w: 12, h: 30, edges, turns: 1 });
+  assert.deepEqual(new PieceText([down(100, 0), down(100, 30), down(85, 0)]).boxes(0, 9), [{ x: 100, y: 0, w: 12, h: 60 }, { x: 85, y: 0, w: 12, h: 30 }]);
 });
 
 test('다시 칠하면 새 색이 이기고, 메모는 지우지 않는다', () => {

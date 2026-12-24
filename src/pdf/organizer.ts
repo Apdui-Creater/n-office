@@ -109,6 +109,8 @@ interface Page {
 export interface Seen {
   turns: Turns;
   strokes?: Stroke[];
+  /** 문서가 바뀌어 자리를 찾지 못해 넣지 못한 표시의 수 */
+  lost?: number;
 }
 
 type Small = { size: Size; image: ImageBitmap };
@@ -164,6 +166,8 @@ export class Organizer {
   /** 문서를 PDF 로 바꾸는 중에 도구를 닫으면 멈춘다. */
   private opening = new AbortController();
   private adding: Promise<void> = Promise.resolve();
+  /** 보던 화면에서 넘어오지 못한 표시의 수 */
+  private lost = 0;
   private loading = 0;
   private lent: ImageFile[] | undefined;
   onClose?: () => void;
@@ -268,6 +272,7 @@ export class Organizer {
     this.steps.clear();
     this.adding = Promise.resolve();
     this.loading = 0;
+    this.lost = seen?.lost ?? 0;
     this.list.replaceChildren();
     this.result.replaceChildren();
     if (task) this.use(task);
@@ -914,6 +919,7 @@ export class Organizer {
     if (failure) parts.push(`${failure}.`);
     if (stopped && names.length) parts.push('나머지는 그만두었습니다.');
     for (const loss of losses) parts.push(LOST[loss]);
+    if (names.length && this.lost) parts.push(`문서가 바뀌어 자리를 찾지 못한 표시 ${this.lost}개는 넣지 못했습니다.`);
     this.result.replaceChildren(parts.join(' '));
     this.result.classList.toggle('failed', !!failure);
     if (names.length) this.result.append(' ', button('폴더에서 보기', () => void showSaved().catch(console.error)));

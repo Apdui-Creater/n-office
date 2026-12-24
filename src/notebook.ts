@@ -49,6 +49,8 @@ export class Notebook implements Notes {
   /** 노트를 불러와 페이지에 연결하기 전에는 고칠 수 없다. */
   ready = false;
   locked = false;
+  /** 암호가 걸린 문서. 문서의 글을 기록에 남기지 않는다. */
+  readonly secret: boolean;
   state: SaveState = 'idle';
   onChange?: () => void;
 
@@ -67,7 +69,8 @@ export class Notebook implements Notes {
   /** 불러오는 사이에 처음부터 다시 불러오면 앞의 것을 버린다. */
   private opening = 0;
 
-  constructor(engine: Engine, content: Content, name: string, hash: string, file?: number) {
+  constructor(engine: Engine, content: Content, name: string, hash: string, secret: boolean, file?: number) {
+    this.secret = secret;
     this.file = file;
     this.engine = engine;
     this.content = content;
@@ -86,11 +89,11 @@ export class Notebook implements Notes {
     let same = true;
     if (stored) {
       const { notes } = stored;
-      same = stored.hash === hash && (await this.stillMatches(notes));
+      same = stored.hash === hash && (await this.stillMatches([...notes, ...(stored.lights ?? [])]));
       if (same) book = stored;
       else {
         const pages = await this.allPages();
-        const lights = stored.lights && replace(stored.lights, this.content.pages.map(({ source }) => source));
+        const lights = stored.lights && replace(stored.lights, pages.map(({ key }, page) => ({ key, text: this.content.pages[page].source })));
         book = { hash, notes: relink(notes, pages), lights, previous: notes, reviewed: false };
       }
     } else {
@@ -101,7 +104,8 @@ export class Notebook implements Notes {
     this.locked = loaded.locked;
     this.book = book;
     if (!this.unsure.length) book.reviewed = true;
-    if (!this.locked && (draft || !same)) this.touch();
+    const told = this.secret && [...book.notes, ...(book.previous ?? [])].some(({ excerpt }) => excerpt);
+    if (!this.locked && (draft || !same || told)) this.touch();
     this.ready = true;
     this.onChange?.();
   }
@@ -285,6 +289,7 @@ export class Notebook implements Notes {
   private touch(): void {
     this.changed = true;
     this.state = 'saving';
+    if (this.secret) for (const note of [...this.book.notes, ...(this.book.previous ?? [])]) note.excerpt = '';
     try {
       localStorage.setItem(this.draftKey, JSON.stringify(this.book));
     } catch (error) {
@@ -333,7 +338,8 @@ export class Notebook implements Notes {
   private async fillMarks(): Promise<void> {
     for (const note of this.book.notes) {
       if (note.page === null || note.key || note.excerpt) continue;
-      Object.assign(note, markOf((await this.content.textOf(note.page)).text));
+      const { key, excerpt } = markOf((await this.content.textOf(note.page)).text);
+      Object.assign(note, { key, excerpt: this.secret ? '' : excerpt });
     }
   }
 
@@ -342,8 +348,8 @@ export class Notebook implements Notes {
     return texts.flatMap((text, page) => (text ? [{ text, page, key: '', excerpt: '' }] : []));
   }
 
-  /** 연결된 페이지의 글이 노트를 쓸 때와 같은가. 내용이 같은 문서도 페이지 나눔이 달라질 수 있어 확인한다. */
-  private async stillMatches(notes: readonly Note[]): Promise<boolean> {
+  /** 연결된 페이지의 글이 노트를 쓰거나 칠할 때와 같은가. 내용이 같은 문서도 페이지 나눔이 달라질 수 있어 확인한다. */
+  private async stillMatches(notes: readonly Pick<Note, 'page' | 'key'>[]): Promise<boolean> {
     for (const { page, key } of notes) {
       if (page === null || !key) continue;
       await this.until(() => page < this.engine.pages.length);

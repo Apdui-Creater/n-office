@@ -3,7 +3,8 @@ import type { Content } from './content.ts';
 import { button, element } from './dom.ts';
 import type { Engine } from './engines/types.ts';
 import type { Box } from './engines/text.ts';
-import { byPlace, LIGHTS, painted, placeIn, trimmed, wordAt, type Light, type Span } from './lights.ts';
+import { around, byPlace, LIGHTS, painted, placeIn, trimmed, wordAt, type Light, type Span } from './lights.ts';
+import { markOf } from './note-links.ts';
 import type { Notebook } from './notebook.ts';
 import type { Mark, PageView } from './viewer.ts';
 
@@ -18,8 +19,6 @@ const KEPT = 24;
 export interface Shelf {
   book: Notebook;
   first: number;
-  /** 암호가 걸린 문서. 칠한 글을 기록에 남기지 않는다. */
-  secret: boolean;
 }
 
 /** 형광펜 하나와, 그것이 든 기록 */
@@ -133,20 +132,27 @@ export class Marker {
     this.card(item, page, boxes[boxes.length - 1]);
   }
 
-  /** 칠한 것을 모두 새 PDF 에 얹을 모양으로 */
-  async strokes(): Promise<Stroke[]> {
+  /** 칠한 것을 모두 새 PDF 에 얹을 모양으로. lost 는 자리를 찾지 못해 넣지 못한 표시의 수 */
+  async strokes(): Promise<{ strokes: Stroke[]; lost: number }> {
     const strokes: Stroke[] = [];
+    let lost = 0;
     for (const item of this.items) {
       const page = this.pageOf(item);
-      if (page === undefined || page >= this.engine.pages.length) continue;
+      if (page === undefined || page >= this.engine.pages.length) {
+        lost++;
+        continue;
+      }
       const text = await this.content.textOf(page);
       const place = placeIn(text.text, item.light);
-      if (!place) continue;
+      if (!place) {
+        lost++;
+        continue;
+      }
       const { width, height } = this.engine.pages[page];
       const { color, memo } = item.light;
       text.boxes(...place).forEach(({ x, y, w, h }, i) => strokes.push({ page, rect: { x: x / width, y: y / height, w: w / width, h: h / height }, color, memo: i ? '' : memo }));
     }
-    return strokes;
+    return { strokes, lost };
   }
 
   remove({ light, shelf }: Item): void {
@@ -386,7 +392,9 @@ export class Marker {
       const shelf = this.shelfAt(page);
       const { book } = shelf;
       const id = Math.max(0, ...book.lights.map((light) => light.id)) + 1;
-      const light: Light = { id, page: page - shelf.first, from, to, quote: shelf.secret ? '' : text, color, memo: '' };
+      const whole = (await this.content.textOf(page)).text;
+      const kept = book.secret ? { quote: '', before: '', after: '' } : { quote: text, ...around(whole, from, to) };
+      const light: Light = { id, page: page - shelf.first, from, to, ...kept, key: markOf(whole).key, color, memo: '' };
       book.lights = painted(book.lights, light);
       first ??= { light, shelf };
     }
