@@ -39,6 +39,13 @@ function edgesOf(text: string, width: number, fontFamily: string): number[] {
   return edges.map((edge) => (edge / total) * width);
 }
 
+/**
+ * 글자가 기준선에서 위아래로 차지하는 몫(글자 크기에 대한 비율).
+ * 글꼴에 적힌 값은 줄 간격까지 넣은 것이 많아, 그대로 쓰면 칠한 자리가 글자 위로 밀린다.
+ */
+const TOP = 0.9;
+const BOTTOM = 0.2;
+
 async function textOf(page: Page): Promise<PieceText> {
   const { items, styles } = await page.getTextContent();
   const { transform } = page.getViewport({ scale: PX_PER_PT });
@@ -48,10 +55,10 @@ async function textOf(page: Page): Promise<PieceText> {
     if (!('str' in item)) continue;
     if (item.str) {
       const [a, b, , , x, y] = pdfjs.Util.transform(transform, item.transform);
-      const { ascent, fontFamily } = styles[item.fontName];
+      const { fontFamily } = styles[item.fontName];
       const h = item.height * PX_PER_PT || Math.hypot(a, b);
       const w = item.width * PX_PER_PT;
-      pieces.push({ text: item.str, x, y: y - h * (ascent || 0.85), w, h, edges: edgesOf(item.str, w, fontFamily), starts });
+      pieces.push({ text: item.str, x, y: y - h * TOP, w, h: h * (TOP + BOTTOM), edges: edgesOf(item.str, w, fontFamily), starts });
       starts = false;
     }
     // PDF 에는 문단이 없어 줄마다 나눈다.
