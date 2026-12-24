@@ -7,6 +7,7 @@ import { assemble, openSource, type PageRef } from '../src/pdf/assemble.ts';
 import { every, moved, ranges } from '../src/pdf/order.ts';
 import { place } from '../src/pdf/paper.ts';
 import { orientationOf, photoPdf, withoutInfo } from '../src/pdf/photos.ts';
+import { SECRETS, sensitivePdf, SHOWN, traces } from './secrets.ts';
 
 /** 페이지마다 "이름 번호" 라고 적힌 PDF. 모든 페이지에 다음 페이지로 가는 링크와 양식 칸이 있다. */
 async function sample(name: string, count: number, turn = 0): Promise<ArrayBuffer> {
@@ -219,4 +220,22 @@ test('휴대폰으로 돌려 찍은 사진을 다시 압축하지 않고 PDF 로
   const doc = await PDFDocument.load(made.data);
   assert.deepEqual(doc.getPages().map((page) => Math.round(page.getWidth())), [75, 600]);
   assert.equal(orientationOf(new Uint8Array([0xff, 0xd8, 0xff, 0xe1, 0, 20, 0x45, 0x78, 0x69, 0x66])), 1);
+});
+
+test('가린 페이지에 있던 번호는 파일 어디에도 남지 않는다', async () => {
+  const data = await sensitivePdf();
+  // 뒤지는 방법이 모든 자리의 번호를 찾아내는지부터 본다.
+  assert.deepEqual(await traces(data), Object.keys(SECRETS));
+  const source = await openSource(data.slice().buffer, '가.pdf', '');
+  // 화면에서는 칠한 그림이 가린 페이지를 대신한다. 여기서는 빈 그림을 쓴다.
+  const png = new Uint8Array(readFileSync(new URL('fixtures/photos/10 투명.png', import.meta.url))).buffer;
+  const sheet = { width: 600, height: 800 };
+  const cover = await openSource(await photoPdf([{ data: png, kind: 'png', size: sheet, sheet }], { size: 'photo', way: 'auto', margin: 0 }), '', '');
+  cover.cover = true;
+  const made = await assemble([source, cover], [{ source: 1, index: 0, turns: 0 }, { source: 0, index: 1, turns: 0 }]);
+  assert.deepEqual(await traces(made.data), []);
+  const { pages, outline } = await read(made.data);
+  assert.deepEqual(pages.map(({ text }) => text), ['', SHOWN[1]]);
+  assert.deepEqual([pages[0].fields, pages[0].links, outline], [[], [], []]);
+  assert.deepEqual(made.losses, ['attachment']);
 });

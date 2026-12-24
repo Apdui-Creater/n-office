@@ -199,8 +199,8 @@ export const openOutside = (what: 'download' | 'report' | 'suggest' | 'defaults'
 export const windowLabel = (): string => (isTauri() ? getCurrentWebview().label : 'dev');
 
 export type IndexState = 'waiting' | 'running' | 'done' | 'failed';
-/** 색인할 때와 견준 지금 파일. 그대로, 내용이 바뀜, 없어짐 */
-export type IndexSource = 'same' | 'changed' | 'missing';
+/** 색인할 때와 견준 지금 파일. 그대로, 내용이 바뀜, 없어짐, 읽지 못해 모름 */
+export type IndexSource = 'same' | 'changed' | 'missing' | 'unsure';
 
 export interface IndexedDocument {
   id: number;

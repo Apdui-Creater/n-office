@@ -8,6 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PDFDocument } from '@cantoo/pdf-lib';
 import JSZip from 'jszip';
+import { SECRETS, sensitivePdf, traces } from './secrets.ts';
 
 const PORT = 9222;
 const EXPECTED: Record<string, number> = {
@@ -346,6 +347,88 @@ async function pdfTools(): Promise<void> {
   await until('비교에 담기', async () => (await evaluate<string>(target, `document.getElementById('versus').innerText`)).includes('페이지 시험.pdf') || undefined);
   await evaluate(target, `document.querySelector('#versus .tool-back').click()`);
   check((await evaluate<string>(target, 'document.body.dataset.part')) === 'pages', '비교를 닫으면 보던 문서로 돌아옴');
+}
+
+/** 번호를 가린 파일을 뒤지고 글자까지 읽어도 번호가 나오지 않는지 */
+async function hideSecrets(): Promise<void> {
+  const folder = mkdtempSync(join(tmpdir(), 'hide-'));
+  const data = await sensitivePdf();
+  writeFileSync(join(folder, '번호.pdf'), data);
+  check((await traces(data)).length === Object.keys(SECRETS).length, '가리기 전에는 번호를 모두 찾아냄');
+  const save = async (target: Target, tab: string, name: string) => {
+    await evaluate(target, `document.querySelector('#pdf-tools .tool-result').textContent = ''; document.querySelector('#pdf-tools .tool-save').click()`);
+    await until(`${tab} 저장`, async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-result').textContent`)).includes('저장했습니다') || undefined);
+    return join(folder, name);
+  };
+  const ready = async (name: string) => {
+    run([join(folder, name)]);
+    const target = await windowOf(name);
+    await until(`${name} 열기`, async () => (await evaluate<string>(target, 'document.body.dataset.state')) === 'complete' || undefined);
+    return target;
+  };
+  const target = await ready('번호.pdf');
+  await openTool(target, '가리기');
+  await until('크게 펼친 페이지', async () => (await evaluate<boolean>(target, `!!document.querySelector('.leaf canvas')`)) || undefined);
+  await drawArea(target, '.leaf-page');
+  await shoot(target, 'pdf-hide-secrets');
+  const hidden = await save(target, '가리기', '번호_가림.pdf');
+  const left = await traces(new Uint8Array(readFileSync(hidden)));
+  check(!left.length, '가린 번호가 새 파일 어디에도 없음', left);
+  const second = await ready('번호_가림.pdf');
+  await openTool(second, '글자 인식');
+  await until('가린 파일을 도구에 담기', async () => (await evaluate<boolean>(second, `!document.querySelector('#pdf-tools .tool-save').disabled`)) || undefined);
+  const read = await textOf(await save(second, '글자 인식', '번호_가림_글자인식.pdf'));
+  await shoot(second, 'pdf-hide-read');
+  const digits = read.join('').replace(/\D/g, '');
+  check(digits.includes('2468') && !/9001|1234567|567890/.test(digits), '가린 자리를 글자 인식으로도 읽지 못함', read);
+}
+
+/** 1,000페이지 PDF 를 열고, 도구에 담고, 그만두고, 저장하는 동안 화면이 멈추지 않는지 */
+async function largePdf(): Promise<void> {
+  const folder = mkdtempSync(join(tmpdir(), 'large-'));
+  const file = join(folder, '천 페이지.pdf');
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont('Helvetica');
+  const photo = await doc.embedJpg(readFileSync('tests/fixtures/photos/1.jpg'));
+  for (let n = 1; n <= 1000; n++) {
+    const page = doc.addPage([595, 842]);
+    for (let line = 0; line < 40; line++) page.drawText(`Page ${n} line ${line} the quick brown fox jumps over the lazy dog`, { x: 50, y: 780 - line * 16, size: 11, font });
+    if (n % 10 === 0) page.drawImage(photo, { x: 50, y: 30, width: 120, height: 90 });
+  }
+  writeFileSync(file, await doc.save());
+  const began = Date.now();
+  run([file]);
+  const target = await windowOf('천 페이지.pdf');
+  // 화면이 가장 오래 멈춘 시간을 잰다.
+  await evaluate(target, `(() => { let last = performance.now(); window.stuck = 0; setInterval(() => { const now = performance.now(); window.stuck = Math.max(window.stuck, now - last - 50); last = now; }, 50); })()`);
+  const stuck = async () => Math.round(await evaluate<number>(target, `(() => { const most = window.stuck; window.stuck = 0; return most; })()`));
+  await until('천 페이지 열기', async () => (await evaluate<string>(target, 'document.body.dataset.state')) === 'complete' || undefined, 120_000);
+  check((await evaluate<string>(target, `document.getElementById('page-count').textContent`)) === '1000', '1,000페이지 PDF 열기', `${Date.now() - began}ms`, `가장 오래 멈춘 시간 ${await stuck()}ms`);
+  const ready = (what: string) => until(what, async () => (await evaluate<boolean>(target, `!document.querySelector('#pdf-tools .tool-save').disabled`)) || undefined, 120_000);
+  const result = () => evaluate<string>(target, `document.querySelector('#pdf-tools .tool-result').textContent`);
+  const click = () => evaluate(target, `document.querySelector('#pdf-tools .tool-result').textContent = ''; document.querySelector('#pdf-tools .tool-save').click()`);
+  let from = Date.now();
+  await openTool(target, '그림으로 저장');
+  await ready('천 페이지 담기');
+  check(true, '1,000페이지를 도구에 담기', `${Date.now() - from}ms`, `가장 오래 멈춘 시간 ${await stuck()}ms`);
+  await click();
+  await sleep(3000);
+  from = Date.now();
+  await press(target, '그만하기');
+  await until('그만두기', async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-save').textContent`)) !== '그만하기' || undefined, 30_000);
+  const after = Date.now() - from;
+  const left = readdirSync(folder).length;
+  await sleep(2000);
+  check(after < 5000 && readdirSync(folder).length === left, '그림으로 바꾸는 일을 그만두기', `${after}ms`, `파일 ${left}개`, `가장 오래 멈춘 시간 ${await stuck()}ms`);
+  await press(target, '페이지 번호');
+  await ready('페이지 번호 준비');
+  from = Date.now();
+  await click();
+  await until('천 페이지 저장', async () => (await result()).includes('저장했습니다') || undefined, 180_000);
+  const memory = await evaluate<number>(target, 'Math.round(performance.memory.usedJSHeapSize / 1048576)');
+  const slow = await stuck();
+  const saved = await PDFDocument.load(readFileSync(join(folder, '천 페이지_페이지번호.pdf')), { updateMetadata: false });
+  check(saved.getPageCount() === 1000 && slow < 3000, '1,000페이지에 번호를 적어 저장', `${Date.now() - from}ms`, `가장 오래 멈춘 시간 ${slow}ms`, `화면이 쓰는 메모리 ${memory}MB`);
 }
 
 /** 스캔한 PDF 의 글자를 읽어, 찾을 수 있는 PDF 와 고칠 수 있는 Word 로 만든다. */
@@ -1085,6 +1168,8 @@ try {
   await photos();
   await pdfTools();
   await readScan();
+  await hideSecrets();
+  await largePdf();
   await hwpTools();
   await bundle(empty, bundled);
   await versus(empty, bundled);

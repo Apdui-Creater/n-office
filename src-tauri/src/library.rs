@@ -63,6 +63,12 @@ fn check_doubtful(app: &AppHandle) {
         if app.state::<Index>().check() {
             let _ = changed(&app, Ok(()));
         }
+        // 다른 프로그램이 잡고 있거나 네트워크가 끊겨 읽지 못한 문서는 조금 뒤 다시 읽는다.
+        if let Some(wait) = app.state::<Index>().start_waiting() {
+            std::thread::sleep(wait);
+            app.state::<Index>().doubt_failed();
+            check_doubtful(&app);
+        }
     });
 }
 

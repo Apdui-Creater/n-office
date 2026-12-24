@@ -27,6 +27,7 @@ const SOURCE_TEXT: Record<IndexSource, string> = {
   same: '',
   changed: '이전 내용: 파일이 바뀌었습니다. 열면 다시 색인합니다',
   missing: '파일 없음',
+  unsure: '파일을 읽지 못해 바뀌었는지 모릅니다. 잠시 뒤 다시 확인합니다',
 };
 
 /** 시작 화면의 전체 문서 검색과 색인 관리 */

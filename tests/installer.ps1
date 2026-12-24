@@ -32,10 +32,7 @@ function Save-Screen($name) {
   $image = [Drawing.Bitmap]::new($size.Width, $size.Height)
   [Drawing.Graphics]::FromImage($image).CopyFromScreen(0, 0, 0, 0, $image.Size)
   $image.Save("$PWD/smoke-out/$name.png")
-  # 결과 파일을 받지 못하는 곳에서도 볼 수 있게 기록에 남긴다.
-  $memory = [IO.MemoryStream]::new()
-  $image.Save($memory, [Drawing.Imaging.ImageFormat]::Jpeg)
-  Write-Host "$name screen: $([Convert]::ToBase64String($memory.ToArray()))"
+  Write-Host "$name screen: smoke-out/$name.png"
 }
 
 # 설치를 끝까지 넘긴다. 고르는 화면에서 미리 골라져 있던 것을 확인하고 $flip 을 뒤집는다.

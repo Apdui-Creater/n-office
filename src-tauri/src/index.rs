@@ -7,7 +7,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension, Result, Row};
 use serde::{Deserialize, Serialize};
@@ -111,7 +111,24 @@ pub enum Source {
     Same,
     Changed,
     Missing,
+    /// 파일은 있는데 읽지 못해 바뀌었는지 모른다.
+    Unsure,
 }
+
+/// 내용까지 읽어 보려 한 결과
+#[derive(Clone)]
+enum Seen {
+    Hash(String),
+    /// 클라우드에만 있어 일부러 읽지 않음
+    Away,
+    /// 권한이 없거나, 다른 프로그램이 잡고 있거나, 네트워크가 끊겨 읽지 못함
+    Failed { at: Instant, tries: u32 },
+}
+
+/// 읽지 못한 문서를 다시 읽어 볼 때까지
+const RETRY: Duration = Duration::from_secs(120);
+/// 스스로 다시 읽어 보는 횟수. 그 뒤에는 사용자가 색인이나 검색을 볼 때만 다시 읽는다.
+const MOST_TRIES: u32 = 5;
 
 #[derive(Debug, Serialize)]
 pub struct Entry {
@@ -234,13 +251,29 @@ pub struct Index {
     paused: AtomicBool,
     running: Mutex<HashMap<i64, Running>>,
     database: Mutex<Connection>,
-    /// 내용까지 읽어 본 문서: 그때의 파일 상태와 내용의 해시. 읽지 못했으면 해시가 없다.
-    checked: Mutex<HashMap<i64, (Stamp, Option<String>)>>,
+    /// 내용까지 읽어 보려 한 문서: 그때의 파일 상태와 결과
+    checked: Mutex<HashMap<i64, (Stamp, Seen)>>,
     /// 내용을 읽어 확인할 문서
     doubtful: Mutex<Vec<i64>>,
     checking: AtomicBool,
+    /// 읽지 못한 문서를 다시 읽을 때를 기다리는 중
+    waiting: AtomicBool,
+    retry: Duration,
     /// 색인에 아직 적지 못한 이름 바꾸기
     behind: Mutex<Vec<Vec<(PathBuf, PathBuf)>>>,
+}
+
+/// 읽어 본 것이 있으면 내용으로, 없으면 크기와 수정 시각으로 답한다. 그 뒤에 다시 색인했을 수 있으므로 지금의 색인과 견준다.
+fn judge(document: &Document, now: Stamp, seen: Option<&Seen>) -> Source {
+    let alike = now.looks_like(&document.stamp);
+    match seen {
+        Some(Seen::Hash(hash)) if *hash == document.hash => Source::Same,
+        Some(Seen::Hash(_)) => Source::Changed,
+        // 겉이 그대로라고 내용까지 그대로인 것은 아니다.
+        Some(Seen::Failed { .. }) if alike => Source::Unsure,
+        _ if alike => Source::Same,
+        _ => Source::Changed,
+    }
 }
 
 impl Index {
@@ -261,6 +294,8 @@ impl Index {
             checked: Mutex::default(),
             doubtful: Mutex::default(),
             checking: AtomicBool::new(false),
+            waiting: AtomicBool::new(false),
+            retry: RETRY,
             behind: Mutex::default(),
             database: Mutex::new(database),
         })
@@ -300,26 +335,57 @@ impl Index {
 
     /// 색인한 뒤에 파일이 바뀌었는지. 겉만 보고 가릴 수 없으면 우선 크기와 수정 시각으로 답하고, 내용을 읽을 줄에 세운다.
     fn source(&self, document: &Document) -> Source {
-        let Some(now) = Stamp::of(&document.path) else { return Source::Missing };
-        let answer = |same| if same { Source::Same } else { Source::Changed };
+        let Some(now) = Stamp::of(&document.path) else {
+            // 권한이 없거나 네트워크가 끊긴 것을 지워진 것으로 보지 않는다.
+            let gone = fs::metadata(&document.path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
+            return if gone { Source::Missing } else { Source::Unsure };
+        };
         if now == document.stamp && now.changed != 0 {
             return Source::Same;
         }
         if document.hash.is_empty() || now.size != document.stamp.size {
-            return answer(now.looks_like(&document.stamp));
+            return judge(document, now, None);
         }
-        match self.checked.lock().unwrap().get(&document.id) {
-            // 그 뒤에 다시 색인했을 수 있으므로 지금의 색인과 견준다.
-            Some((seen, hash)) if *seen == now => {
-                return answer(hash.as_ref().map_or(now.looks_like(&document.stamp), |hash| *hash == document.hash));
-            }
-            _ => {}
+        let seen = self.seen(document.id, now);
+        let read_again = match &seen {
+            None => true,
+            Some(Seen::Failed { at, .. }) => at.elapsed() >= self.retry,
+            Some(_) => false,
+        };
+        if read_again {
+            self.doubt(document.id);
         }
+        judge(document, now, seen.as_ref())
+    }
+
+    /// 파일이 그 뒤로 그대로일 때만 읽어 둔 것을 쓴다.
+    fn seen(&self, id: i64, now: Stamp) -> Option<Seen> {
+        self.checked.lock().unwrap().get(&id).filter(|(stamp, _)| *stamp == now).map(|(_, seen)| seen.clone())
+    }
+
+    fn doubt(&self, id: i64) {
         let mut doubtful = self.doubtful.lock().unwrap();
-        if !doubtful.contains(&document.id) {
-            doubtful.push(document.id);
+        if !doubtful.contains(&id) {
+            doubtful.push(id);
         }
-        answer(now.looks_like(&document.stamp))
+    }
+
+    /// 읽지 못한 문서가 있고 아무도 기다리고 있지 않으면 맡아, 얼마나 기다릴지 답한다. 기다린 뒤 `doubt_failed` 를 불러야 한다.
+    pub fn start_waiting(&self) -> Option<Duration> {
+        let waits = |(_, seen): &(Stamp, Seen)| match seen {
+            Seen::Failed { at, tries } if *tries < MOST_TRIES => Some(self.retry.saturating_sub(at.elapsed())),
+            _ => None,
+        };
+        let wait = self.checked.lock().unwrap().values().filter_map(waits).min()?;
+        (!self.waiting.swap(true, Ordering::Relaxed)).then_some(wait)
+    }
+
+    /// 다시 읽을 때가 된 문서를 줄에 세운다.
+    pub fn doubt_failed(&self) {
+        let due = |seen: &Seen| matches!(seen, Seen::Failed { at, tries } if *tries < MOST_TRIES && at.elapsed() >= self.retry);
+        let ids: Vec<i64> = self.checked.lock().unwrap().iter().filter(|(_, (_, seen))| due(seen)).map(|(id, _)| *id).collect();
+        ids.into_iter().for_each(|id| self.doubt(id));
+        self.waiting.store(false, Ordering::Relaxed);
     }
 
     /// 확인할 문서가 있고 아무도 하고 있지 않으면 맡는다. 맡았으면 `check` 를 불러야 한다.
@@ -352,21 +418,33 @@ impl Index {
     fn check_one(&self, id: i64) -> Result<bool> {
         let Some(document) = self.documents(&format!("WHERE id = {id}"))?.pop() else { return Ok(false) };
         let Some(now) = Stamp::of(&document.path) else { return Ok(false) };
-        let hash = if is_online_only(&document.path) { None } else { hash_of(&document.path).ok() };
+        let before = self.seen(id, now);
+        let seen = if is_online_only(&document.path) {
+            Seen::Away
+        } else {
+            hash_of(&document.path).map_or_else(
+                |_| {
+                    let tries = if let Some(Seen::Failed { tries, .. }) = before { tries + 1 } else { 1 };
+                    Seen::Failed { at: Instant::now(), tries }
+                },
+                Seen::Hash,
+            )
+        };
         // 읽는 사이에 바뀌었으면 다음에 다시 본다.
         if Stamp::of(&document.path) != Some(now) {
             return Ok(false);
         }
-        let same = hash.as_ref().map(|hash| *hash == document.hash);
-        self.checked.lock().unwrap().insert(id, (now, hash));
-        if same == Some(true) {
+        let differs = judge(&document, now, before.as_ref()) != judge(&document, now, Some(&seen));
+        let same = matches!(&seen, Seen::Hash(hash) if *hash == document.hash);
+        self.checked.lock().unwrap().insert(id, (now, seen));
+        if same {
             // 다음부터는 겉만 보고 알 수 있다. 그사이 새로 색인했으면 그쪽이 맞다.
             self.database.lock().unwrap().execute(
                 "UPDATE documents SET size = ?3, modified = ?4, changed = ?5 WHERE id = ?1 AND hash = ?2",
                 params![id, document.hash, now.size, now.modified, now.changed],
             )?;
         }
-        Ok(same.is_some_and(|same| same != now.looks_like(&document.stamp)))
+        Ok(differs)
     }
 
     pub fn enabled(&self) -> Result<Option<bool>> {
@@ -979,7 +1057,7 @@ mod tests {
             let time = put_file(index, path, "처음 글");
             assert_eq!(source_of(index, path), Source::Same);
             assert!(!index.start_check());
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(50));
             if path == &over {
                 fs::write(path, "바뀐 글").unwrap();
             } else {
@@ -1020,7 +1098,7 @@ mod tests {
         replaced_file_is_noticed(&index, &shared);
         // 다른 PC가 바꾼 것처럼 공유를 거치지 않고 바꾼다.
         let time = put_file(&index, &shared.join("남이 바꾼 것.hwp"), "처음 글");
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(50));
         fs::write(folder.join("남이 바꾼 것.hwp"), "바뀐 글").unwrap();
         set_time(&folder.join("남이 바꾼 것.hwp"), time);
         source_of(&index, &shared.join("남이 바꾼 것.hwp"));
@@ -1033,7 +1111,7 @@ mod tests {
         let (index, folder) = index("touched");
         let path = folder.join("a.hwp");
         let time = put_file(&index, &path, "그대로");
-        set_time(&path, time + std::time::Duration::from_secs(60));
+        set_time(&path, time + Duration::from_secs(60));
         assert_eq!(source_of(&index, &path), Source::Changed);
         assert!(check(&index));
         assert_eq!(source_of(&index, &path), Source::Same);
@@ -1070,13 +1148,67 @@ mod tests {
         let path = folder.join("a.hwp");
         let time = put_file(&index, &path, "처음 글");
         fs::write(&path, "바뀐 글").unwrap();
-        set_time(&path, time + std::time::Duration::from_secs(60));
+        set_time(&path, time + Duration::from_secs(60));
         assert_eq!(source_of(&index, &path), Source::Changed);
         assert!(!check(&index));
         assert_eq!(source_of(&index, &path), Source::Changed);
         put(&index, &path, &hash_of(&path).unwrap(), &[page("바뀐 글")]);
         assert_eq!(source_of(&index, &path), Source::Same);
         assert!(!index.start_check());
+    }
+
+    /// 다른 프로그램이 잡고 있거나 권한이 없어 내용을 읽지 못하게 해 두고 한다.
+    fn while_unreadable(path: &Path, act: impl FnOnce()) {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let _held = fs::OpenOptions::new().read(true).share_mode(0).open(path).unwrap();
+            act();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let allow = |mode| fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+            allow(0);
+            // 관리자는 권한과 상관없이 읽는다.
+            if hash_of(path).is_err() {
+                act();
+            }
+            allow(0o644);
+        }
+    }
+
+    #[test]
+    fn unreadable_document_is_not_called_unchanged_and_is_read_again() {
+        let (mut index, folder) = index("held");
+        let path = folder.join("a.hwp");
+        let time = put_file(&index, &path, "처음 글");
+        fs::write(&path, "바뀐 글").unwrap();
+        set_time(&path, time);
+        while_unreadable(&path, || {
+            source_of(&index, &path);
+            assert!(check(&index));
+            assert_eq!(source_of(&index, &path), Source::Unsure);
+            // 다시 읽을 때가 되기 전에는 읽지 않고, 기다리는 일은 하나만 맡는다.
+            assert!(!index.start_check());
+            assert!(index.start_waiting().is_some_and(|wait| wait > Duration::ZERO));
+            assert!(index.start_waiting().is_none());
+            index.doubt_failed();
+            assert!(!index.start_check());
+            // 때가 되면 스스로 다시 읽되, 계속 안 되면 그만둔다.
+            index.retry = Duration::ZERO;
+            for _ in 1..MOST_TRIES {
+                assert!(index.start_waiting().is_some());
+                index.doubt_failed();
+                assert!(!check(&index));
+            }
+            assert!(index.start_waiting().is_none());
+        });
+        // 읽을 수 있게 되면 화면을 볼 때 바로잡는다.
+        source_of(&index, &path);
+        check(&index);
+        assert_eq!(source_of(&index, &path), Source::Changed);
+        assert!(index.start_waiting().is_none());
     }
 
     #[test]
