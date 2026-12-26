@@ -60,10 +60,10 @@ export function placeIn(text: string, { from, to, quote }: Pick<Light, 'from' | 
 
 /** 앞뒤 글이 칠할 때와 얼마나 같은가. 칠한 글에 붙은 쪽부터 센다. */
 function likeness(text: string, at: number, { quote, before, after }: Light): number {
-  const now = around(text, at, at + quote.length);
+  const end = at + quote.length;
   let same = 0;
-  for (let i = 1; i <= before.length && now.before.at(-i) === before.at(-i); i++) same++;
-  for (let i = 0; i < after.length && now.after[i] === after[i]; i++) same++;
+  for (let i = 1; i <= before.length && text[at - i] === before.at(-i); i++) same++;
+  for (let i = 0; i < after.length && text[end + i] === after[i]; i++) same++;
   return same;
 }
 

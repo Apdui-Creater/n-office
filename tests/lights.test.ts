@@ -132,3 +132,12 @@ test('다시 칠하면 새 색이 이기고, 메모는 지우지 않는다', () 
   const before = [light(), light({ id: 2, from: 10, to: 12 }), light({ id: 3, memo: '확인' })];
   assert.deepEqual(painted(before, light({ id: 4, from: 2, to: 6 })).map(({ id }) => id), [2, 3, 4]);
 });
+
+test('흔한 글자를 칠한 긴 페이지에서도 자리를 바로 찾는다', () => {
+  const text = `${'0 '.repeat(50_000)}앞글 0 뒷글`;
+  const from = text.length - 4;
+  const light = { id: 1, page: 0, from: 3, to: 4, quote: '0', before: '앞글 ', after: ' 뒷글', key: '옛', color: '#ffe14d', memo: '' };
+  const start = performance.now();
+  assert.equal(replace([light], [{ text, key: '새' }])[0].from, from);
+  assert.ok(performance.now() - start < 1000);
+});
