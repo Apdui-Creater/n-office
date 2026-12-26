@@ -3,6 +3,7 @@ import test from 'node:test';
 import { Caret } from '../src/caret.ts';
 import { PieceText, type Box } from '../src/engines/text.ts';
 import { around, painted, placeIn, replace, trimmed, wordAt, type Light } from '../src/lights.ts';
+import { cut } from '../src/letters.ts';
 import { markOf } from '../src/note-links.ts';
 import { turnBox } from '../src/turned.ts';
 
@@ -50,6 +51,17 @@ test('두 코드로 적은 글자를 반으로 가르지 않는다', () => {
     assert.ok(text.slice(from, to).isWellFormed() && text.slice(from, to).includes(letter), letter);
   }
   assert.deepEqual(wordAt('가 😀 나', 2), [2, 4]);
+  // 자른 글에는 온전한 글자만 남는다.
+  for (const letter of ['😀', '👨‍👩‍👧', '𠮷', 'e\u0301', 'ก\u0e33', '각']) {
+    const text = `가${letter}나`;
+    const spots = [0, 1, 1 + letter.length, text.length];
+    for (let from = -1; from <= text.length; from++)
+      for (let to = from; to <= text.length + 1; to++) {
+        const start = spots.find((spot) => spot >= from)!;
+        const end = spots.findLast((spot) => spot <= to) ?? 0;
+        assert.equal(cut(text, from, to), text.slice(start, Math.max(start, end)), `${letter} ${from} ${to}`);
+      }
+  }
   // 앞뒤 글과 노트의 발췌도 반쪽을 남기면 저장하지 못한다.
   for (let shift = 0; shift < 3; shift++) {
     const text = '가'.repeat(shift) + '😀'.repeat(300);
