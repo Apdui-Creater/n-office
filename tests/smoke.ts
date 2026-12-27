@@ -627,6 +627,14 @@ async function lightPages(): Promise<void> {
       const saved = join(process.env.LOCALAPPDATA!, 'kr.n-office.viewer', 'notes');
       const written = readdirSync(saved).map((each) => readFileSync(join(saved, each), 'utf8')).filter((text) => text.includes('다시 볼 곳'));
       check(written.length > 0 && !written.some((text) => /홍길동|900101|계약 당사자/.test(text)), '암호화된 문서의 글을 기록에 남기지 않음', written.length);
+      // 편집을 막아 둔 문서로는 새 PDF 를 만들지 않는다.
+      const before = readdirSync(folder);
+      target = await open();
+      await evaluate(target, `document.getElementById('side').hidden && document.getElementById('side-toggle').click(); [...document.querySelectorAll('.side-tabs button')].find((each) => each.textContent === '표시').click()`);
+      await until('남은 표시', async () => (await evaluate<number>(target, `document.querySelectorAll('.light-item').length`)) === 2 || undefined);
+      await press(target, '표시를 넣어 PDF로 저장');
+      await until('제한된 PDF 안내', async () => (await evaluate<string>(target, `document.getElementById('pdf-tools').textContent`)).includes('편집이 제한된 PDF라 다루지 않음') || undefined);
+      check(readdirSync(folder).join() === before.join() && readFileSync(file).equals(original), '편집을 막아 둔 PDF는 새 파일로 만들지 않음', name);
       continue;
     }
     target = await open();
