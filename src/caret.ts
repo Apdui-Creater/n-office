@@ -56,6 +56,29 @@ export class Caret {
     return this.at[this.closest(x, y)]?.[0];
   }
 
+  /** 펜을 댄 글줄의 한가운데. 가까이에 글이 없으면 댄 자리 그대로다. */
+  row(x: number, y: number): number {
+    const box = this.boxes[this.closest(x, y)];
+    if (!box) return this.upright ? x : y;
+    const [at, start, size] = this.upright ? [x, box.x, box.w] : [y, box.y, box.h];
+    return at < start - size / 2 || at > start + size * 1.5 ? at : start + size / 2;
+  }
+
+  /** 펜이 지나간 글. 한 줄을 따라 곧게 그은 것으로 보고, 다른 단의 글은 따로 나눈다. */
+  swath(row: number, area: Box): [from: number, to: number][] {
+    const spans: [number, number][] = [];
+    const [low, high] = this.upright ? [area.y, area.y + area.h] : [area.x, area.x + area.w];
+    this.boxes.forEach((box, i) => {
+      const [start, size, middle] = this.upright ? [box.x, box.w, box.y + box.h / 2] : [box.y, box.h, box.x + box.w / 2];
+      if (row < start || row > start + size || middle < low || middle > high) return;
+      const [from, to] = this.at[i];
+      const last = spans.at(-1);
+      if (last && !this.text.slice(last[1], from).trim()) last[1] = to;
+      else spans.push([from, to]);
+    });
+    return spans;
+  }
+
   private closest(x: number, y: number): number {
     let best = -1;
     let least = Infinity;

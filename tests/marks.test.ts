@@ -7,7 +7,7 @@ import { assemble, openSource, type PageRef } from '../src/pdf/assemble.ts';
 import { finish, type Finish } from '../src/pdf/finish.ts';
 import { turned, type Placed } from '../src/pdf/marks.ts';
 import { photoPdf } from '../src/pdf/photos.ts';
-import { fieldsOf, formPages, linesOf, snap } from '../src/pdf/sheet.ts';
+import { fieldsOf, formPages, lineAt, linesOf, snap } from '../src/pdf/sheet.ts';
 import { clearWhite } from '../src/pdf/stamp.ts';
 
 const N = (name: string) => PDFName.of(name);
@@ -265,6 +265,11 @@ test('그은 자리를 글줄에 맞춘다', async () => {
   assert.equal(snap({ x: 0.12, y: 0.16, w: 0.1, h: 0.001 }, lines).length, 1);
   const empty = { x: 0.1, y: 0.5, w: 0.2, h: 0.1 };
   assert.deepEqual(snap(empty, lines), [empty]);
+  // 펜은 줄 바로 옆이나 살짝 위에 대도 그 줄을 고르고, 멀면 고르지 않는다.
+  const [line] = lines;
+  assert.equal(lineAt(line.x + line.w / 2, line.y - line.h * 0.2, lines), line);
+  assert.equal(lineAt(line.x - 0.02, line.y + line.h / 2, lines), line);
+  assert.equal(lineAt(line.x, 0.99, lines), undefined);
 });
 
 test('흰 종이는 비치고 도장은 남는다', () => {

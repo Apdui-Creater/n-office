@@ -1305,7 +1305,7 @@ export class Organizer {
       ...(kind === 'light' || kind === 'text' ? [heading('색'), swatches] : []),
       ...(kind === 'text' ? [slider('글자 크기', pen.size, 6, 40, (size) => ((pen.size = size), this.easel.restyle({ size })), 'pt')] : []),
       ...(kind === 'image' ? this.stampPanel(redraw) : []),
-      note('얹은 것은 끌어서 옮기고 Delete로 지웁니다.'),
+      note(kind === 'light' ? '칠한 곳은 눌러서 고른 뒤 끌어서 옮기거나 Delete로 지웁니다.' : '얹은 것은 끌어서 옮기고 Delete로 지웁니다.'),
       row(undo),
       ...view,
     ];
@@ -1395,7 +1395,7 @@ const nameOf = (entry: Entry, index: number) => `${entry.file.id}/${index}`;
 
 const INKS: [string, string][] = [['검정', '#111111'], ['빨강', '#d12828'], ['파랑', '#1a52c4'], ['초록', '#00836d']];
 const HOW: Record<MarkKind, string> = {
-  light: '글 위를 끌면 글줄에 맞춰 칠합니다.',
+  light: '펜을 대고 그으면 지나간 자리에 칠해집니다. 손이 흔들려도 글줄을 따라 곧게 그어집니다.',
   text: '페이지를 누르고 글을 적으세요. 적은 글은 두 번 눌러 고칩니다.',
   memo: '페이지를 누르고 메모를 적으세요. 다른 PDF 프로그램에서도 메모로 보입니다.',
   image: '그림을 고른 뒤 페이지를 누르면 놓입니다. 모서리를 끌면 크기가 바뀝니다. 도장과 서명은 그림일 뿐 전자서명이 아닙니다.',

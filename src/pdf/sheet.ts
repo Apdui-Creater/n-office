@@ -115,6 +115,12 @@ export async function linesOf(leaf: Leaf): Promise<Rect[]> {
   });
 }
 
+/** 펜을 댄 글줄. 글 옆의 빈 곳에 대도 가까우면 그 줄로 본다. */
+export function lineAt(x: number, y: number, lines: Rect[]): Rect | undefined {
+  const near = lines.filter((line) => y >= line.y - line.h * 0.3 && y <= line.y + line.h * 1.3 && x >= line.x - 0.03 && x <= line.x + line.w + 0.03);
+  return near.sort((a, b) => Math.abs(a.y + a.h / 2 - y) - Math.abs(b.y + b.h / 2 - y))[0];
+}
+
 /** 그은 자리를 글줄에 맞춘다. 글이 없는 곳이면 그은 대로 둔다. */
 export function snap(drawn: Rect, lines: Rect[]): Rect[] {
   const [right, bottom] = [drawn.x + drawn.w, drawn.y + drawn.h];

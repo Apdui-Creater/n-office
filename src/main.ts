@@ -6,6 +6,7 @@ import { Content } from './content.ts';
 import { drawDefaultsNotice } from './default-apps.ts';
 import { ask, askSecret, dialogOpen } from './dialog.ts';
 import { button, element, toolCards } from './dom.ts';
+import { LIGHTS } from './lights.ts';
 import { detectFormat, detectImage, type Format, type ImageKind } from './detect.ts';
 import { openDocument } from './engines/index.ts';
 import type { Engine, Limit } from './engines/types.ts';
@@ -21,7 +22,7 @@ import { Photo } from './images/photo.ts';
 import { Tools, TOOLS } from './images/tools.ts';
 import { Library } from './library.ts';
 import type { Shown } from './link.ts';
-import { Marker, type Stroke } from './marker.ts';
+import { Marker, swatches, type Stroke } from './marker.ts';
 import { NotesPane } from './notes-pane.ts';
 import { Notebook } from './notebook.ts';
 import {
@@ -687,6 +688,28 @@ interface Opened {
 }
 
 /** 연 문서나 이어 놓은 묶음을 화면에 띄운다. 한 창에서 한 번만 한다. */
+/** 마지막에 쓴 형광펜 색 */
+let ink = LIGHTS[0][1];
+
+function offerPen(marker: Marker): void {
+  const [opener, bar] = [$('pen'), $('pen-bar')];
+  marker.onPen = (color) => {
+    opener.ariaPressed = String(!!color);
+    bar.hidden = !color;
+    if (!color) return;
+    ink = color;
+    bar.replaceChildren(
+      swatches(color, (next) => marker.hold(next)),
+      element('span', { className: 'hint' }, '글 위를 그으면 칠해집니다'),
+      button('펜 놓기', () => marker.hold(undefined), { title: 'Esc' }),
+    );
+    placeBelow(opener, bar, bar.offsetWidth);
+  };
+  window.addEventListener('resize', () => bar.hidden || placeBelow(opener, bar, bar.offsetWidth));
+  opener.onclick = () => marker.hold(opener.ariaPressed === 'true' ? undefined : ink);
+  marker.hold(undefined);
+}
+
 function showDocument(engine: Engine, { name, words, saved, notes: notebook, books, content: file, started, onLoaded }: Opened): void {
   const group = notebook instanceof JoinedNotes ? notebook : undefined;
   /** 묶음에서 지금 보는 파일 */
@@ -696,6 +719,7 @@ function showDocument(engine: Engine, { name, words, saved, notes: notebook, boo
   content = words;
   const shelves = group ? books.map((book, i) => ({ book, first: (engine as JoinedEngine).parts[i].first })) : [{ book: books[0], first: 0 }];
   const highlighter = (marker = new Marker(scroller, $('pages'), current, engine, words, shelves));
+  offerPen(highlighter);
   const panel = (side = new Side($('side'), current, engine, words, name, highlighter));
   const memory = new ViewMemory(current, panel, saved, !group);
   let pane!: NotesPane;

@@ -28,7 +28,7 @@ export class LightsPane {
     const turn = ++this.drawing;
     const { items } = this.marker;
     if (!items.length) {
-      this.body.replaceChildren(element('p', { className: 'side-note' }, '문서의 글을 마우스로 끌어 고르면 복사하거나, 형광펜을 칠하거나, 메모를 붙일 수 있습니다. 표시한 곳은 여기에 모이고, 원본 파일은 바뀌지 않습니다.'));
+      this.body.replaceChildren(element('p', { className: 'side-note' }, '위의 [형광펜]을 누르면 펜으로 긋듯이 칠할 수 있습니다. 글을 끌어 고르면 복사하거나 메모를 붙일 수 있습니다. 표시한 곳은 여기에 모이고, 원본 파일은 바뀌지 않습니다.'));
       return;
     }
     const rows = await Promise.all(items.map(async (item) => this.row(item, await this.marker.quoteOf(item))));

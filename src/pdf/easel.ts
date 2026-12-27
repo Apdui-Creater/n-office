@@ -4,7 +4,8 @@ import { between } from '../images/areas.ts';
 import type { Rect } from '../images/edit.ts';
 import type { Answers } from './answers.ts';
 import { LINE, MEMO, type Mark, type MarkKind } from './marks.ts';
-import { fieldsOf, linesOf, snap, type Field } from './sheet.ts';
+import { penCursor } from '../pen.ts';
+import { fieldsOf, lineAt, linesOf, snap, type Field } from './sheet.ts';
 import { drawSheet, Thumbs } from './thumbs.ts';
 
 /** 크게 펼쳐 놓은 페이지 하나 */
@@ -26,6 +27,8 @@ interface Shown {
   page: HTMLElement;
   /** 표시를 얹은 방향마다 한 겹. 0은 지금 보이는 방향이다. */
   layers: Map<number, HTMLElement>;
+  /** 글줄의 자리. 처음 그을 때 읽는다. */
+  lines?: Promise<Rect[]>;
 }
 
 type Point = { x: number; y: number };
@@ -34,6 +37,8 @@ type Point = { x: number; y: number };
 const SMALLEST = 0.004;
 /** 누르고 이보다 많이 움직여야 끈 것으로 친다. px */
 const SLACK = 4;
+/** 글이 없는 곳에 긋는 형광펜의 굵기. pt */
+const THICK = 14;
 const inside = (value: number, room = 1) => Math.min(Math.max(0, room), Math.max(0, value));
 
 /** 페이지를 크게 늘어놓고 그 위에 표시를 얹거나 양식을 채우는 판 */
@@ -60,6 +65,7 @@ export class Easel {
   show(sheets: Sheet[], zoom: number): void {
     const filling = this.pen.kind === 'fill';
     this.box.dataset.pen = this.pen.kind;
+    if (this.pen.kind === 'light') this.box.style.setProperty('--pen', penCursor(this.pen.color));
     const kept = new Map<string, Shown>();
     for (const sheet of sheets) {
       const key = `${sheet.on} ${sheet.turns} ${filling}`;
@@ -263,10 +269,15 @@ export class Easel {
     const shown = page && [...this.shown.values()].find((each) => each.page === page);
     if (!shown?.page.style.aspectRatio) return;
     const node = target.closest<HTMLElement>('.on-sheet');
+    const corner = target.className === 'mark-corner';
+    // 칠한 곳 위에도 이어서 그을 수 있어야 한다. 골라 둔 것만 끌어서 옮긴다.
+    const over = this.pen.kind === 'light' && node?.dataset.kind === 'light' && !node.contains(document.activeElement) && !corner;
     // 고치던 글을 먼저 마무리한 뒤에 새로 얹는다.
     event.preventDefault();
     (document.activeElement as HTMLElement | null)?.blur();
-    if (node) this.drag(event, node, target.className === 'mark-corner');
+    if (over) this.stroke(event, shown, node);
+    else if (node) this.drag(event, node, corner);
+    else if (this.pen.kind === 'light') this.stroke(event, shown);
     else void this.add(event, shown).catch(console.error);
   }
 
@@ -289,22 +300,74 @@ export class Easel {
     });
   }
 
+  /** 펜이 지나간 자리를 칠한다. 손이 위아래로 흔들려도 댄 글줄을 따라 가로로 곧게 긋는다. */
+  private stroke(event: PointerEvent, shown: Shown, under?: HTMLElement): void {
+    const { sheet, page } = shown;
+    const { color, size } = this.pen;
+    const layer = this.layer(shown, 0);
+    const from = pointIn(layer, event);
+    const thick = THICK / Number(page.dataset.points);
+    let row: Rect = { x: 0, y: inside(from.y - thick / 2, 1 - thick), w: 0, h: thick };
+    let lines: Rect[] | undefined;
+    let [left, right] = [from.x, from.x];
+    const ghost = element('div', { className: 'on-sheet ghost' });
+    ghost.dataset.kind = 'light';
+    const show = () => {
+      ghost.style.cssText = `background:${color};${boxStyle({ x: left, y: row.y, w: right - left, h: row.h })}`;
+    };
+    const read = (shown.lines ??= linesOf(sheet)).then((all) => {
+      const line = lineAt(from.x, from.y, all);
+      if (!line) return;
+      lines = all;
+      row = line;
+      show();
+    }).catch((error) => {
+      console.error(error);
+      shown.lines = undefined;
+    });
+    this.follow(event, (move) => {
+      const x = inside(pointIn(layer, move).x);
+      [left, right] = [Math.min(left, x), Math.max(right, x)];
+      if (!ghost.isConnected) layer.append(ghost);
+      show();
+    }, (moved) => {
+      if (!moved) return under?.focus();
+      void read.then(() => {
+        ghost.remove();
+        if (right - left < SMALLEST || this.shown.get(keyOf(sheet, false)) !== shown) return;
+        const drawn = { x: left, y: row.y, w: right - left, h: row.h };
+        const rects = lines ? snap({ ...drawn, y: row.y + row.h / 2, h: 0 }, lines).map((rect) => (rect.h ? rect : drawn)) : [drawn];
+        // 같은 색으로 이어 그으면 하나로 잇는다. 따로 두면 겹친 곳이 짙어진다.
+        const near = (mark: Mark, { x, y, w, h }: Rect) =>
+          mark.kind === 'light' && mark.on === sheet.on && mark.turns === sheet.turns && mark.color === color && !mark.text && Math.abs(mark.rect.y - y) < h / 10 && Math.abs(mark.rect.h - h) < h / 10 && mark.rect.x < x + w && mark.rect.x + mark.rect.w > x;
+        let { marks } = this;
+        for (let rect of rects) {
+          for (const { rect: old } of marks.filter((mark) => near(mark, rect))) {
+            const x = Math.min(old.x, rect.x);
+            rect = { ...rect, x, w: Math.max(old.x + old.w, rect.x + rect.w) - x };
+          }
+          marks = [...marks.filter((mark) => !near(mark, rect)), { id: ++this.last, on: sheet.on, turns: sheet.turns, kind: 'light', color, size, text: '', rect }];
+        }
+        this.change(marks);
+      });
+    });
+  }
+
   private async add(event: PointerEvent, shown: Shown): Promise<void> {
     const { kind, color, size, image } = this.pen;
-    if (kind === 'fill') return;
+    if (kind === 'fill' || kind === 'light') return;
     const { sheet } = shown;
     const layer = this.layer(shown, 0);
     const from = pointIn(layer, event);
     const base = { on: sheet.on, turns: sheet.turns, kind, color, size, text: '', image: kind === 'image' ? image : undefined };
-    const put = (...rects: Rect[]) => {
-      const added = rects.map((rect): Mark => ({ ...base, id: ++this.last, rect }));
-      this.change([...this.marks, ...added]);
-      return this.made.get(added[added.length - 1].id)!.node;
+    const put = (rect: Rect) => {
+      const id = ++this.last;
+      this.change([...this.marks, { ...base, id, rect }]);
+      return this.made.get(id)!.node;
     };
-    if (kind === 'light' || kind === 'cover') {
+    if (kind === 'cover') {
       const ghost = element('div', { className: 'on-sheet ghost' });
       ghost.dataset.kind = kind;
-      if (kind === 'light') ghost.style.background = color;
       layer.append(ghost);
       let rect: Rect | undefined;
       this.follow(event, (move) => {
@@ -313,14 +376,7 @@ export class Easel {
         place(ghost, { ...base, id: 0, rect });
       }, (moved) => {
         ghost.remove();
-        if (!moved || !rect || rect.w < SMALLEST) return;
-        if (kind === 'cover') return void (rect.h >= SMALLEST && put(rect).focus());
-        const drawn = rect;
-        // 글 위에 그었으면 글줄에 맞춘다.
-        void linesOf(sheet).then((lines) => {
-          const rects = snap(drawn, lines);
-          if (this.shown.get(keyOf(sheet, false)) === shown && (rects.length > 1 || rects[0].h >= SMALLEST)) put(...rects).focus();
-        }, console.error);
+        if (moved && rect && rect.w >= SMALLEST && rect.h >= SMALLEST) put(rect).focus();
       });
       return;
     }
@@ -440,6 +496,7 @@ async function sizeOf({ doc, index, turns }: Sheet): Promise<{ width: number; he
 function fit(page: HTMLElement, width: number, height: number): void {
   page.style.aspectRatio = `${width} / ${height}`;
   page.style.setProperty('--pt', `calc(100cqw / ${width})`);
+  page.dataset.points = String(height);
   page.style.setProperty('--tall', String(height / width));
 }
 

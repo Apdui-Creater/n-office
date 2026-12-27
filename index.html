@@ -35,6 +35,7 @@
           <button id="notes-toggle" type="button" data-icon="notes" title="페이지마다 발표노트를 씁니다"><span>노트</span></button>
           <button id="bundle-edit" type="button" data-icon="bundle" title="묶음의 순서와 시작 페이지를 고칩니다" hidden><span>묶음</span></button>
           <button id="turn" type="button" data-icon="turn" popovertarget="turn-menu" aria-expanded="false" title="페이지를 돌려서 보고, 돌린 대로 저장합니다" hidden><span>돌리기</span></button>
+          <button id="pen" type="button" data-icon="write" aria-pressed="false" title="펜으로 긋듯이 글에 형광펜을 칠합니다"><span>형광펜</span></button>
           <button id="copy" type="button" data-icon="copy" title="지금 보는 페이지의 글을 복사합니다"><span id="copy-label">글 복사</span></button>
         </span>
         <span id="photo-box" hidden>
@@ -115,6 +116,7 @@
     </main>
     <aside id="notes" aria-label="발표노트" hidden></aside>
     </div>
+    <div id="pen-bar" role="toolbar" aria-label="형광펜" hidden></div>
     <div id="turn-menu" popover aria-label="돌리기"></div>
     <div id="tool-menu" popover aria-label="이 파일로 할 수 있는 도구"></div>
     <footer id="status" role="status"></footer>

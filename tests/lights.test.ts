@@ -141,3 +141,18 @@ test('흔한 글자를 칠한 긴 페이지에서도 자리를 바로 찾는다'
   assert.equal(replace([light], [{ text, key: '새' }])[0].from, from);
   assert.ok(performance.now() - start < 1000);
 });
+
+test('펜으로 그으면 흔들려도 댄 글줄만 곧게 칠한다', () => {
+  // 두 단으로 된 글. 왼쪽 단의 두 줄 다음에 오른쪽 단의 두 줄이 온다.
+  const page = new PieceText([piece('가나다라마', 0, 0), piece('바사아자차', 0, 20), piece('카타파하거', 100, 0), piece('너더러머버', 100, 20)]);
+  const caret = new Caret({ text: page.text, boxes: (from, to) => page.boxes(from, to) });
+  const [box] = page.boxes(1, 2);
+  const [last] = page.boxes(3, 4);
+  const row = caret.row(box.x + 1, box.y + 1);
+  const ink = (area: { x: number; y: number; w: number; h: number }) => caret.swath(row, area).map(([from, to]) => page.text.slice(from, to));
+  assert.deepEqual(ink({ x: box.x, y: 0, w: last.x + last.w - box.x, h: 25 }), ['나다라']);
+  // 오른쪽 단까지 그으면 두 곳으로 나누고, 그 사이의 아랫줄은 칠하지 않는다.
+  assert.deepEqual(ink({ x: 0, y: 0, w: 300, h: 25 }), ['가나다라마', '카타파하거']);
+  assert.deepEqual(ink({ x: 400, y: 0, w: 10, h: 0 }), []);
+  assert.equal(caret.row(5, 500), 500);
+});

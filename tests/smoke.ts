@@ -615,6 +615,28 @@ async function lightPages(): Promise<void> {
     } else console.log('끌어서 복사: 앞에 있는 창이 아니라 건너뜀', name);
     await evaluate(target, `document.querySelector('.pick-bar [title="형광펜 초록"]').click()`);
     await sleep(500);
+    // 펜을 들고, 칠한 줄을 따라 손을 떨며 그은 뒤 되돌린다.
+    const inked = () => evaluate<number>(target, `[...document.querySelectorAll('.mark')].filter((each) => each.style.background.includes('166, 220, 255')).length`);
+    await evaluate(target, `document.getElementById('pen').click(); document.querySelector('#pen-bar [title="형광펜 파랑"]').click()`);
+    await evaluate(
+      target,
+      `(async () => {
+         const box = document.querySelector('.mark').getBoundingClientRect();
+         const page = document.querySelector('#pages > .page');
+         const wide = box.width > box.height;
+         const send = (kind, along, shake) => page.dispatchEvent(new PointerEvent(kind, { bubbles: true, button: 0, buttons: 1, pointerType: 'mouse', clientX: box.x + (wide ? box.width * along : box.width / 2 + shake), clientY: box.y + (wide ? box.height / 2 + shake : box.height * along) }));
+         send('pointerdown', 0.1, 0);
+         for (let i = 1; i <= 8; i++) { await new Promise((done) => setTimeout(done, 30)); send('pointermove', 0.1 + i / 10, i % 2 ? 12 : -12); }
+         send('pointerup', 0.9, 12);
+       })()`,
+    );
+    const drawn = await until('펜으로 칠하기', async () => (await inked()) || undefined);
+    await shoot(target, `pen-${name.replace('.', '-')}`);
+    await sleep(300);
+    await evaluate(target, `document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))`);
+    await until('칠한 것 되돌리기', async () => (await inked()) === 0 || undefined);
+    await evaluate(target, `document.getElementById('pen').click()`);
+    check(drawn < 4, '펜으로 그은 줄만 칠하고 되돌림', name, drawn);
     await pull(second);
     await press(target, '메모');
     await until('메모 칸', async () => (await evaluate<boolean>(target, `!!document.querySelector('.pick-bar textarea')`)) || undefined);

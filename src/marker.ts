@@ -6,6 +6,7 @@ import type { Box } from './engines/text.ts';
 import { around, byPlace, LIGHTS, painted, placeIn, trimmed, wordAt, type Light, type Span } from './lights.ts';
 import { markOf } from './note-links.ts';
 import type { Notebook } from './notebook.ts';
+import { penCursor } from './pen.ts';
 import type { Mark, PageView } from './viewer.ts';
 
 /** 이만큼 움직이기 전에는 끈 것이 아니라 누른 것이다. */
@@ -37,9 +38,21 @@ export interface Stroke {
 
 type Point = { page: number; at: number };
 
+/** 펜으로 긋는 한 줄. area 는 펜이 지나간 자리이고, 위아래로 흔들린 것은 셈하지 않는다. */
+interface Line {
+  page: number;
+  start: { x: number; y: number };
+  from: { x: number; y: number };
+  area: Box;
+  moving: boolean;
+  spans: [from: number, to: number][];
+}
+
 /** 문서 위에서 글을 끌어 고르고, 복사하고, 형광펜을 칠하고, 메모를 붙인다. */
 export class Marker {
   onChange?: () => void;
+  /** 형광펜을 들거나 놓았다. */
+  onPen?: (color: string | undefined) => void;
   private view: PageView;
   private engine: Engine;
   private content: Content;
@@ -49,6 +62,11 @@ export class Marker {
   /** 고른 글의 양 끝. 뒤쪽이 먼저일 수도 있다. */
   private picked: { from: Point; to: Point } | undefined;
   private drag: { x: number; y: number; from: Promise<Point>; moving: boolean; last: PointerEvent } | undefined;
+  /** 들고 있는 형광펜의 색 */
+  private pen: string | undefined;
+  private line: Line | undefined;
+  /** 펜으로 그은 차례. 되돌릴 때 지울 것과 되살릴 것이다. */
+  private drawn: { shelf: Shelf; added: number[]; covered: Light[] }[] = [];
   private aiming: Promise<void> = Promise.resolve();
   private frame = 0;
   private painting = 0;
@@ -76,7 +94,8 @@ export class Marker {
   async marksOn(page: number): Promise<Mark[]> {
     const lights = this.itemsOn(page);
     const span = this.spanOn(page);
-    if (!lights.length && !span) return [];
+    const line = this.line?.page === page ? this.line : undefined;
+    if (!lights.length && !span && !line) return [];
     const text = await this.content.textOf(page);
     const marks: Mark[] = [];
     for (const { light } of lights) {
@@ -85,6 +104,7 @@ export class Marker {
       const boxes = text.boxes(...place);
       boxes.forEach((box, i) => marks.push({ box, strong: false, color: light.color, noted: !!light.memo && i === boxes.length - 1 }));
     }
+    for (const place of line?.spans ?? []) for (const box of text.boxes(...place)) marks.push({ box, strong: false, color: this.pen });
     if (span) for (const box of text.boxes(span.from, Math.min(span.to, text.text.length))) marks.push({ box, strong: false, picked: true });
     return marks;
   }
@@ -155,7 +175,17 @@ export class Marker {
     return { strokes, lost };
   }
 
+  /** 형광펜을 든다. 색이 없으면 놓는다. */
+  hold(color: string | undefined): void {
+    this.pen = color;
+    this.clear();
+    this.scroller.classList.toggle('pen', !!color);
+    if (color) this.scroller.style.setProperty('--pen', penCursor(color));
+    this.onPen?.(color);
+  }
+
   remove({ light, shelf }: Item): void {
+    this.drawn = [];
     this.close();
     shelf.book.lights = shelf.book.lights.filter((each) => each.id !== light.id);
   }
@@ -169,6 +199,16 @@ export class Marker {
       return true;
     }
     const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
+    if (this.pen && !typing) {
+      if (event.key === 'Escape') {
+        this.hold(undefined);
+        return true;
+      }
+      if (event.ctrlKey && event.key.toLowerCase() === 'z') {
+        this.undo();
+        return true;
+      }
+    }
     if (event.ctrlKey && event.key.toLowerCase() === 'c' && this.picked && !typing) {
       void this.copy();
       return true;
@@ -216,12 +256,81 @@ export class Marker {
     if (event.button !== 0 || event.pointerType === 'touch' || this.bar.contains(target)) return;
     this.clear();
     if (!target.closest('.page')) return;
+    if (this.pen) return this.draw(event, this.pen);
     this.drag = { x: event.clientX, y: event.clientY, from: this.pointAt(event.clientX, event.clientY), moving: false, last: event };
     this.drag.from.catch(console.error);
     window.addEventListener('pointermove', this.follow);
     window.addEventListener('pointerup', this.release);
     window.addEventListener('pointercancel', this.release);
   };
+
+  /** 펜을 댄 자리부터 움직인 만큼, 댄 글줄을 따라 곧게 칠한다. */
+  private draw(event: PointerEvent, color: string): void {
+    const { page, x, y } = this.view.spotAt(event.clientX, event.clientY);
+    const line: Line = (this.line = { page, start: { x: event.clientX, y: event.clientY }, from: { x, y }, area: { x, y, w: 0, h: 0 }, moving: false, spans: [] });
+    const caret = this.caretOf(page);
+    let reached: Promise<void> = Promise.resolve();
+    const move = (next: PointerEvent) => {
+      if (this.line !== line) return;
+      line.moving ||= Math.hypot(next.clientX - line.start.x, next.clientY - line.start.y) >= SLACK;
+      if (!line.moving) return;
+      const spot = this.view.spotOn(page, next.clientX, next.clientY);
+      const [left, top] = [Math.min(line.area.x, spot.x), Math.min(line.area.y, spot.y)];
+      line.area = { x: left, y: top, w: Math.max(line.area.x + line.area.w, spot.x) - left, h: Math.max(line.area.y + line.area.h, spot.y) - top };
+      reached = caret.then((known) => {
+        if (this.line !== line) return;
+        line.spans = known.swath(known.row(x, y), line.area);
+        this.paint();
+      });
+      reached.catch(console.error);
+    };
+    const end = (last: PointerEvent) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      if (last.type === 'pointerup') move(last);
+      void reached.then(async () => {
+        if (this.line !== line) return;
+        if (last.type === 'pointerup' && !line.moving) await this.tap(last.clientX, last.clientY);
+        else if (last.type === 'pointerup') await this.ink(line, color);
+        if (this.line === line) this.line = undefined;
+        this.paint();
+      }).catch(console.error);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+  }
+
+  private async ink({ page, from, spans }: Line, color: string): Promise<void> {
+    const { text } = await this.content.textOf(page);
+    // 같은 색으로 이어 그으면 하나로 잇는다. 따로 두면 겹친 곳이 짙어진다.
+    const same = this.itemsOn(page).flatMap(({ light }) => (light.color === color && !light.memo ? [placeIn(text, light) ?? []] : []));
+    const kept = spans.flatMap(([from, to]) => {
+      for (const [start, end] of same) if (start! < to && end! > from) [from, to] = [Math.min(from, start!), Math.max(to, end!)];
+      const span = trimmed({ page, from, to }, text);
+      return span ? [{ ...span, text: text.slice(span.from, span.to) }] : [];
+    });
+    const trouble = kept.length ? this.trouble(kept) : text.trim() ? '글 위를 따라 그어 주세요.' : '글자가 없는 페이지입니다. PDF라면 [도구]의 [표시]에서 칠할 수 있습니다.';
+    if (trouble) {
+      this.place(page, { ...from, w: 0, h: 0 }, element('span', { role: 'status' }, trouble));
+      return;
+    }
+    const shelf = this.shelfAt(page);
+    const before = shelf.book.lights;
+    const added = await this.add(kept, color);
+    const now = shelf.book.lights;
+    this.drawn.push({ shelf, added: added.map(({ light }) => light.id), covered: before.filter((light) => !now.some(({ id }) => id === light.id)) });
+  }
+
+  /** 펜으로 마지막에 그은 것을 되돌린다. */
+  private undo(): void {
+    const last = this.drawn.pop();
+    if (!last || last.shelf.book.locked) return;
+    const { book } = last.shelf;
+    this.clear();
+    book.lights = [...book.lights.filter(({ id }) => !last.added.includes(id)), ...last.covered];
+  }
 
   private follow = (event: PointerEvent) => {
     const { drag } = this;
@@ -287,6 +396,7 @@ export class Marker {
       if (!caret.over(x, y)) return;
       const [from, to] = wordAt(caret.text, caret.letter(x, y)!);
       this.picked = { from: { page, at: from }, to: { page, at: to } };
+      if (this.pen) return this.light(this.pen, false);
       this.paint();
       await this.offer();
     })().catch(console.error);
@@ -319,7 +429,7 @@ export class Marker {
     void (async () => {
       const over = (await this.caretOf(page)).over(x, y);
       const memo = over ? (await this.itemAt(page, x, y))?.item.light.memo ?? '' : '';
-      host.style.cursor = over ? 'text' : '';
+      host.style.cursor = over && !this.pen ? 'text' : '';
       if (host.title !== memo) host.title = memo;
     })().catch(console.error);
   };
@@ -382,12 +492,24 @@ export class Marker {
 
   private async light(color: string, memo: boolean): Promise<void> {
     const spans = await this.spans();
-    const shelves = new Set(spans.map(({ page }) => this.shelfAt(page)));
-    for (const { book } of shelves) {
-      if (book.locked) return this.say('이 문서가 다른 탭이나 창에도 열려 있어 표시할 수 없습니다. 그곳을 닫고 다시 열어 주세요.');
-      if (!book.ready) return this.say('기록을 불러오는 중입니다. 잠시 뒤에 다시 해 주세요.');
+    const trouble = this.trouble(spans);
+    if (trouble) return this.say(trouble);
+    const [first] = await this.add(spans, color);
+    this.clear();
+    if (memo && first) await this.show(first);
+  }
+
+  /** 칠할 수 없는 까닭 */
+  private trouble(spans: Span[]): string | undefined {
+    for (const { book } of new Set(spans.map(({ page }) => this.shelfAt(page)))) {
+      if (book.locked) return '이 문서가 다른 탭이나 창에도 열려 있어 표시할 수 없습니다. 그곳을 닫고 다시 열어 주세요.';
+      if (!book.ready) return '기록을 불러오는 중입니다. 잠시 뒤에 다시 해 주세요.';
     }
-    let first: Item | undefined;
+    return undefined;
+  }
+
+  private async add(spans: (Span & { text: string })[], color: string): Promise<Item[]> {
+    const added: Item[] = [];
     for (const { page, from, to, text } of spans) {
       const shelf = this.shelfAt(page);
       const { book } = shelf;
@@ -396,10 +518,9 @@ export class Marker {
       const kept = book.secret ? { quote: '', before: '', after: '' } : { quote: text, ...around(whole, from, to) };
       const light: Light = { id, page: page - shelf.first, from, to, ...kept, key: markOf(whole).key, color, memo: '' };
       book.lights = painted(book.lights, light);
-      first ??= { light, shelf };
+      added.push({ light, shelf });
     }
-    this.clear();
-    if (memo && first) await this.show(first);
+    return added;
   }
 
   /** 칠한 곳의 메모와 색을 고친다. */
@@ -454,7 +575,7 @@ export class Marker {
   }
 }
 
-function swatches(now: string, choose: (color: string) => void): HTMLElement {
+export function swatches(now: string, choose: (color: string) => void): HTMLElement {
   const made = element('div', { className: 'swatches', role: 'group', ariaLabel: '형광펜 색' });
   for (const [name, color] of LIGHTS) {
     const swatch = button('', () => choose(color), { ariaLabel: `형광펜 ${name}`, title: `형광펜 ${name}`, ariaPressed: String(color === now) });

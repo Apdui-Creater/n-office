@@ -166,6 +166,12 @@ export class PageView {
     return { page: low, x: (clientX - left) / this.scale, y: (clientY - top) / this.scale };
   }
 
+  /** 정해 둔 페이지를 기준으로 본 자리. 페이지 밖일 수도 있다. */
+  spotOn(page: number, clientX: number, clientY: number): { x: number; y: number } {
+    const { left, top } = this.hosts[page].getBoundingClientRect();
+    return { x: (clientX - left) / this.scale, y: (clientY - top) / this.scale };
+  }
+
   /** 페이지 안의 자리가 놓인, 스크롤하는 판에서의 자리(px) */
   boardAt(page: number, { x, y, w, h }: Box): Box {
     const { offsetLeft, offsetTop } = this.hosts[page];
