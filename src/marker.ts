@@ -270,7 +270,12 @@ export class Marker {
   private caretOf(page: number): Promise<Caret> {
     let known = this.carets.get(page);
     if (!known) {
-      known = this.textOf(page).then((text) => new Caret(text));
+      known = this.content.textOf(page).then((text) => new Caret(text), (error) => {
+        // 읽지 못한 것은 기억하지 않고 다음에 다시 읽는다.
+        console.error(error);
+        this.carets.delete(page);
+        return new Caret({ text: '', boxes: () => [] });
+      });
       this.carets.set(page, known);
       if (this.carets.size > KEPT) this.carets.delete(this.carets.keys().next().value!);
     }

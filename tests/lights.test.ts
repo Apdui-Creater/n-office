@@ -162,6 +162,9 @@ test('글이 없는 곳에 그은 띠는 이어 그으면 하나가 되고, 글�
   assert.deepEqual(joined({ x: 180, y: 54, w: 100, h: 14 }, [band]), { x: 100, y: 50, w: 180, h: 14 });
   // 다른 줄이거나 떨어져 있으면 그대로다.
   for (const other of [{ x: 100, y: 70, w: 100, h: 14 }, { x: 300, y: 50, w: 100, h: 14 }]) assert.deepEqual(joined(other, [band]), other);
+  // 돌린 문서에서 세로로 선 띠를 가로질러도 잇지 않는다.
+  const across = { x: 80, y: 120, w: 100, h: 14 };
+  assert.deepEqual(joined(across, [{ x: 100, y: 50, w: 14, h: 200 }]), across);
   assert.equal(hides({ x: 90, y: 53, w: 200, h: 14 }, band), true);
   assert.equal(hides({ x: 150, y: 50, w: 200, h: 14 }, band), false);
   const scanned = light({ id: 1, from: 0, to: 0, quote: '', area: { x: 0.1, y: 0.1, w: 0.5, h: 0.02 } });

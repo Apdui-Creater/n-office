@@ -103,8 +103,8 @@ export function painted(lights: readonly Light[], added: Light): Light[] {
 
 export const byPlace = (a: Light, b: Light): number => (a.page ?? Infinity) - (b.page ?? Infinity) || a.from - b.from || (a.area?.y ?? 0) - (b.area?.y ?? 0);
 
-/** 같은 줄에 그은 띠인가. 손으로 다시 그으면 높이가 조금 어긋난다. */
-const level = (a: Box, b: Box): boolean => Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > Math.min(a.h, b.h) / 2;
+/** 같은 줄에 그은 띠인가. 손으로 다시 그으면 높이가 조금 어긋난다. 돌린 문서에서 세로로 선 띠는 같은 줄이 아니다. */
+const level = (a: Box, b: Box): boolean => Math.max(a.h, b.h) < 2 * Math.min(a.h, b.h) && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > Math.min(a.h, b.h) / 2;
 
 /** 이어 그은 띠를 먼저 그은 띠의 높이에 맞춰 하나로 잇는다. */
 export function joined(band: Box, others: readonly Box[]): Box {
