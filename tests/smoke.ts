@@ -562,6 +562,64 @@ async function turnPages(): Promise<void> {
   }
 }
 
+/** 글자가 없는 그림 PDF 에도 펜으로 그은 대로 칠해지고, 닫았다 열어도 남고, PDF 로 저장되는지 본다. */
+async function lightScan(): Promise<void> {
+  const folder = mkdtempSync(join(tmpdir(), 'light-scan-'));
+  const own = '그림 문서.pdf';
+  const file = join(folder, own);
+  cpSync('tests/fixtures/scan.pdf', file);
+  const original = readFileSync(file);
+  const open = async () => {
+    run([file]);
+    const target = await windowOf(own);
+    await until(`${own} 열기`, async () => (await evaluate<string>(target, 'document.body.dataset.state')) === 'complete' || undefined);
+    return target;
+  };
+  let target = await open();
+  const inked = () =>
+    evaluate<[number, number, number][]>(
+      target,
+      `(() => { const page = document.querySelector('#pages > .page').getBoundingClientRect();
+         return [...document.querySelectorAll('.mark')].filter((each) => each.style.background.includes('166, 220, 255')).map((each) => { const box = each.getBoundingClientRect(); return [(box.x - page.x) / page.width, (box.y + box.height / 2 - page.y) / page.height, box.width / page.width]; }); })()`,
+    );
+  await evaluate(target, `document.getElementById('pen').click(); document.querySelector('#pen-bar [title="형광펜 파랑"]').click()`);
+  for (const y of [0.2, 0.3]) {
+    await evaluate(
+      target,
+      `(async () => {
+         const page = document.querySelector('#pages > .page');
+         const box = page.getBoundingClientRect();
+         const send = (kind, along, shake) => page.dispatchEvent(new PointerEvent(kind, { bubbles: true, button: 0, buttons: 1, pointerType: 'mouse', clientX: box.x + box.width * along, clientY: box.y + box.height * ${y} + shake }));
+         send('pointerdown', 0.2, 0);
+         for (let i = 1; i <= 6; i++) { await new Promise((done) => setTimeout(done, 30)); send('pointermove', 0.2 + i / 10, i % 2 ? 12 : -12); }
+         send('pointerup', 0.8, 12);
+       })()`,
+    );
+    await sleep(500);
+  }
+  const straight = (marks: [number, number, number][]) => marks.every(([x, , w]) => Math.abs(x - 0.2) < 0.01 && Math.abs(w - 0.6) < 0.01);
+  const drawn = await inked();
+  await shoot(target, 'pen-scan');
+  check(drawn.length === 2 && straight(drawn) && Math.abs(drawn[0][1] - 0.2) < 0.01, '그림 PDF 에 펜으로 그은 대로 곧게 칠함', drawn);
+  await evaluate(target, `document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))`);
+  await until('칠한 것 되돌리기', async () => (await inked()).length === 1 || undefined);
+  await sleep(1500);
+  await closeTab(own);
+  await until(`${own} 닫기`, async () => (await targets()).every(({ title }) => !title.startsWith(own)) || undefined);
+  target = await open();
+  const kept = await until('남은 표시', async () => ((await inked()).length === 1 && (await inked())) || undefined);
+  check(straight(kept), '닫았다 열어도 그림 PDF 의 형광펜이 남음', kept);
+  await evaluate(target, `document.getElementById('side').hidden && document.getElementById('side-toggle').click(); [...document.querySelectorAll('.side-tabs button')].find((each) => each.textContent === '표시').click()`);
+  await until('저장 단추', async () => (await evaluate<boolean>(target, `!!document.querySelector('.light-save button')`)) || undefined);
+  await press(target, '표시를 넣어 PDF로 저장');
+  await until(`${own} 저장`, async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-result').textContent`)).includes('저장했습니다') || undefined, 90_000);
+  const made = readdirSync(folder).find((each) => each !== own)!;
+  const doc = await getDocument({ data: new Uint8Array(readFileSync(join(folder, made))) }).promise;
+  const notes = (await (await doc.getPage(1)).getAnnotations()).filter(({ subtype }) => subtype === 'Highlight');
+  check(notes.length === 1 && readFileSync(file).equals(original), '그림 PDF 의 형광펜을 새 PDF 에 저장하고 원본은 그대로', notes.length);
+  await doc.loadingTask.destroy();
+}
+
 /** 글을 끌어 고르고, 복사하고, 형광펜과 메모를 남기고, 닫았다 열어도 그대로인지 본 뒤 PDF 로 저장한다. */
 async function lightPages(): Promise<void> {
   const folder = mkdtempSync(join(tmpdir(), 'light-'));
@@ -1379,6 +1437,7 @@ try {
   await deckTools();
   await turnPages();
   await lightPages();
+  await lightScan();
   await bundle(empty, bundled);
   await versus(empty, bundled);
   // 덮어 설치와 제거 시험에 쓸 노트를 남긴다.

@@ -700,7 +700,7 @@ function offerPen(marker: Marker): void {
     ink = color;
     bar.replaceChildren(
       swatches(color, (next) => marker.hold(next)),
-      element('span', { className: 'hint' }, '글 위를 그으면 칠해집니다'),
+      element('span', { className: 'hint' }, '그은 자리가 칠해집니다'),
       button('펜 놓기', () => marker.hold(undefined), { title: 'Esc' }),
     );
     placeBelow(opener, bar, bar.offsetWidth);

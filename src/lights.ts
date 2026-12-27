@@ -1,3 +1,4 @@
+import type { Box } from './engines/text.ts';
 import { cut, letters } from './letters.ts';
 
 /** 글에 칠한 형광펜 하나. 원본 파일에는 쓰지 않고 발표노트와 함께 저장한다. */
@@ -17,6 +18,8 @@ export interface Light {
   key: string;
   color: string;
   memo: string;
+  /** 글이 없는 곳에 그은 자리. 돌리지 않은 페이지에 대한 비율이다. 있으면 from·to·quote 는 쓰지 않는다. */
+  area?: Box;
 }
 
 /** 페이지 하나 안에서 고른 글 */
@@ -70,7 +73,9 @@ function likeness(text: string, at: number, { quote, before, after }: Light): nu
 /** 바뀐 문서에서 자리를 다시 찾는다. 글이 그대로인 페이지로 옮기고, 없으면 앞뒤 글까지 맞는 한 곳으로 옮긴다. 확실하지 않으면 자리를 비운다. steady 는 페이지 수가 그대로라는 뜻이고, 그때는 글이 똑같은 페이지가 여럿이어도 원래 번호에 둔다. */
 export function replace(lights: readonly Light[], pages: readonly { text: string; key: string }[], steady = false): Light[] {
   return lights.map((light) => {
-    const { quote, key, before, after } = light;
+    const { quote, key, before, after, area } = light;
+    // 스캔한 페이지에는 견줄 글이 없다. 페이지 수가 그대로이고 여전히 글이 없으면 같은 페이지로 본다.
+    if (area && !key) return steady && light.page !== null && pages[light.page]?.key === '' ? light : { ...light, page: null };
     const same = key ? pages.flatMap((page, i) => (page.key === key ? [i] : [])) : [];
     if (steady && light.page !== null && same.includes(light.page)) return light;
     if (same.length === 1 && placeIn(pages[same[0]].text, light)) return { ...light, page: same[0] };
@@ -92,8 +97,22 @@ export function replace(lights: readonly Light[], pages: readonly { text: string
 
 /** 새로 칠한 자리. 색만 바꿔 다시 칠한 곳은 새 색이 이기고, 메모가 있는 것은 지우지 않는다. */
 export function painted(lights: readonly Light[], added: Light): Light[] {
-  const covered = (light: Light) => light.page === added.page && !light.memo && light.from >= added.from && light.to <= added.to;
+  const covered = (light: Light) => light.page === added.page && !light.memo && !light.area && light.from >= added.from && light.to <= added.to;
   return [...lights.filter((light) => !covered(light)), added];
 }
 
-export const byPlace = (a: Light, b: Light): number => (a.page ?? Infinity) - (b.page ?? Infinity) || a.from - b.from;
+export const byPlace = (a: Light, b: Light): number => (a.page ?? Infinity) - (b.page ?? Infinity) || a.from - b.from || (a.area?.y ?? 0) - (b.area?.y ?? 0);
+
+/** 같은 줄에 그은 띠인가. 손으로 다시 그으면 높이가 조금 어긋난다. */
+const level = (a: Box, b: Box): boolean => Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > Math.min(a.h, b.h) / 2;
+
+/** 이어 그은 띠를 먼저 그은 띠의 높이에 맞춰 하나로 잇는다. */
+export function joined(band: Box, others: readonly Box[]): Box {
+  const touching = others.filter((other) => level(band, other) && other.x < band.x + band.w && other.x + other.w > band.x);
+  if (!touching.length) return band;
+  const x = Math.min(band.x, ...touching.map((each) => each.x));
+  return { ...touching[0], x, w: Math.max(band.x + band.w, ...touching.map((each) => each.x + each.w)) - x };
+}
+
+/** 새로 그은 띠가 덮은 띠인가 */
+export const hides = (band: Box, under: Box): boolean => level(band, under) && under.x >= band.x - 0.01 && under.x + under.w <= band.x + band.w + 0.01;

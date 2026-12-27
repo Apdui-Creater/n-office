@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Caret } from '../src/caret.ts';
 import { PieceText, type Box } from '../src/engines/text.ts';
-import { around, painted, placeIn, replace, trimmed, wordAt, type Light } from '../src/lights.ts';
+import { around, hides, joined, painted, placeIn, replace, trimmed, wordAt, type Light } from '../src/lights.ts';
 import { cut } from '../src/letters.ts';
 import { markOf } from '../src/note-links.ts';
 import { turnBox } from '../src/turned.ts';
@@ -155,4 +155,23 @@ test('펜으로 그으면 흔들려도 댄 글줄만 곧게 칠한다', () => {
   assert.deepEqual(ink({ x: 0, y: 0, w: 300, h: 25 }), ['가나다라마', '카타파하거']);
   assert.deepEqual(ink({ x: 400, y: 0, w: 10, h: 0 }), []);
   assert.equal(caret.row(5, 500), 500);
+});
+
+test('글이 없는 곳에 그은 띠는 이어 그으면 하나가 되고, 글에 칠한 것과 섞이지 않는다', () => {
+  const band: Box = { x: 100, y: 50, w: 100, h: 14 };
+  assert.deepEqual(joined({ x: 180, y: 54, w: 100, h: 14 }, [band]), { x: 100, y: 50, w: 180, h: 14 });
+  // 다른 줄이거나 떨어져 있으면 그대로다.
+  for (const other of [{ x: 100, y: 70, w: 100, h: 14 }, { x: 300, y: 50, w: 100, h: 14 }]) assert.deepEqual(joined(other, [band]), other);
+  assert.equal(hides({ x: 90, y: 53, w: 200, h: 14 }, band), true);
+  assert.equal(hides({ x: 150, y: 50, w: 200, h: 14 }, band), false);
+  const scanned = light({ id: 1, from: 0, to: 0, quote: '', area: { x: 0.1, y: 0.1, w: 0.5, h: 0.02 } });
+  assert.deepEqual(painted([scanned], light({ id: 2, from: 0, to: 9 })).map(({ id }) => id), [1, 2]);
+});
+
+test('스캔한 문서가 바뀌면 페이지 수가 그대로일 때만 그은 자리를 지킨다', () => {
+  const scanned = light({ page: 1, from: 0, to: 0, quote: '', area: { x: 0.1, y: 0.1, w: 0.5, h: 0.02 } });
+  const blank = { text: '', key: '' };
+  assert.equal(replace([scanned], [blank, blank], true)[0].page, 1);
+  assert.equal(replace([scanned], [blank, blank, blank])[0].page, null);
+  assert.equal(replace([scanned], [blank, { text: '글', key: 'k' }], true)[0].page, null);
 });

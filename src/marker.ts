@@ -1,12 +1,13 @@
 import { Caret } from './caret.ts';
 import type { Content } from './content.ts';
 import { button, element } from './dom.ts';
-import type { Engine } from './engines/types.ts';
+import type { Engine, PageText } from './engines/types.ts';
 import type { Box } from './engines/text.ts';
-import { around, byPlace, LIGHTS, painted, placeIn, trimmed, wordAt, type Light, type Span } from './lights.ts';
+import { around, byPlace, hides, joined, LIGHTS, painted, placeIn, trimmed, wordAt, type Light, type Span } from './lights.ts';
 import { markOf } from './note-links.ts';
 import type { Notebook } from './notebook.ts';
-import { penCursor } from './pen.ts';
+import { penCursor, penWidth } from './pen.ts';
+import { turnBox } from './turned.ts';
 import type { Mark, PageView } from './viewer.ts';
 
 /** 이만큼 움직이기 전에는 끈 것이 아니라 누른 것이다. */
@@ -46,6 +47,8 @@ interface Line {
   area: Box;
   moving: boolean;
   spans: [from: number, to: number][];
+  /** 지나간 자리에 글이 없을 때 칠할 띠 */
+  band?: Box;
 }
 
 /** 문서 위에서 글을 끌어 고르고, 복사하고, 형광펜을 칠하고, 메모를 붙인다. */
@@ -95,13 +98,11 @@ export class Marker {
     const lights = this.itemsOn(page);
     const span = this.spanOn(page);
     const line = this.line?.page === page ? this.line : undefined;
-    if (!lights.length && !span && !line) return [];
-    const text = await this.content.textOf(page);
-    const marks: Mark[] = [];
+    const marks: Mark[] = line?.band ? [{ box: line.band, strong: false, color: this.pen }] : [];
+    if (!lights.length && !span && !line?.spans.length) return marks;
+    const text = await this.textOf(page);
     for (const { light } of lights) {
-      const place = placeIn(text.text, light);
-      if (!place) continue;
-      const boxes = text.boxes(...place);
+      const boxes = this.boxesOf(light, page, text);
       boxes.forEach((box, i) => marks.push({ box, strong: false, color: light.color, noted: !!light.memo && i === boxes.length - 1 }));
     }
     for (const place of line?.spans ?? []) for (const box of text.boxes(...place)) marks.push({ box, strong: false, color: this.pen });
@@ -120,6 +121,7 @@ export class Marker {
 
   async quoteOf(item: Item): Promise<string> {
     const page = this.pageOf(item);
+    if (item.light.area) return '글자가 없는 곳에 칠한 표시';
     if (page === undefined || page >= this.engine.pages.length) return item.light.quote;
     const { text } = await this.content.textOf(page);
     const place = placeIn(text, item.light);
@@ -143,9 +145,7 @@ export class Marker {
   async show(item: Item): Promise<void> {
     const page = this.pageOf(item);
     if (page === undefined || page >= this.engine.pages.length) return;
-    const text = await this.content.textOf(page);
-    const place = placeIn(text.text, item.light);
-    const boxes = place ? text.boxes(...place) : [];
+    const boxes = this.boxesOf(item.light, page, await this.textOf(page));
     this.view.goTo(page);
     if (!boxes.length) return;
     this.view.reveal(page, boxes[0]);
@@ -162,15 +162,14 @@ export class Marker {
         lost++;
         continue;
       }
-      const text = await this.content.textOf(page);
-      const place = placeIn(text.text, item.light);
-      if (!place) {
+      const boxes = this.boxesOf(item.light, page, await this.textOf(page));
+      if (!boxes.length) {
         lost++;
         continue;
       }
       const { width, height } = this.engine.pages[page];
       const { color, memo } = item.light;
-      text.boxes(...place).forEach(({ x, y, w, h }, i) => strokes.push({ page, rect: { x: x / width, y: y / height, w: w / width, h: h / height }, color, memo: i ? '' : memo }));
+      boxes.forEach(({ x, y, w, h }, i) => strokes.push({ page, rect: { x: x / width, y: y / height, w: w / width, h: h / height }, color, memo: i ? '' : memo }));
     }
     return { strokes, lost };
   }
@@ -239,11 +238,39 @@ export class Marker {
     return shelf.book.lights.find(({ id }) => id === light.id);
   }
 
+  /** 글을 읽지 못한 페이지도 글자가 없는 페이지처럼 칠할 수 있다. */
+  private textOf(page: number): Promise<PageText> {
+    return this.content.textOf(page).catch((error) => (console.error(error), { text: '', boxes: () => [] }));
+  }
+
+  /** 칠한 자리. 문서가 바뀌어 맞지 않으면 없다. */
+  private boxesOf(light: Light, page: number, text: PageText): Box[] {
+    if (light.area) return [this.shown(light.area, page)];
+    const place = placeIn(text.text, light);
+    return place ? text.boxes(...place) : [];
+  }
+
+  /** 돌리지 않은 페이지에 대한 비율로 적은 자리가 지금 놓인 곳(px) */
+  private shown({ x, y, w, h }: Box, page: number): Box {
+    const turns = this.engine.turnsOf?.(page) ?? 0;
+    const now = this.engine.pages[page];
+    const [width, height] = turns % 2 ? [now.height, now.width] : [now.width, now.height];
+    return turnBox({ x: x * width, y: y * height, w: w * width, h: h * height }, { width, height }, turns);
+  }
+
+  /** 보이는 자리(px)를, 돌리지 않은 페이지에 대한 비율로 */
+  private stored(box: Box, page: number): Box {
+    const turns = this.engine.turnsOf?.(page) ?? 0;
+    const now = this.engine.pages[page];
+    const [width, height] = turns % 2 ? [now.height, now.width] : [now.width, now.height];
+    const { x, y, w, h } = turnBox(box, now, (4 - turns) % 4);
+    return { x: x / width, y: y / height, w: w / width, h: h / height };
+  }
+
   private caretOf(page: number): Promise<Caret> {
     let known = this.carets.get(page);
     if (!known) {
-      known = this.content.textOf(page).then((text) => new Caret(text));
-      known.catch(() => this.carets.delete(page));
+      known = this.textOf(page).then((text) => new Caret(text));
       this.carets.set(page, known);
       if (this.carets.size > KEPT) this.carets.delete(this.carets.keys().next().value!);
     }
@@ -268,11 +295,20 @@ export class Marker {
     window.addEventListener('pointercancel', this.release);
   };
 
-  /** 펜을 댄 자리부터 움직인 만큼, 댄 글줄을 따라 곧게 칠한다. */
+  /** 펜을 댄 자리부터 움직인 만큼, 댄 글줄을 따라 곧게 칠한다. 글이 없으면 댄 높이에서 가로로 곧게 칠한다. */
   private draw(event: PointerEvent, color: string): void {
     const { page, x, y } = this.view.spotAt(event.clientX, event.clientY);
     const line: Line = (this.line = { page, start: { x: event.clientX, y: event.clientY }, from: { x, y }, area: { x, y, w: 0, h: 0 }, moving: false, spans: [] });
+    const { width, height } = this.engine.pages[page];
+    const thick = penWidth(width, height);
     const caret = this.caretOf(page);
+    let known: Caret | undefined;
+    const lay = () => {
+      line.spans = known?.swath(known.row(x, y), line.area) ?? [];
+      const [left, right] = [Math.max(0, line.area.x), Math.min(width, line.area.x + line.area.w)];
+      line.band = line.spans.length || right <= left ? undefined : { x: left, y: Math.max(0, Math.min(height - thick, y - thick / 2)), w: right - left, h: thick };
+      this.paint();
+    };
     let reached: Promise<void> = Promise.resolve();
     const move = (next: PointerEvent) => {
       if (this.line !== line) return;
@@ -281,10 +317,12 @@ export class Marker {
       const spot = this.view.spotOn(page, next.clientX, next.clientY);
       const [left, top] = [Math.min(line.area.x, spot.x), Math.min(line.area.y, spot.y)];
       line.area = { x: left, y: top, w: Math.max(line.area.x + line.area.w, spot.x) - left, h: Math.max(line.area.y + line.area.h, spot.y) - top };
-      reached = caret.then((known) => {
+      // 글을 읽는 동안에도 긋는 것은 바로 보여 준다.
+      if (!known) lay();
+      reached = caret.then((read) => {
         if (this.line !== line) return;
-        line.spans = known.swath(known.row(x, y), line.area);
-        this.paint();
+        known = read;
+        lay();
       });
       reached.catch(console.error);
     };
@@ -306,25 +344,44 @@ export class Marker {
     window.addEventListener('pointercancel', end);
   }
 
-  private async ink({ page, from, spans }: Pick<Line, 'page' | 'from' | 'spans'>, color: string): Promise<void> {
-    const { text } = await this.content.textOf(page);
-    // 같은 색으로 이어 그으면 하나로 잇는다. 따로 두면 겹친 곳이 짙어진다.
-    const same = this.itemsOn(page).flatMap(({ light }) => (light.color === color && !light.memo ? [placeIn(text, light) ?? []] : []));
-    const kept = spans.flatMap(([from, to]) => {
-      for (const [start, end] of same) if (start! < to && end! > from) [from, to] = [Math.min(from, start!), Math.max(to, end!)];
-      const span = trimmed({ page, from, to }, text);
-      return span ? [{ ...span, text: text.slice(span.from, span.to) }] : [];
-    });
-    const trouble = kept.length ? this.trouble(kept) : text.trim() ? '글 위를 따라 그어 주세요.' : '글자가 없는 페이지입니다. PDF라면 [도구]의 [표시]에서 칠할 수 있습니다.';
+  private async ink({ page, from, spans, band }: Pick<Line, 'page' | 'from' | 'spans' | 'band'>, color: string): Promise<void> {
+    const trouble = this.trouble([{ page, from: 0, to: 0 }]);
     if (trouble) {
       this.place(page, { ...from, w: 0, h: 0 }, element('span', { role: 'status' }, trouble));
       return;
     }
     const shelf = this.shelfAt(page);
     const before = shelf.book.lights;
-    const added = await this.add(kept, color);
+    const added = band ? await this.addBand(page, band, color) : await this.addText(page, spans, color);
+    if (!added.length) return;
     const now = shelf.book.lights;
-    this.drawn.push({ shelf, added: added.map(({ light }) => light.id), covered: before.filter((light) => !now.some(({ id }) => id === light.id)) });
+    this.drawn.push({ shelf, added, covered: before.filter((light) => !now.some(({ id }) => id === light.id)) });
+  }
+
+  private async addText(page: number, spans: Line['spans'], color: string): Promise<number[]> {
+    const { text } = await this.content.textOf(page);
+    // 같은 색으로 이어 그으면 하나로 잇는다. 따로 두면 겹친 곳이 짙어진다.
+    const same = this.itemsOn(page).flatMap(({ light }) => (light.color === color && !light.memo && !light.area ? [placeIn(text, light) ?? []] : []));
+    const kept = spans.flatMap(([from, to]) => {
+      for (const [start, end] of same) if (start! < to && end! > from) [from, to] = [Math.min(from, start!), Math.max(to, end!)];
+      const span = trimmed({ page, from, to }, text);
+      return span ? [{ ...span, text: text.slice(span.from, span.to) }] : [];
+    });
+    return (await this.add(kept, color)).map(({ light }) => light.id);
+  }
+
+  /** 글이 없는 곳에 그은 띠를 남긴다. */
+  private async addBand(page: number, band: Box, color: string): Promise<number[]> {
+    // 가로로 거의 움직이지 않은 것은 그은 것이 아니다.
+    if (band.w < band.h / 2) return [];
+    const { key } = markOf((await this.textOf(page)).text);
+    const { book, first } = this.shelfAt(page);
+    const bands = this.itemsOn(page).flatMap(({ light }) => (light.area && !light.memo ? [{ light, box: this.shown(light.area, page) }] : []));
+    const whole = joined(band, bands.filter(({ light }) => light.color === color).map(({ box }) => box));
+    const under = new Set(bands.filter(({ box }) => hides(whole, box)).map(({ light }) => light.id));
+    const id = nextId(book);
+    book.lights = [...book.lights.filter((light) => !under.has(light.id)), { id, page: page - first, from: 0, to: 0, quote: '', before: '', after: '', key, color, memo: '', area: this.stored(whole, page) }];
+    return [id];
   }
 
   /** 펜으로 마지막에 그은 것을 되돌린다. 그 뒤에 메모를 적은 것은 남긴다. */
@@ -419,11 +476,10 @@ export class Marker {
   private async itemAt(page: number, x: number, y: number): Promise<{ item: Item; last: Box } | undefined> {
     const items = this.itemsOn(page);
     if (!items.length) return undefined;
-    const text = await this.content.textOf(page);
+    const text = await this.textOf(page);
     // 겹쳤으면 나중에 칠한 것
     for (const item of items.reverse()) {
-      const place = placeIn(text.text, item.light);
-      const boxes = place ? text.boxes(...place) : [];
+      const boxes = this.boxesOf(item.light, page, text);
       if (boxes.some((box) => x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h)) return { item, last: boxes[boxes.length - 1] };
     }
     return undefined;
@@ -435,7 +491,7 @@ export class Marker {
     const host = this.view.hostOf(page);
     void (async () => {
       const over = (await this.caretOf(page)).over(x, y);
-      const memo = over ? (await this.itemAt(page, x, y))?.item.light.memo ?? '' : '';
+      const memo = (await this.itemAt(page, x, y))?.item.light.memo ?? '';
       host.style.cursor = over && !this.pen ? 'text' : '';
       if (host.title !== memo) host.title = memo;
     })().catch(console.error);
@@ -520,7 +576,7 @@ export class Marker {
     for (const { page, from, to, text } of spans) {
       const shelf = this.shelfAt(page);
       const { book } = shelf;
-      const id = Math.max(0, ...book.lights.map((light) => light.id)) + 1;
+      const id = nextId(book);
       const whole = (await this.content.textOf(page)).text;
       const kept = book.secret ? { quote: '', before: '', after: '' } : { quote: text, ...around(whole, from, to) };
       const light: Light = { id, page: page - shelf.first, from, to, ...kept, key: markOf(whole).key, color, memo: '' };
@@ -581,6 +637,8 @@ export class Marker {
     this.anchor = this.open = undefined;
   }
 }
+
+const nextId = (book: Notebook): number => Math.max(0, ...book.lights.map(({ id }) => id)) + 1;
 
 export function swatches(now: string, choose: (color: string) => void): HTMLElement {
   const made = element('div', { className: 'swatches', role: 'group', ariaLabel: '형광펜 색' });

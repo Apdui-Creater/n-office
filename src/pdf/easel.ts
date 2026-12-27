@@ -4,7 +4,7 @@ import { between } from '../images/areas.ts';
 import type { Rect } from '../images/edit.ts';
 import type { Answers } from './answers.ts';
 import { LINE, MEMO, type Mark, type MarkKind } from './marks.ts';
-import { penCursor } from '../pen.ts';
+import { penCursor, penWidth } from '../pen.ts';
 import { fieldsOf, lineAt, linesOf, snap, type Field } from './sheet.ts';
 import { drawSheet, Thumbs } from './thumbs.ts';
 
@@ -37,8 +37,6 @@ type Point = { x: number; y: number };
 const SMALLEST = 0.004;
 /** 누르고 이보다 많이 움직여야 끈 것으로 친다. px */
 const SLACK = 4;
-/** 글이 없는 곳에 긋는 형광펜의 굵기. pt */
-const THICK = 14;
 const inside = (value: number, room = 1) => Math.min(Math.max(0, room), Math.max(0, value));
 
 /** 페이지를 크게 늘어놓고 그 위에 표시를 얹거나 양식을 채우는 판 */
@@ -306,7 +304,7 @@ export class Easel {
     const { color, size } = this.pen;
     const layer = this.layer(shown, 0);
     const from = pointIn(layer, event);
-    const thick = THICK / Number(page.dataset.points);
+    const thick = penWidth(page.clientWidth, page.clientHeight) / page.clientHeight;
     let row: Rect = { x: 0, y: inside(from.y - thick / 2, 1 - thick), w: 0, h: thick };
     let lines: Rect[] | undefined;
     let [left, right] = [from.x, from.x];
