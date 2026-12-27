@@ -33,11 +33,6 @@ jobs:
       - run: rm -rf src-tauri/target/release/bundle
         shell: bash
       - run: npx tauri build
-      - uses: actions/upload-artifact@v4
-        with:
-          name: N-Vkit-setup
-          path: src-tauri/target/release/bundle/nsis/*-setup.exe
-          if-no-files-found: error
       - uses: actions/cache/save@v4
         if: steps.cache.outputs.cache-hit != 'true'
         with: *cache
@@ -123,11 +118,14 @@ jobs:
           if ($left -or (Test-Path 'HKCU:/Software/N-Vkit') -or (Get-Item 'HKCU:/Software/RegisteredApplications').Property -contains 'N-Vkit') { throw '제거 뒤에도 파일 형식 등록이 남아 있음' }
           foreach ($type in '.pdf', '.hwp', '.hwpx') { if ((Get-Item "HKCU:/Software/Classes/$type").GetValue('')) { throw "제거 뒤에도 $type 가 이어져 있음" } }
           if (Compare-Object $before @(Get-Records)) { throw '지우겠다고 고르지 않았는데 제거한 뒤 기록이 달라짐' }
+      # 보관함이 가득 차도 시험 결과에는 영향이 없다. 통과하면 화면도 Releases 에 올라간다.
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: failure()
+        continue-on-error: true
         with:
           name: smoke-screens
           path: smoke-out/
+          retention-days: 3
       - name: 시험판 올리기
         if: github.ref == 'refs/heads/main'
         shell: bash
