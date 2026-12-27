@@ -201,7 +201,11 @@ export class Marker {
     const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
     if (this.pen && !typing) {
       if (event.key === 'Escape') {
-        this.hold(undefined);
+        // 긋던 중이면 그 줄만 그만둔다.
+        if (this.line?.moving) {
+          this.line = undefined;
+          this.paint();
+        } else this.hold(undefined);
         return true;
       }
       if (event.ctrlKey && event.key.toLowerCase() === 'z') {
@@ -302,7 +306,7 @@ export class Marker {
     window.addEventListener('pointercancel', end);
   }
 
-  private async ink({ page, from, spans }: Line, color: string): Promise<void> {
+  private async ink({ page, from, spans }: Pick<Line, 'page' | 'from' | 'spans'>, color: string): Promise<void> {
     const { text } = await this.content.textOf(page);
     // 같은 색으로 이어 그으면 하나로 잇는다. 따로 두면 겹친 곳이 짙어진다.
     const same = this.itemsOn(page).flatMap(({ light }) => (light.color === color && !light.memo ? [placeIn(text, light) ?? []] : []));
@@ -323,13 +327,13 @@ export class Marker {
     this.drawn.push({ shelf, added: added.map(({ light }) => light.id), covered: before.filter((light) => !now.some(({ id }) => id === light.id)) });
   }
 
-  /** 펜으로 마지막에 그은 것을 되돌린다. */
+  /** 펜으로 마지막에 그은 것을 되돌린다. 그 뒤에 메모를 적은 것은 남긴다. */
   private undo(): void {
     const last = this.drawn.pop();
     if (!last || last.shelf.book.locked) return;
     const { book } = last.shelf;
     this.clear();
-    book.lights = [...book.lights.filter(({ id }) => !last.added.includes(id)), ...last.covered];
+    book.lights = [...book.lights.filter(({ id, memo }) => memo || !last.added.includes(id)), ...last.covered];
   }
 
   private follow = (event: PointerEvent) => {
@@ -395,8 +399,11 @@ export class Marker {
       const caret = await this.caretOf(page);
       if (!caret.over(x, y)) return;
       const [from, to] = wordAt(caret.text, caret.letter(x, y)!);
+      if (this.pen) {
+        this.clear();
+        return this.ink({ page, from: { x, y }, spans: [[from, to]] }, this.pen);
+      }
       this.picked = { from: { page, at: from }, to: { page, at: to } };
-      if (this.pen) return this.light(this.pen, false);
       this.paint();
       await this.offer();
     })().catch(console.error);
