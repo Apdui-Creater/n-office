@@ -11,8 +11,19 @@ const pdfAssets = {
   },
 };
 
+// 편집 부품의 공유·AI 기능은 쓰지 않는다. 다른 PC 와 잇는 코드가 프로그램에 섞이면 빌드를 멈춘다.
+const offline = {
+  name: 'offline',
+  generateBundle(_options: unknown, files: Record<string, { type: string; code?: string }>) {
+    for (const [name, { code }] of Object.entries(files)) {
+      const found = code?.match(/RTCPeerConnection|\bstun:|y-webrtc|y-websocket|simple-peer|@ai-sdk\//);
+      if (found) throw new Error(`${name} 에 쓰지 않기로 한 ${found[0]} 이 들어 있음`);
+    }
+  },
+};
+
 export default defineConfig({
-  plugins: [pdfAssets],
+  plugins: [pdfAssets, offline],
   clearScreen: false,
   server: {
     port: 5173,

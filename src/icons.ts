@@ -3,6 +3,7 @@ import {
   FileImage, FileOutput, ScanText, FileType, Files, Images, LayoutGrid, TextCursorInput, NotebookPen, Split, Trash2, PanelLeft, Plus, Presentation, Search, Settings, createElement,
   Crop, Expand, EyeOff, Minimize2, Pencil, RefreshCcw, RotateCcw,
   RotateCw, Scaling, Stamp, SunMedium, FileDigit, FoldVertical, Frame, GalleryVertical, ListChecks, Layers, Columns2, LockKeyhole, Highlighter, FormInput, Eraser, ImageUpscale, Info, House, X, Wrench, type IconNode,
+  AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, FilePlus2, History, IndentDecrease, IndentIncrease, Italic, List, ListOrdered, Pilcrow, Redo2, RemoveFormatting, Replace, Save, SaveAll, Strikethrough, Type, Underline, Undo2, CircleCheck,
 } from 'lucide';
 import { element } from './dom.ts';
 
@@ -61,6 +62,30 @@ const ICONS: Record<string, IconNode> = {
   form: FormInput,
   versus: Columns2,
   swap: ArrowLeftRight,
+  fresh: FilePlus2,
+  save: Save,
+  'save-as': SaveAll,
+  undo: Undo2,
+  redo: Redo2,
+  history: History,
+  done: CircleCheck,
+  bold: Bold,
+  italic: Italic,
+  underline: Underline,
+  strike: Strikethrough,
+  ink: Baseline,
+  'erase-format': RemoveFormatting,
+  left: AlignLeft,
+  center: AlignCenter,
+  right: AlignRight,
+  justify: AlignJustify,
+  bullets: List,
+  numbers: ListOrdered,
+  outdent: IndentDecrease,
+  indent: IndentIncrease,
+  letters: Type,
+  paragraph: Pilcrow,
+  replace: Replace,
 };
 
 /** HTML 에 data-icon 으로 적어 둔 자리에 그림을 넣는다. */

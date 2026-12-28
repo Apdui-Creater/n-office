@@ -562,6 +562,96 @@ async function turnPages(): Promise<void> {
   }
 }
 
+/** Word 문서를 고쳐 저장하고, 고치기 전으로 되돌리고, 새 문서를 만든다. */
+async function editWord(home: Target): Promise<void> {
+  const folder = mkdtempSync(join(tmpdir(), 'edit-'));
+  const own = '고칠 문서.docx';
+  const file = join(folder, own);
+  const original = readFileSync('tests/fixtures/elements.docx');
+  writeFileSync(file, original);
+  const state = (target: Target, wanted: string) => until(`${target.title} ${wanted}`, async () => (await evaluate<string>(target, 'document.body.dataset.state')) === wanted || undefined);
+  const said = (target: Target) => evaluate<string>(target, `document.querySelector('.edit-status').textContent`);
+  const type = (target: Target, text: string) => command(target, 'Input.insertText', { text });
+  const bodyOf = async (path: string) => (await JSZip.loadAsync(readFileSync(path))).file('word/document.xml')!.async('string');
+  const save = async (target: Target) => {
+    await until('저장 단추', async () => (await evaluate<boolean>(target, `!document.querySelector('.edit-top [data-icon=save]').disabled`)) || undefined);
+    await press(target, '저장');
+    await until('저장', async () => (await said(target)).includes('저장했습니다') || undefined);
+  };
+  run([file]);
+  let target = await windowOf(own);
+  await state(target, 'complete');
+  await press(target, '수정');
+  await state(target, 'editing');
+  await type(target, '고친글자');
+  await save(target);
+  const edited = await bodyOf(file);
+  check(edited.includes('고친글자') && edited.split('<w:tbl>').length === (await bodyOf('tests/fixtures/elements.docx')).split('<w:tbl>').length, 'Word 를 고쳐 원본에 저장');
+  check(readdirSync(folder).length === 1, '저장하며 쓴 임시 파일이 남지 않음', readdirSync(folder));
+  // 부품의 화면이 그대로 드러나거나 다른 회사의 이름이 보이면 안 된다.
+  const shown = await evaluate<string>(
+    target,
+    `(() => {
+       const found = [];
+       const look = (root) => {
+         for (const each of root.querySelectorAll('*')) {
+           if (each.shadowRoot) look(each.shadowRoot);
+           const own = [...each.childNodes].filter((node) => node.nodeType === 3).map((node) => node.data).join('') + (each.title ?? '');
+           if (own.trim() && each.checkVisibility({ visibilityProperty: true }) && each.getBoundingClientRect().height) found.push(own);
+         }
+       };
+       look(document.getElementById('edit'));
+       return found.join(' ');
+     })()`,
+  );
+  check(shown.includes('찾아 바꾸기') && !/Microsoft|Office|OneDrive|Copilot|검토|디자인/.test(shown), '고치는 화면에 N-Vkit 의 도구만 보임');
+  await shoot(target, 'edit-word');
+  // 다른 프로그램이 잡고 있으면 까닭을 알리고, 원본을 그대로 둔다.
+  await type(target, '더');
+  const held = spawn('pwsh', ['-NoProfile', '-Command', `$f = [IO.File]::Open('${file}', 'Open', 'Read', 'Read'); 'held'; Start-Sleep 60`]);
+  await new Promise((done) => held.stdout.once('data', done));
+  await press(target, '저장');
+  const why = await until('저장 못 한 까닭', async () => (await evaluate<string>(target, `document.querySelector('dialog.ask[open]')?.textContent ?? ''`)) || undefined);
+  check(why.includes('다른 프로그램') && readFileSync(file).length > 0 && (await bodyOf(file)) === edited, '잡혀 있는 파일은 저장하지 않고 알림', why);
+  held.kill();
+  await press(target, '확인');
+  await until('까닭 닫힘', async () => (await evaluate<boolean>(target, `!document.querySelector('dialog.ask[open]')`)) || undefined);
+  await sleep(1000);
+  await save(target);
+  check((await bodyOf(file)).includes('더'), '파일이 풀린 뒤 저장');
+  await press(target, '이전 파일');
+  await until('이전 파일 목록', async () => (await evaluate<boolean>(target, `!!document.querySelector('.edit-history button')`)) || undefined);
+  await evaluate(target, `document.querySelector('.edit-history').lastElementChild.click()`);
+  await until('되돌림', async () => readFileSync(file).equals(original) || undefined);
+  check(true, '고치기 전의 파일로 되돌림');
+  await sleep(1000);
+  target = await windowOf(own);
+  await state(target, 'complete');
+  await closeTab(own);
+
+  // 저장할 곳을 묻는 창에서 [저장]을 누른다.
+  await press(home, '새 Word 문서');
+  await until('저장할 곳을 묻는 창', async () =>
+    execFileSync('pwsh', [
+      '-NoProfile',
+      '-Command',
+      `Add-Type -Namespace N -Name W -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'
+       $h = [N.W]::FindWindow([NullString]::Value, '새 Word 문서를 저장할 곳')
+       if ($h -ne [IntPtr]::Zero) { Start-Sleep 1; $null = [N.W]::PostMessage($h, 0x111, 1, 0); 'ok' }`,
+    ]).toString().includes('ok') || undefined);
+  const made = await windowOf('새 문서.docx');
+  await state(made, 'editing');
+  await type(made, '새로 쓴 글');
+  await save(made);
+  await shoot(made, 'edit-new');
+  await press(made, '수정 끝내기');
+  await sleep(1000);
+  const read = await windowOf('새 문서.docx');
+  await state(read, 'complete');
+  check((await evaluate<string>(read, `document.getElementById('pages').textContent`)).includes('새로 쓴 글'), '새 Word 문서를 만들어 쓰고 저장');
+  await closeTab('새 문서.docx');
+}
+
 /** 글자가 없는 그림 PDF 에도 펜으로 그은 대로 칠해지고, 닫았다 열어도 남고, PDF 로 저장되는지 본다. */
 async function lightScan(): Promise<void> {
   const folder = mkdtempSync(join(tmpdir(), 'light-scan-'));
@@ -1438,6 +1528,7 @@ try {
   await turnPages();
   await lightPages();
   await lightScan();
+  await editWord(empty);
   await bundle(empty, bundled);
   await versus(empty, bundled);
   // 덮어 설치와 제거 시험에 쓸 노트를 남긴다.

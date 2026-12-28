@@ -1,3 +1,4 @@
+@import './fonts.css';
 @font-face { font-family: Letters; src: url('@expo-google-fonts/noto-sans-kr/400Regular/NotoSansKR_400Regular.ttf') format('truetype'); }
 @font-face { font-family: Pretendard; src: url('pretendard/dist/web/variable/woff2/PretendardVariable.woff2') format('woff2'); font-weight: 45 920; }
 :root {
@@ -609,3 +610,26 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 #tab-open:hover { background: #cbdcd8; }
 #tab-open .icon { width: 17px; height: 17px; }
 #tab-hint { position: fixed; z-index: 2; top: 6px; right: 12px; padding: 5px 12px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 13px; font-weight: 600; }
+
+/* 문서 고치기 */
+#edit { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--back); }
+.edit-top, .edit-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 6px 12px; background: #fff; border-bottom: 1px solid var(--line); }
+.edit-bar { gap: 6px 10px; padding-block: 5px; }
+.edit-top button, .edit-bar button { padding: 5px 8px; border-color: transparent; background: none; }
+.edit-top button:hover:enabled, .edit-bar button:hover:enabled, .edit-bar button[aria-pressed='true'] { background: var(--soft); color: var(--accent); }
+.edit-top button:disabled, .edit-bar button:disabled { opacity: .4; cursor: default; }
+.edit-top .pill button { padding: 3px; }
+.edit-status { flex: 1; padding-inline: 10px; color: var(--muted); }
+.edit-place { color: var(--muted); }
+.edit-group { display: flex; align-items: center; gap: 1px; padding-left: 9px; border-left: 1px solid var(--line); }
+.edit-bar button .icon { width: 18px; height: 18px; }
+.edit-bar select, .edit-bar input { height: 30px; padding: 0 8px; background: #fff; font: inherit; }
+.edit-bar > select { width: 128px; }
+.edit-font-name input { width: 142px; }
+.edit-font-size input { width: 66px; }
+.edit-palette { position: fixed; inset: auto; width: 172px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); background: #fff; }
+.edit-palette:popover-open { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
+.edit-bar .edit-palette button { height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 6px; }
+.edit-palette .none { background: linear-gradient(to top right, transparent 47%, #c00000 47% 53%, transparent 53%) !important; }
+.edit-paper { flex: 1; min-height: 0; --office-accent: var(--accent); }
+.edit-history { display: grid; gap: 6px; max-height: 40vh; overflow: auto; }

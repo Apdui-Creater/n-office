@@ -295,7 +295,7 @@ export function onJump(callback: () => void): void {
   if (isTauri()) void getCurrentWebview().listen('jump', callback);
 }
 
-export type RecordKind = 'recent' | 'notes' | 'bundles' | 'index';
+export type RecordKind = 'recent' | 'notes' | 'bundles' | 'index' | 'backups';
 
 /** 최근 문서, 노트, 묶음, 색인을 모두 지우고, 지우지 못한 것을 돌려준다. */
 export const clearRecords = async (): Promise<RecordKind[]> => (isTauri() ? invoke('clear_records') : []);
@@ -422,6 +422,26 @@ export const showSaved = (): Promise<void> => invoke('show_saved');
 export function onImagesAdded(callback: (files: ImageFile[]) => void): void {
   if (isTauri()) void getCurrentWebview().listen<ImageFile[]>('images-added', ({ payload }) => callback(payload));
 }
+
+/** 이 창의 문서를 고치기 시작한다. draft 는 저장하지 못한 채 꺼진 내용을 적어 둔 때이다. */
+export const beginEdit = async (): Promise<{ draft: number | null; read_only: boolean }> => (isTauri() ? invoke('begin_edit') : { draft: null, read_only: false });
+/** 저장하지 않은 것이 있으면 탭을 닫기 전에 onCloseAsked 로 알린다. */
+export const markEdited = async (unsaved: boolean): Promise<void> => (isTauri() ? invoke('mark_edited', { unsaved }) : undefined);
+/** 원본에 저장한다. 연 뒤에 다른 프로그램이 파일을 바꿨으면 `force` 일 때만 덮고, 아니면 'changed' 를 던진다. */
+export const saveDocument = (data: Uint8Array, force = false): Promise<void> => invoke('save_document', data, { headers: force ? { force: '1' } : {} });
+/** 저장할 곳을 물어 그 파일에 저장하고 이 창의 문서로 삼는다. 취소하면 null */
+export const saveDocumentAs = (data: Uint8Array): Promise<string | null> => invoke('save_document_as', data);
+/** 갑자기 꺼졌을 때 되살릴 내용을 이 PC 에 적어 둔다. */
+export const keepDraft = async (data: Uint8Array): Promise<void> => (isTauri() ? invoke('keep_draft', data) : undefined);
+export const readDraft = (): Promise<ArrayBuffer> => invoke('read_draft');
+export const dropDraft = async (): Promise<void> => (isTauri() ? invoke('drop_draft') : undefined);
+/** 고치기 전에 남긴 백업의 때. 새것이 앞에 온다. */
+export const backups = async (): Promise<number[]> => (isTauri() ? invoke('backups') : []);
+export const restoreBackup = (at: number): Promise<void> => invoke('restore_backup', { at });
+/** 저장할 곳을 물어 빈 Word 문서를 만들고 새 탭에서 고치기 시작한다. */
+export const newDocument = (): Promise<boolean> => invoke('new_document');
+/** 방금 새로 만든 문서인가. 한 번만 true 이다. */
+export const takeFresh = async (): Promise<boolean> => (isTauri() ? invoke('take_fresh') : false);
 
 /** 자동 시험에서만 쓴다: 개발 서버 주소 뒤에 ?file= 로 문서를 준다. */
 const devFile = () => (import.meta.env.DEV ? new URLSearchParams(location.search).get('file') : null);

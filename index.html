@@ -28,6 +28,7 @@
         </span>
       </div>
       <div class="tools">
+        <button id="edit-open" type="button" data-icon="edit" title="글과 모양을 고쳐서 저장합니다" hidden><span>수정</span></button>
         <button id="file-tools" type="button" data-icon="tools" popovertarget="tool-menu" aria-expanded="false" title="이 파일로 할 수 있는 도구를 모두 보여 줍니다" hidden><span>도구</span></button>
         <span id="tool-box" hidden>
           <button id="search-open" type="button" data-icon="search" title="문서 안 검색 (Ctrl+F)"><span>검색</span></button>
@@ -62,6 +63,7 @@
             <button id="formats-all" class="link" type="button">지원하는 확장자 모두 보기</button>
             <div class="buttons">
               <button id="open-big" class="primary" type="button" data-icon="open">파일 열기</button>
+              <button id="new-big" type="button" data-icon="fresh" title="빈 Word 문서를 만들어 바로 씁니다">새 Word 문서</button>
               <button id="compare-big" type="button" data-icon="versus" title="개정 전후의 규정이나 계약서를 나란히 놓고 바뀐 조문과 문장을 찾습니다">두 문서 비교</button>
             </div>
             <p class="hint">파일을 이 창에 끌어다 놓아도 됩니다.</p>
@@ -106,6 +108,7 @@
       <div id="pages" hidden></div>
       <section id="photo" aria-label="사진" hidden></section>
       <p id="photo-hint" hidden>← → 넘기기 · Space 저절로 넘기기 · Esc 끝내기</p>
+      <section id="edit" aria-label="문서 고치기" hidden></section>
       <section id="tools" class="bench" aria-label="사진 도구" hidden></section>
       <section id="pdf-tools" class="bench" aria-label="PDF 도구" hidden></section>
       <section id="hwp-tools" class="bench" aria-label="한글 도구" hidden></section>

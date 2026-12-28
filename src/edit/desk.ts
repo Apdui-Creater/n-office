@@ -1,0 +1,320 @@
+import { ask, dialogOpen } from '../dialog.ts';
+import { button, element } from '../dom.ts';
+import { DocumentError } from '../errors.ts';
+import { drawIcons } from '../icons.ts';
+import { backups, beginEdit, dropDraft, keepDraft, markEdited, readDraft, restoreBackup, saveDocument, saveDocumentAs } from '../platform.ts';
+import { when } from '../when.ts';
+import { FormatBar } from './bar.ts';
+import { checkEditable } from './guard.ts';
+import type { EditState, WordEditor } from './word.ts';
+
+/** 손을 멈추고 이만큼 지나면 초안을 적는다. 쉬지 않고 쓰면 DRAFT_MOST 마다 적는다. */
+const DRAFT_REST = 5_000;
+const DRAFT_MOST = 60_000;
+
+/** 문서로 넘기는 Ctrl 단축키. W 는 탭을 닫는다. */
+const PASSED = new Set([...'ZYXCVABIULERJFHKW'].map((letter) => `Key${letter}`));
+
+/**
+ * 부품에는 변경 내용 추적처럼 도구 줄에 없는 기능의 단축키도 있다. 모르고 켜면 끌 방법이 없어 막는다.
+ * 부품이 스스로 저장하거나 인쇄하거나 도움말을 띄우는 것도 막는다.
+ */
+function unwanted({ ctrlKey, altKey, shiftKey, code, key }: KeyboardEvent): boolean {
+  if (/^F\d+$/.test(key)) return true;
+  if (altKey) return key.length === 1;
+  if (!ctrlKey || !code.startsWith('Key')) return false;
+  return shiftKey ? !['KeyZ', 'KeyV'].includes(code) : !PASSED.has(code);
+}
+
+/** 원본에 저장하지 못한 까닭. src-tauri/src/edit.rs 와 같아야 한다. */
+const REASONS: Record<string, string> = {
+  'read-only': '읽기 전용 파일이거나 이 폴더에 쓸 권한이 없습니다.',
+  busy: '다른 프로그램이 이 파일을 열어 두고 있습니다. 그 프로그램에서 닫은 뒤 다시 저장해 주세요.',
+  open: '그 파일은 N-Vkit의 다른 탭에 열려 있습니다. 그 탭을 닫거나 다른 이름을 골라 주세요.',
+};
+const reason = (error: unknown): string => REASONS[String(error)] ?? '저장할 자리가 모자라거나 드라이브에 연결할 수 없습니다.';
+
+/** 문서를 고치는 화면. 저장하면 원본이 바뀌고, 고치기 전의 파일은 백업으로 남는다. */
+export class Desk {
+  /** 다 고치고 보기로 돌아갈 때 불린다. */
+  onLeave?: () => void;
+  /** 다른 이름으로 저장해 문서의 이름이 바뀌었다. */
+  onRename?: (name: string) => void;
+
+  private host: HTMLElement;
+  private editor: WordEditor | undefined;
+  private bar: FormatBar | undefined;
+  private name = '';
+  /** 고친 횟수. 저장하는 동안 더 고쳤는지 안다. */
+  private edits = 0;
+  /** 초안에서 되살려, 부품은 모르지만 아직 저장하지 않은 것 */
+  private restored = false;
+  private readOnly = false;
+  private saving: Promise<boolean> | undefined;
+  private marked = false;
+  private draftTimer: number | undefined;
+  private draftedAt = 0;
+
+  private saveButton = this.tool('save', '저장', '원본 파일에 저장합니다 (Ctrl+S)', () => void this.save());
+  private undoButton = this.tool('undo', '되돌리기', '되돌리기 (Ctrl+Z)', () => this.editor?.undo());
+  private redoButton = this.tool('redo', '다시 하기', '다시 하기 (Ctrl+Y)', () => this.editor?.redo());
+  private status = element('span', { className: 'edit-status', role: 'status' });
+  private place = element('span', { className: 'edit-place' });
+  private zoom = element('span', {});
+
+  constructor(host: HTMLElement) {
+    this.host = host;
+  }
+
+  get open(): boolean {
+    return !this.host.hidden;
+  }
+
+  /** 고칠 수 없는 문서면 까닭을 던진다. */
+  async show(data: ArrayBuffer, name: string): Promise<void> {
+    await checkEditable(data);
+    const { draft, read_only } = await beginEdit();
+    let content: ArrayBuffer = data;
+    this.restored = false;
+    if (draft !== null) {
+      const answer = await ask('저장하지 못한 내용이 있습니다', `${when(draft)}에 고치다가 저장하지 못하고 꺼졌습니다. 그 내용부터 이어서 고칠까요?`, '버리기', '이어서 고치기');
+      if (answer === 1) {
+        content = await readDraft();
+        this.restored = true;
+      } else if (answer === 0) await dropDraft();
+      else throw new DocumentError('', '');
+    }
+    this.name = name;
+    this.readOnly = read_only;
+    this.edits = 0;
+    const paper = element('div', { className: 'edit-paper' });
+    const bar = element('div', { className: 'edit-bar', role: 'toolbar', ariaLabel: '글자와 문단 모양' });
+    this.host.replaceChildren(this.top(), bar, paper);
+    drawIcons(this.host);
+    this.say(read_only ? '이 파일에는 저장할 수 없습니다. [다른 이름으로]를 쓰세요' : '문서를 여는 중입니다…');
+    const { WordEditor } = await import('./word.ts');
+    const editor = (this.editor = await WordEditor.open(paper, content, name));
+    this.bar = new FormatBar(bar, { controls: editor.controls, focus: () => editor.focus() });
+    editor.onChange = (state) => this.follow(state);
+    editor.onEdit = () => {
+      this.edits++;
+      this.planDraft();
+    };
+    if (!read_only) this.say(this.restored ? '되살린 내용입니다. 아직 저장하지 않았습니다' : '');
+    this.follow(editor.state);
+    addEventListener('keydown', this.key, { capture: true });
+    editor.focus();
+  }
+
+  private top(): HTMLElement {
+    const zoom = (by: number) => this.editor?.zoom(this.editor.state.zoom + by);
+    const out = button('', () => zoom(-10), { title: '축소', ariaLabel: '축소' });
+    out.dataset.icon = 'out';
+    const into = button('', () => zoom(10), { title: '확대', ariaLabel: '확대' });
+    into.dataset.icon = 'in';
+    return element(
+      'div',
+      { className: 'edit-top' },
+      this.tool('done', '수정 끝내기', '고치기를 끝내고 보기로 돌아갑니다', () => void this.leave()),
+      this.saveButton,
+      this.tool('save-as', '다른 이름으로', '새 파일로 저장하고 그 파일을 이어서 고칩니다 (F12)', () => void this.saveAs()),
+      this.tool('history', '이전 파일', '고치기 전에 남겨 둔 파일로 되돌립니다', () => void this.history().catch(console.error)),
+      this.undoButton,
+      this.redoButton,
+      this.status,
+      this.place,
+      element('span', { className: 'pill' }, out, this.zoom, into),
+    );
+  }
+
+  private tool(icon: string, label: string, title: string, act: () => void): HTMLButtonElement {
+    const made = button('', act, { title });
+    made.dataset.icon = icon;
+    made.append(element('span', {}, label));
+    return made;
+  }
+
+  private say(text: string): void {
+    this.status.textContent = text;
+  }
+
+  private get dirty(): boolean {
+    return this.restored || !!this.editor?.dirty;
+  }
+
+  private follow({ page, pageCount, zoom, canUndo, canRedo }: EditState): void {
+    this.bar?.refresh();
+    this.undoButton.disabled = !canUndo;
+    this.redoButton.disabled = !canRedo;
+    this.saveButton.disabled = this.readOnly || !this.dirty;
+    this.place.textContent = `${page} / ${pageCount}페이지`;
+    this.zoom.textContent = `${Math.round(zoom)}%`;
+    if (this.dirty === this.marked) return;
+    this.marked = this.dirty;
+    void markEdited(this.marked).catch(console.error);
+    if (this.marked && !this.readOnly) this.say('저장하지 않은 내용이 있습니다');
+  }
+
+  private planDraft(): void {
+    clearTimeout(this.draftTimer);
+    const waited = performance.now() - this.draftedAt;
+    this.draftTimer = window.setTimeout(() => void this.draft().catch(console.error), waited > DRAFT_MOST ? 0 : DRAFT_REST);
+  }
+
+  private async draft(): Promise<void> {
+    if (!this.editor || !this.dirty || this.saving) return;
+    this.draftedAt = performance.now();
+    await keepDraft(await this.editor.bytes());
+  }
+
+  /** 저장했으면 true. 누른 채로 여러 번 불려도 한 번만 저장한다. */
+  save(): Promise<boolean> {
+    if (!this.dirty) return Promise.resolve(true);
+    return (this.saving ??= this.store((data) => this.toOriginal(data)).finally(() => (this.saving = undefined)));
+  }
+
+  private saveAs(): Promise<boolean> {
+    return (this.saving ??= this.store((data) => this.toNew(data)).finally(() => (this.saving = undefined)));
+  }
+
+  private async store(write: (data: Uint8Array) => Promise<boolean>): Promise<boolean> {
+    const editor = this.editor;
+    if (!editor) return false;
+    clearTimeout(this.draftTimer);
+    const before = this.status.textContent!;
+    this.say('저장하는 중입니다…');
+    // 조합하던 한글을 문서에 넣은 뒤에 저장한다.
+    await editor.settle();
+    const edits = this.edits;
+    let data: Uint8Array;
+    try {
+      data = await editor.checked();
+    } catch (error) {
+      console.error(error);
+      this.say('저장하지 못했습니다');
+      await ask('저장하지 않았습니다', '저장할 내용을 다시 열어 보니 화면의 문서와 달랐습니다. 내용을 잃지 않도록 저장하지 않았고, 원본 파일은 그대로입니다. 방금 고친 것을 되돌린 뒤 다시 저장해 보세요.', '확인');
+      return false;
+    }
+    for (;;) {
+      try {
+        if (await write(data)) break;
+        this.say(before);
+        return false;
+      } catch (error) {
+        console.error(error);
+        this.say('저장하지 못했습니다');
+        const other = await ask('저장하지 못했습니다', `${reason(error)} 원본 파일은 그대로입니다.`, '확인', '다른 이름으로 저장');
+        if (other !== 1) return false;
+        write = (data) => this.toNew(data);
+      }
+    }
+    this.finish(edits);
+    return true;
+  }
+
+  /** 저장할 곳을 물어 새 파일로 저장한다. 그 뒤로는 그 파일을 고친다. */
+  private async toNew(data: Uint8Array): Promise<boolean> {
+    const name = await saveDocumentAs(data);
+    if (name === null) return false;
+    this.name = name;
+    this.readOnly = false;
+    this.editor!.rename(name);
+    this.onRename?.(name);
+    return true;
+  }
+
+  private finish(edits: number): void {
+    const editor = this.editor!;
+    this.restored = false;
+    this.say(`${when(Date.now())}에 저장했습니다`);
+    // 저장하는 사이에 더 고친 것은 저장하지 않은 것으로 남긴다.
+    if (edits === this.edits) editor.saved();
+    this.marked = !this.dirty;
+    this.follow(editor.state);
+    if (this.dirty) this.planDraft();
+  }
+
+  private async toOriginal(data: Uint8Array): Promise<boolean> {
+    try {
+      await saveDocument(data);
+    } catch (error) {
+      if (error !== 'changed') throw error;
+      const answer = await ask('그사이 파일이 바뀌었습니다', '이 문서를 연 뒤에 다른 프로그램이 같은 파일을 고쳤거나 옮겼습니다. 덮어쓰면 그 내용은 백업으로만 남습니다.', '취소', '다른 이름으로 저장', '덮어쓰기');
+      if (answer === 1) return this.toNew(data);
+      if (answer !== 2) return false;
+      await saveDocument(data, true);
+    }
+    return true;
+  }
+
+  /** 저장하지 않은 것이 있으면 묻는다. 그만두면 false */
+  async settle(): Promise<boolean> {
+    if (!this.open || !this.editor) return true;
+    await this.saving;
+    if (!this.dirty) return true;
+    const answer = await ask(`"${this.name}"을(를) 저장할까요?`, '저장하지 않으면 고친 내용이 사라집니다.', '계속 고치기', '저장하지 않기', '저장');
+    if (answer === 2) return this.readOnly ? this.saveAs() : this.save();
+    if (answer !== 1) return false;
+    clearTimeout(this.draftTimer);
+    await markEdited(false).catch(console.error);
+    await dropDraft().catch(console.error);
+    return true;
+  }
+
+  private async leave(): Promise<void> {
+    if (await this.settle()) this.onLeave?.();
+  }
+
+  /** 백업 목록을 보여 주고, 고르면 그 파일로 되돌린다. */
+  private async history(): Promise<void> {
+    const times = await backups();
+    if (!times.length) {
+      await ask('남겨 둔 파일이 없습니다', '이 문서를 고쳐서 저장하면, 고치기 전의 파일을 이 PC에 따로 남겨 둡니다.', '확인');
+      return;
+    }
+    const picked = await new Promise<number | undefined>((resolve) => {
+      const close = (at?: number) => {
+        dialog.remove();
+        resolve(at);
+      };
+      const rows = times.map((at) => button(new Date(at).toLocaleString('ko-KR', { dateStyle: 'long', timeStyle: 'short' }), () => close(at)));
+      const dialog = element(
+        'dialog',
+        { className: 'ask' },
+        element('h2', {}, '어느 때의 파일로 되돌릴까요?'),
+        element('p', {}, '고치기 전에 남겨 둔 파일입니다. 지금 파일도 남겨 두므로 다시 되돌릴 수 있습니다. 저장하지 않은 내용은 사라집니다.'),
+        element('div', { className: 'edit-history' }, ...rows),
+        element('div', { className: 'buttons' }, button('취소', () => close())),
+      );
+      dialog.oncancel = () => close();
+      document.body.append(dialog);
+      dialog.showModal();
+    });
+    if (picked === undefined) return;
+    try {
+      await restoreBackup(picked);
+    } catch (error) {
+      console.error(error);
+      await ask('되돌리지 못했습니다', reason(error), '확인');
+      return;
+    }
+    clearTimeout(this.draftTimer);
+    await markEdited(false).catch(console.error);
+    this.onLeave?.();
+  }
+
+  /** 부품이 스스로 파일을 열거나 저장하거나 도움말을 띄우는 단축키를 먼저 가로챈다. */
+  private key = (event: KeyboardEvent): void => {
+    if (!this.open || dialogOpen()) return;
+    const control = event.ctrlKey && !event.altKey;
+    const act =
+      control && event.code === 'KeyS' ? () => void (event.shiftKey ? this.saveAs() : this.save())
+      : event.key === 'F12' ? () => void this.saveAs()
+      : unwanted(event) ? () => {}
+      : undefined;
+    if (!act) return;
+    event.preventDefault();
+    event.stopPropagation();
+    act();
+  };
+}

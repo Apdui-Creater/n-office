@@ -13,6 +13,7 @@ use tauri::window::WindowBuilder;
 use tauri::{AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Position, Rect, Size, State, Webview, WebviewUrl, Window};
 
 use crate::bounds::LastBounds;
+use crate::edit::Edits;
 use crate::images::Benches;
 use crate::index::Index;
 use crate::notes::Writers;
@@ -452,7 +453,7 @@ fn must_ask(app: &AppHandle, label: &str) -> bool {
     if show::hold_close(app, label) {
         return true;
     }
-    let unsaved = app.state::<Benches>().is_unsaved(label);
+    let unsaved = app.state::<Benches>().is_unsaved(label) || app.state::<Edits>().is_unsaved(label);
     if unsaved {
         let _ = app.emit_to(label, "close-asked", ());
     }
@@ -479,6 +480,7 @@ fn cleanup(app: &AppHandle, label: &str) {
     app.state::<Documents>().forget(label);
     app.state::<Tasks>().forget(label);
     app.state::<Benches>().forget(label);
+    app.state::<Edits>().forget(label);
     app.state::<Writers>().release(label, None);
     app.state::<Index>().forget_window(label);
     app.state::<Tabs>().with(|layout| layout.titles.remove(label));

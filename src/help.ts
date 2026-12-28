@@ -22,6 +22,18 @@ const KEYS: [group: string, keys: [key: string, what: string][]][] = [
     ],
   ],
   [
+    'Word 수정',
+    [
+      ['Ctrl+S', '저장'],
+      ['F12, Ctrl+Shift+S', '다른 이름으로 저장'],
+      ['Ctrl+Z, Ctrl+Y', '되돌리기, 다시 하기'],
+      ['Ctrl+B, I, U', '굵게, 기울임, 밑줄'],
+      ['Ctrl+L, E, R, J', '왼쪽, 가운데, 오른쪽, 양쪽 맞춤'],
+      ['Ctrl+F, Ctrl+H', '찾기, 찾아 바꾸기'],
+      ['Ctrl+Enter', '다음 페이지로 넘기기'],
+    ],
+  ],
+  [
     '사진',
     [
       ['←, →', '같은 폴더의 이전 사진, 다음 사진'],
@@ -75,6 +87,9 @@ export function drawHelp(host: HTMLElement): void {
       ]),
     ),
     element('p', {}, UNSUPPORTED),
+    element('h2', {}, 'Word 문서 고치기'),
+    element('p', {}, '저장하면 원본 파일이 바뀝니다. 고치기 전의 파일은 이 PC에 문서마다 10개까지 남겨 두고, [이전 파일]에서 되돌릴 수 있습니다. 남겨 둔 파일에는 문서 내용이 들어 있으니, 여럿이 쓰는 PC라면 설정의 [모든 기록 지우기]로 지워 주세요.'),
+    element('p', {}, '함께 넣은 글꼴(Pretendard, Noto Sans KR, 나눔고딕, 나눔명조, Arimo, Tinos, Carlito, Caladea)은 N-Vkit 안에서만 보입니다. 그 글꼴이 없는 PC에서 문서를 열면 다른 글꼴로 보일 수 있습니다.'),
     ...KEYS.flatMap(([group, keys]) => [
       element('h2', {}, `${group} 단축키`),
       element('dl', {}, ...keys.flatMap(([key, what]) => [element('dt', {}, key), element('dd', {}, what)])),

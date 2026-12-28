@@ -10,6 +10,7 @@ import { LIGHTS } from './lights.ts';
 import { detectFormat, detectImage, type Format, type ImageKind } from './detect.ts';
 import { openDocument } from './engines/index.ts';
 import type { Engine, Limit } from './engines/types.ts';
+import { Desk } from './edit/desk.ts';
 import { DocumentError } from './errors.ts';
 import { toolsFor, type Group } from './file-tools.ts';
 import { DECK_EXITS, DECK_TOOLS, DeckBench, type DeckTool } from './deck/bench.ts';
@@ -42,6 +43,7 @@ import {
   removeBundle,
   setBenchKind,
   showHome,
+  takeFresh,
   takeTask,
   viewBundle,
   type ImageFile,
@@ -49,6 +51,7 @@ import {
   latestVersion,
   takeJump,
   titleBundle,
+  newDocument,
   onDocument,
   pickFiles,
   readDocument,
@@ -108,7 +111,7 @@ function jump({ page, query }: Jump): void {
 /** 이 창에 연 파일의 형식. 묶음이면 없다. */
 let fileKind: Format | 'photo' | undefined;
 
-const PARTS = ['start', 'message', 'pages', 'photo', 'tools', 'pdf-tools', 'hwp-tools', 'deck-tools', 'renamer', 'bundle', 'versus'] as const;
+const PARTS = ['start', 'message', 'pages', 'photo', 'edit', 'tools', 'pdf-tools', 'hwp-tools', 'deck-tools', 'renamer', 'bundle', 'versus'] as const;
 type Part = (typeof PARTS)[number];
 
 function showPart(part: Part): void {
@@ -117,6 +120,7 @@ function showPart(part: Part): void {
   $('page-box').hidden = $('zoom-box').hidden = part !== 'pages' && part !== 'photo';
   $('photo-box').hidden = part !== 'photo';
   $('file-tools').hidden = !fileKind || (part !== 'pages' && part !== 'photo');
+  $('edit-open').hidden = fileKind !== 'docx' || part !== 'pages';
   document.body.dataset.part = part;
   if (part === 'start') {
     void showRecent($('recent'));
@@ -432,6 +436,37 @@ function showTasks(): void {
   drawIcons($('task-cards'));
 }
 
+const desk = new Desk($('edit'));
+// 고친 문서는 처음부터 다시 연다. 페이지 나눔과 찾기, 노트가 모두 새 내용을 따라야 한다.
+desk.onLeave = () => location.reload();
+desk.onRename = (name) => (document.title = `${name} - N-Vkit`);
+
+/** 이 문서를 고치는 화면을 연다. 보던 화면은 다 고치면 새로 연다. */
+async function edit(data: ArrayBuffer, name: string): Promise<void> {
+  // 보던 화면에서 쓰던 노트를 먼저 저장한다.
+  await source?.notebook.flush();
+  marker?.hold(undefined);
+  const back = document.body.dataset.part as Part;
+  const shown = [...status.childNodes];
+  if (back === 'pages') view?.leave();
+  status.replaceChildren();
+  showPart('edit');
+  document.body.dataset.state = 'opening';
+  try {
+    await desk.show(data, name);
+    document.body.dataset.state = 'editing';
+  } catch (error) {
+    const known = error instanceof DocumentError;
+    if (!known) console.error(error);
+    showPart(back);
+    status.replaceChildren(...shown);
+    if (back === 'pages') view?.comeBack();
+    document.body.dataset.state = 'complete';
+    if (known && !error.title) return;
+    await ask(known ? error.title : '이 문서는 고칠 수 없습니다', known ? error.message : '편집 화면으로 열지 못했습니다. 보기는 그대로 할 수 있습니다.', '확인');
+  }
+}
+
 const renamer = new Renamer($('renamer'));
 renamer.onClose = () => showPart('start');
 
@@ -448,6 +483,10 @@ function openComparer(): void {
   void comparer.show(own, own ? password : '').catch(console.error);
 }
 $('compare-big').onclick = openComparer;
+$('new-big').onclick = () => void newDocument().catch(async (error) => {
+  console.error(error);
+  await ask('새 문서를 만들지 못했습니다', error === 'open' ? '그 파일은 N-Vkit의 다른 탭에 열려 있습니다. 다른 이름을 골라 주세요.' : '그 폴더에 저장할 수 없습니다. 다른 폴더를 골라 주세요.', '확인');
+});
 
 const toolMenu = $('tool-menu');
 /** style.css 의 #tool-menu, #turn-menu 와 같다. */
@@ -652,7 +691,7 @@ async function openJoined(present: boolean): Promise<void> {
 
 /** 저장하지 않은 묶음이 있는 창을 닫으려 할 때. 이어서 보는 중이어도 묻는다. */
 async function closeAfterAsking(): Promise<void> {
-  if (!(await editor.settle()) || !(await organizer.settle())) return;
+  if (!(await editor.settle()) || !(await organizer.settle()) || !(await desk.settle())) return;
   await source?.notebook.flush();
   await closeWindow();
 }
@@ -857,6 +896,10 @@ async function load(): Promise<void> {
     showDocument(engine, { name, words, saved, notes: notebook, books: [notebook], content: { file, password }, started, onLoaded: () => indexer.opened(words, hash, password !== '') });
     offerTurns(engine, file);
     if (to) jump(to);
+    if (format === 'docx') {
+      $('edit-open').onclick = () => void readDocument().then((now) => edit(now, name)).catch(console.error);
+      if (await takeFresh()) void edit(await readDocument(), name);
+    }
     if (task?.present) void startShow('dialog');
   } catch (error) {
     if (signal.aborted) return;
@@ -1036,6 +1079,7 @@ window.addEventListener('keydown', (event) => {
     return;
   }
   if (comparer.open) return comparer.key(event);
+  if (desk.open) return;
   if (tools.open || organizer.open || hangul.open || deck.open || renamer.open || editor.open) return;
   if (place) return photoKey(event);
   if (!view || !side) return;

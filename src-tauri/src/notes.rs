@@ -116,6 +116,17 @@ impl Notes {
         Ok(true)
     }
 
+    /// 다른 이름으로 저장한 문서에도 같은 노트를 준다. 내용이 달라져, 두면 새 문서의 노트를 찾지 못한다.
+    pub fn copy(&self, from: &Path, to: &Path) -> io::Result<()> {
+        let mut state = self.state.lock().unwrap();
+        let records = self.records(&mut state)?;
+        let Some((_, record)) = records.iter().find(|(_, record)| record.path == from) else { return Ok(()) };
+        let file = records.iter().find(|(_, record)| record.path == to).map_or_else(|| self.free_name(&record.hash), |(file, _)| file.clone());
+        store::write(&file, &serde_json::to_vec(&Record { path: to.to_owned(), ..record.clone() })?)?;
+        state.behind.remove(&file);
+        Ok(())
+    }
+
     /// 이 프로그램이 이름을 바꾼 문서의 노트를 따라 옮긴다. 이름을 서로 넘겨받아도 섞이지 않게 한꺼번에 한다.
     /// 노트 파일에 적지 못했으면 Err 이지만, 프로그램이 떠 있는 동안은 새 이름으로 찾아진다.
     pub fn follow(&self, moves: &[(PathBuf, PathBuf)]) -> io::Result<()> {
@@ -274,6 +285,21 @@ mod tests {
         notes.save(&copy, "1", json!("사본"), 0).unwrap();
         assert_eq!(notes.load(&original, "1").unwrap().notes, Some(json!("원본")));
         assert_eq!(notes.load(&copy, "1").unwrap().notes, Some(json!("사본")));
+    }
+
+    #[test]
+    fn document_saved_under_another_name_takes_a_copy_of_the_notes() {
+        let folder = folder("save-as");
+        let notes = Notes::new(folder.join("notes"));
+        let (old, new) = (folder.join("a.docx"), folder.join("b.docx"));
+        fs::write(&old, b"x").unwrap();
+        notes.copy(&old, &new).unwrap();
+        assert_eq!(notes.load(&new, "2").unwrap().notes, None);
+        notes.save(&old, "1", json!("노트"), 0).unwrap();
+        notes.save(&new, "3", json!("덮어쓰기 전"), 0).unwrap();
+        notes.copy(&old, &new).unwrap();
+        assert_eq!(notes.load(&new, "2").unwrap().notes, Some(json!("노트")));
+        assert_eq!(notes.load(&old, "1").unwrap().notes, Some(json!("노트")));
     }
 
     #[test]

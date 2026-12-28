@@ -1,0 +1,36 @@
+/* 프로그램에 넣은 공개 글꼴(모두 OFL). PC 에 같은 글꼴이 있으면 그것을 쓴다. 화면에 쓰일 때만 읽는다. */
+@font-face { font-family: '나눔고딕'; src: local('NanumGothic'), url('@expo-google-fonts/nanum-gothic/400Regular/NanumGothic_400Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; }
+@font-face { font-family: '나눔고딕'; src: local('NanumGothicBold'), local('NanumGothic Bold'), url('@expo-google-fonts/nanum-gothic/700Bold/NanumGothic_700Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; }
+@font-face { font-family: 'NanumGothic'; src: local('NanumGothic'), url('@expo-google-fonts/nanum-gothic/400Regular/NanumGothic_400Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; }
+@font-face { font-family: 'NanumGothic'; src: local('NanumGothicBold'), local('NanumGothic Bold'), url('@expo-google-fonts/nanum-gothic/700Bold/NanumGothic_700Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; }
+@font-face { font-family: '나눔명조'; src: local('NanumMyeongjo'), url('@expo-google-fonts/nanum-myeongjo/400Regular/NanumMyeongjo_400Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; }
+@font-face { font-family: '나눔명조'; src: local('NanumMyeongjoBold'), local('NanumMyeongjo Bold'), url('@expo-google-fonts/nanum-myeongjo/700Bold/NanumMyeongjo_700Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; }
+@font-face { font-family: 'NanumMyeongjo'; src: local('NanumMyeongjo'), url('@expo-google-fonts/nanum-myeongjo/400Regular/NanumMyeongjo_400Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; }
+@font-face { font-family: 'NanumMyeongjo'; src: local('NanumMyeongjoBold'), local('NanumMyeongjo Bold'), url('@expo-google-fonts/nanum-myeongjo/700Bold/NanumMyeongjo_700Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; }
+@font-face { font-family: 'Noto Sans KR'; src: local('NotoSansKR-Regular'), url('@expo-google-fonts/noto-sans-kr/400Regular/NotoSansKR_400Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; }
+@font-face { font-family: 'Noto Sans KR'; src: local('NotoSansKR-Bold'), url('@expo-google-fonts/noto-sans-kr/700Bold/NotoSansKR_700Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; }
+@font-face { font-family: 'Arimo'; src: local('Arimo'), url('@expo-google-fonts/arimo/400Regular/Arimo_400Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; }
+@font-face { font-family: 'Arimo'; src: local('Arimo Bold'), url('@expo-google-fonts/arimo/700Bold/Arimo_700Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; }
+@font-face { font-family: 'Arimo'; src: local('Arimo Italic'), url('@expo-google-fonts/arimo/400Regular_Italic/Arimo_400Regular_Italic.ttf') format('truetype'); font-weight: 400; font-style: italic; }
+@font-face { font-family: 'Arimo'; src: local('Arimo Bold Italic'), url('@expo-google-fonts/arimo/700Bold_Italic/Arimo_700Bold_Italic.ttf') format('truetype'); font-weight: 700; font-style: italic; }
+@font-face { font-family: 'Tinos'; src: local('Tinos'), url('@expo-google-fonts/tinos/400Regular/Tinos_400Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; }
+@font-face { font-family: 'Tinos'; src: local('Tinos Bold'), url('@expo-google-fonts/tinos/700Bold/Tinos_700Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; }
+@font-face { font-family: 'Tinos'; src: local('Tinos Italic'), url('@expo-google-fonts/tinos/400Regular_Italic/Tinos_400Regular_Italic.ttf') format('truetype'); font-weight: 400; font-style: italic; }
+@font-face { font-family: 'Tinos'; src: local('Tinos Bold Italic'), url('@expo-google-fonts/tinos/700Bold_Italic/Tinos_700Bold_Italic.ttf') format('truetype'); font-weight: 700; font-style: italic; }
+@font-face { font-family: 'Carlito'; src: local('Carlito'), url('@expo-google-fonts/carlito/400Regular/Carlito_400Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; }
+@font-face { font-family: 'Carlito'; src: local('Carlito Bold'), url('@expo-google-fonts/carlito/700Bold/Carlito_700Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; }
+@font-face { font-family: 'Carlito'; src: local('Carlito Italic'), url('@expo-google-fonts/carlito/400Regular_Italic/Carlito_400Regular_Italic.ttf') format('truetype'); font-weight: 400; font-style: italic; }
+@font-face { font-family: 'Carlito'; src: local('Carlito Bold Italic'), url('@expo-google-fonts/carlito/700Bold_Italic/Carlito_700Bold_Italic.ttf') format('truetype'); font-weight: 700; font-style: italic; }
+@font-face { font-family: 'Caladea'; src: local('Caladea'), url('@expo-google-fonts/caladea/400Regular/Caladea_400Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; }
+@font-face { font-family: 'Caladea'; src: local('Caladea Bold'), url('@expo-google-fonts/caladea/700Bold/Caladea_700Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; }
+@font-face { font-family: 'Caladea'; src: local('Caladea Italic'), url('@expo-google-fonts/caladea/400Regular_Italic/Caladea_400Regular_Italic.ttf') format('truetype'); font-weight: 400; font-style: italic; }
+@font-face { font-family: 'Caladea'; src: local('Caladea Bold Italic'), url('@expo-google-fonts/caladea/700Bold_Italic/Caladea_700Bold_Italic.ttf') format('truetype'); font-weight: 700; font-style: italic; }
+/* MS 오피스와 함께 오는 글꼴. 없는 PC 에서는 글자 폭이 같은 글꼴로 대신해, 줄바꿈이 원본과 같게 한다. */
+@font-face { font-family: 'Calibri'; src: local('Calibri'), url('@expo-google-fonts/carlito/400Regular/Carlito_400Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; }
+@font-face { font-family: 'Calibri'; src: local('Calibri Bold'), url('@expo-google-fonts/carlito/700Bold/Carlito_700Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; }
+@font-face { font-family: 'Calibri'; src: local('Calibri Italic'), url('@expo-google-fonts/carlito/400Regular_Italic/Carlito_400Regular_Italic.ttf') format('truetype'); font-weight: 400; font-style: italic; }
+@font-face { font-family: 'Calibri'; src: local('Calibri Bold Italic'), url('@expo-google-fonts/carlito/700Bold_Italic/Carlito_700Bold_Italic.ttf') format('truetype'); font-weight: 700; font-style: italic; }
+@font-face { font-family: 'Cambria'; src: local('Cambria'), url('@expo-google-fonts/caladea/400Regular/Caladea_400Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; }
+@font-face { font-family: 'Cambria'; src: local('Cambria Bold'), url('@expo-google-fonts/caladea/700Bold/Caladea_700Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; }
+@font-face { font-family: 'Cambria'; src: local('Cambria Italic'), url('@expo-google-fonts/caladea/400Regular_Italic/Caladea_400Regular_Italic.ttf') format('truetype'); font-weight: 400; font-style: italic; }
+@font-face { font-family: 'Cambria'; src: local('Cambria Bold Italic'), url('@expo-google-fonts/caladea/700Bold_Italic/Caladea_700Bold_Italic.ttf') format('truetype'); font-weight: 700; font-style: italic; }

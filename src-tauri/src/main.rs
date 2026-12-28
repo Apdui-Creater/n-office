@@ -3,6 +3,7 @@
 mod assoc;
 mod bounds;
 mod bundles;
+mod edit;
 mod images;
 mod index;
 mod library;
@@ -31,6 +32,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use bounds::LastBounds;
 use bundles::Bundles;
+use edit::Edits;
 use images::Benches;
 use index::{Index, Stamp};
 use notes::{Loaded, Notes, Writers};
@@ -270,15 +272,16 @@ fn import_notes(app: AppHandle, window: Webview) -> Result<Option<String>, Strin
     std::fs::read_to_string(path).map(Some).map_err(|e| e.to_string())
 }
 
-/// 최근 문서, 노트, 묶음, 색인을 모두 지운다. 환경 설정과 원본 문서는 남긴다.
+/// 최근 문서, 노트, 묶음, 색인, 고치기 전 백업을 모두 지운다. 환경 설정과 원본 문서는 남긴다.
 /// 하나를 지우지 못해도 나머지는 지우고, 지우지 못한 것을 돌려준다.
 #[tauri::command(async)]
-fn clear_records(app: AppHandle, recent: State<Recent>, notes: State<Notes>, bundles: State<Bundles>) -> Vec<&'static str> {
+fn clear_records(app: AppHandle, recent: State<Recent>, notes: State<Notes>, bundles: State<Bundles>, edits: State<Edits>) -> Vec<&'static str> {
     let results = [
         ("recent", recent.clear().map_err(|e| e.to_string())),
         ("notes", notes.clear().map_err(|e| e.to_string())),
         ("bundles", bundles.clear().map_err(|e| e.to_string())),
         ("index", library::clear(&app)),
+        ("backups", edits.clear().map_err(|e| e.to_string())),
     ];
     // 열린 창은 들고 있던 노트를 버리고 다시 읽는다.
     let _ = app.emit("cleared", ());
@@ -410,6 +413,17 @@ fn main() {
             update::latest_version,
             update::open_outside,
             print::print_page,
+            edit::begin_edit,
+            edit::mark_edited,
+            edit::save_document,
+            edit::save_document_as,
+            edit::keep_draft,
+            edit::read_draft,
+            edit::drop_draft,
+            edit::backups,
+            edit::restore_backup,
+            edit::new_document,
+            edit::take_fresh,
             windows::show_home,
             windows::view_bundle,
             windows::take_task,
@@ -464,6 +478,7 @@ fn main() {
             app.manage(Bundles::load(folder.join("bundles.json")));
             app.manage(Index::open(folder.join("index.db"), library::turned_off_by_policy())?);
             app.manage(library::Jumps::default());
+            app.manage(Edits::new(&folder));
             app.manage(Notes::new(folder.join("notes")));
             assoc::refresh();
             let cwd = std::env::current_dir().unwrap_or_default();
