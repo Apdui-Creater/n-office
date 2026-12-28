@@ -136,17 +136,18 @@ export class Desk {
     return this.restored || !!this.editor?.dirty;
   }
 
-  private follow({ place, zoom, canUndo, canRedo }: EditState): void {
+  private follow({ place, zoom, canUndo, canRedo, refused }: EditState): void {
     this.refresh?.();
     this.undoButton.disabled = !canUndo;
     this.redoButton.disabled = !canRedo;
     this.saveButton.disabled = this.readOnly || !this.dirty;
     this.place.textContent = place;
     this.zoom.textContent = `${Math.round(zoom)}%`;
+    if (refused) this.say(refused);
     if (this.dirty === this.marked) return;
     this.marked = this.dirty;
     void markEdited(this.marked).catch(console.error);
-    if (this.marked && !this.readOnly) this.say('저장하지 않은 내용이 있습니다');
+    if (this.marked && !this.readOnly && !refused) this.say('저장하지 않은 내용이 있습니다');
   }
 
   private planDraft(): void {

@@ -1,7 +1,7 @@
 import type { EditorContext } from 'ooxml-core/xlsx/ui';
 import { createSpreadsheetEditorState, loadWorkbook, mountEditor, type EditorBinding } from 'xlsx-vanilla-viewer';
 import type { Editor, EditState } from './editor.ts';
-import { checkPackage, errorsIn, tallySheets } from './guard.ts';
+import { checkPackage, errorsIn, lockedCells, tallySheets } from './guard.ts';
 import { SheetBar } from './sheet-bar.ts';
 
 /** 부품의 제목 줄과 도구 줄, 상태 줄은 쓰지 않는다. 수식 줄과 시트 탭은 그대로 쓴다. */
@@ -20,6 +20,9 @@ export class SheetEditor implements Editor {
   private stop: () => void;
   private known: Set<string>;
   private sums: HTMLElement | null;
+  /** 잠근 시트마다, 잠긴 칸에 적혀 있어야 하는 것 */
+  private locked = new Map<string, string>();
+  private refused: string | undefined;
 
   private constructor(binding: EditorBinding, known: Set<string>) {
     this.binding = binding;
@@ -36,10 +39,7 @@ export class SheetEditor implements Editor {
     const state = createSpreadsheetEditorState(binding);
     const stop = state.subscribe(tell);
     this.stop = () => (watcher.disconnect(), stop(), state.dispose());
-    binding.element.addEventListener('workbook-change', () => {
-      this.onEdit?.();
-      tell();
-    });
+    binding.element.addEventListener('workbook-change', () => this.changed(tell));
   }
 
   static async open(host: HTMLElement, data: ArrayBuffer | Uint8Array, name: string): Promise<SheetEditor> {
@@ -60,11 +60,39 @@ export class SheetEditor implements Editor {
     const editor = new SheetEditor(binding, known);
     try {
       await binding.load(new Uint8Array(data.slice(0)), name);
+      // 열 때 모두 셈하라는 표시는 부품이 여는 동안 따른다. 그대로 두면 처음 적은 수식의 값이 비므로 끈다.
+      const book = binding.element.workbook!;
+      if (book.fullCalcOnLoad && !book.valuesStale) delete book.fullCalcOnLoad;
+      editor.keepsLocked();
       return editor;
     } catch (error) {
       editor.close();
       throw error;
     }
+  }
+
+  private changed(tell: () => void): void {
+    // 부품은 잠긴 칸에도 적고 붙여 넣는다. 그러면 되돌린다.
+    if (!this.keepsLocked()) {
+      this.refused = '잠긴 칸이 있는 시트라 고치지 않았습니다';
+      queueMicrotask(() => this.binding.undo());
+      return;
+    }
+    this.onEdit?.();
+    tell();
+    this.refused = undefined;
+  }
+
+  /** 잠근 시트의 잠긴 칸이 그대로인가 */
+  private keepsLocked(): boolean {
+    const book = this.binding.element.workbook!;
+    const now = new Map(book.sheets.flatMap((sheet) => {
+      const cells = lockedCells(sheet, (id = 0) => book.styles[id] ?? {});
+      return cells === undefined ? [] : [[sheet.name, cells] as const];
+    }));
+    const kept = [...now].every(([name, cells]) => (this.locked.get(name) ?? cells) === cells);
+    if (kept) this.locked = now;
+    return kept;
   }
 
   private get context(): EditorContext {
@@ -84,6 +112,7 @@ export class SheetEditor implements Editor {
       zoom: this.binding.getZoom(),
       canUndo: this.binding.canUndo(),
       canRedo: this.binding.canRedo(),
+      refused: this.refused,
     };
   }
 
@@ -109,7 +138,6 @@ export class SheetEditor implements Editor {
   concern(): string | undefined {
     const found = [...errorsIn(this.binding.element.workbook!)].filter((each) => !this.known.has(each));
     if (!found.length) return undefined;
-    for (const each of found) this.known.add(each);
     return `${found.slice(0, 5).join(', ')}${found.length > 5 ? ` 외 ${found.length - 5}칸` : ''}`;
   }
 
@@ -126,6 +154,7 @@ export class SheetEditor implements Editor {
   }
 
   saved(): void {
+    this.known = errorsIn(this.binding.element.workbook!);
     this.binding.markClean();
   }
 

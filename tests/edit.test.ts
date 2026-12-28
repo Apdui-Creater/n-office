@@ -4,7 +4,7 @@ import { Schema } from 'prosemirror-model';
 import { EditorState, TextSelection } from 'prosemirror-state';
 import { nextParagraph } from '../src/edit/enter.ts';
 import { isKorean, withHangul } from '../src/edit/fonts.ts';
-import { errorsIn, tally, tallySheets } from '../src/edit/guard.ts';
+import { errorsIn, lockedCells, tally, tallySheets } from '../src/edit/guard.ts';
 
 // 편집 부품이 쓰는 표시와 같은 이름
 const schema = new Schema({
@@ -87,4 +87,13 @@ test('엑셀에 든 값과 수식, 오류 칸을 센다', () => {
   // 빈 칸은 서식만 있는 것이라 세지 않는다.
   assert.deepEqual(cells, ['실적!A1 3', '실적!A5 "매출"', '실적!AB5 "#DIV/0!" =A1/0']);
   assert.deepEqual([...errorsIn(book)], ['실적!AB5 #DIV/0!']);
+});
+
+test('잠근 시트에서는 잠긴 칸이 바뀌었는지 안다', () => {
+  const none = { merges: [], hyperlinks: [], comments: [], conditionalFormats: [], dataValidations: [], tables: [], drawings: [] };
+  const sheet = (locked: unknown, open: unknown, sum: unknown, on = true) => ({ ...none, name: '표', protection: { sheet: on }, rows: new Map([[0, new Map<number, { value: unknown; formula?: string; styleId?: number }>([[0, { value: locked }], [1, { value: open, styleId: 1 }], [2, { value: sum, formula: 'A1+B1' }]])]]) });
+  const look = (...given: Parameters<typeof sheet>) => lockedCells(sheet(...given), (id) => (id ? { protection: { locked: false } } : {}));
+  assert.equal(look(1, 2, 3), look(1, 5, 6));
+  assert.notEqual(look(1, 2, 3), look(4, 2, 6));
+  assert.equal(look(1, 2, 3, false), undefined);
 });

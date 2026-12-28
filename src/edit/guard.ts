@@ -75,7 +75,7 @@ export function tally(model: unknown): Tally {
 interface Sheet extends Record<'merges' | 'hyperlinks' | 'comments' | 'conditionalFormats' | 'dataValidations' | 'tables' | 'drawings', unknown[]> {
   pivotTables?: unknown[];
   name: string;
-  rows: Map<number, Map<number, { value: unknown; formula?: string }>>;
+  rows: Map<number, Map<number, { value: unknown; formula?: string; styleId?: number; spillAnchor?: unknown }>>;
 }
 interface Book {
   sheets: Sheet[];
@@ -98,6 +98,17 @@ export function tallySheets({ sheets }: Book): string[] {
       .filter(({ value, formula }) => value !== null || formula)
       .map(({ at, value, formula }) => `${sheet.name}!${at} ${JSON.stringify(errorOf(value) ?? value)}${formula ? ` =${formula}` : ''}`),
   ]);
+}
+
+type Style = { protection?: { locked?: boolean } };
+
+/** 잠근 시트에서 잠긴 칸에 적힌 것. 고쳤는지 견준다. 셈해서 나온 값은 다른 칸을 따라 바뀌므로 수식만 본다. 잠그지 않은 시트면 없다. */
+export function lockedCells(sheet: Sheet & { protection?: { sheet: boolean } }, styleOf: (id: number | undefined) => Style): string | undefined {
+  if (!sheet.protection?.sheet) return undefined;
+  return [...cellsOf(sheet)]
+    .filter(({ styleId, spillAnchor }) => !spillAnchor && styleOf(styleId).protection?.locked !== false)
+    .flatMap(({ at, value, formula }) => (formula ? `${at}=${formula}` : value === null || value === undefined ? [] : `${at} ${JSON.stringify(value)}`))
+    .join('\n');
 }
 
 /** 오류가 난 칸의 자리와 오류 */

@@ -6,6 +6,8 @@ export interface EditState {
   zoom: number;
   canUndo: boolean;
   canRedo: boolean;
+  /** 방금 한 것이 되지 않은 까닭 */
+  refused?: string | undefined;
 }
 
 /** 문서를 고치는 부품이 갖출 것. Desk 는 이것만 쓰므로, 부품을 바꾸거나 형식을 더해도 Desk 는 그대로다. */
@@ -22,7 +24,7 @@ export interface Editor {
   bytes(): Promise<Uint8Array | undefined>;
   /** 저장할 내용. 다시 열어 화면의 문서와 견주어, 빠진 것이 있으면 던진다. */
   checked(): Promise<Uint8Array>;
-  /** 저장하기 전에 알릴 것. 한 번 알린 것은 다시 알리지 않는다. */
+  /** 저장하기 전에 알릴 것. 알리고도 저장한 것은 다시 알리지 않는다. */
   concern(): string | undefined;
   /** 쓰던 글을 문서에 넣는다. 넣을 수 없는 값이면 false */
   settle(): Promise<boolean>;
