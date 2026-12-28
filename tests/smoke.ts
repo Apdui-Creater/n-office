@@ -574,7 +574,7 @@ async function editWord(home: Target): Promise<void> {
   const type = (target: Target, text: string) => command(target, 'Input.insertText', { text });
   const bodyOf = async (path: string) => (await JSZip.loadAsync(readFileSync(path))).file('word/document.xml')!.async('string');
   const save = async (target: Target) => {
-    await until('저장 단추', async () => (await evaluate<boolean>(target, `!document.querySelector('.edit-top [data-icon=save]').disabled`)) || undefined);
+    await until('저장 단추', async () => (await evaluate<boolean>(target, `!document.querySelector('.edit-top [title^="원본"]').disabled`)) || undefined);
     await press(target, '저장');
     await until('저장', async () => (await said(target)).includes('저장했습니다') || undefined);
   };
