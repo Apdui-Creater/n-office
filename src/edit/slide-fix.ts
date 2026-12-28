@@ -1,0 +1,122 @@
+import JSZip from 'jszip';
+import type { PptxElement, TextSegment } from 'ooxml-core/pptx';
+import { isKorean } from './korean.ts';
+
+const SLIDE = /^ppt\/(?:slides|notesSlides)\/[^/]+\.xml$/;
+const DRAWING = 'http://schemas.openxmlformats.org/drawingml/2006/main';
+
+/** 줄 앞의 점이나 번호만 든 조각인가. 고친 뒤에는 글이 든 조각에도 그 모양이 함께 적힌다. */
+export const isBullet = ({ text, bulletInfo }: Pick<TextSegment, 'text' | 'bulletInfo'>): boolean =>
+  !!bulletInfo && (text.trim() === (bulletInfo.char ?? '') || (!!bulletInfo.autoNumType && /^\(?[^\s.)]{1,6}[.)]?$/.test(text.trim())));
+
+/**
+ * 새 슬라이드의 내용 자리에 글을 쓰면, 저장한 파일에서는 문서의 모양대로 줄 앞에 점이 붙는데 화면에는 보이지 않는다.
+ * 화면에도 같은 점이 보이도록 바꿀 것을 돌려준다. 파일에는 따로 적지 않고 문서의 모양을 따른다.
+ */
+export function withBullets(element: PptxElement): Partial<PptxElement> | undefined {
+  if (!('promptText' in element) || !element.promptText || !element.text || !element.textSegments || element.textSegments.some(({ bulletInfo }) => bulletInfo)) return undefined;
+  const { paragraphMarginLeft: marginLeft = 0, paragraphIndent: indent = 0 } = element.textStyle ?? {};
+  if (indent >= 0) return undefined;
+  const lines: TextSegment[][] = [[]];
+  for (const segment of element.textSegments) {
+    segment.text.split('\n').forEach((text, i) => {
+      if (i) lines.push([]);
+      if (text) lines.at(-1)!.push({ ...segment, text });
+    });
+  }
+  const { style } = element.textSegments[0];
+  const textSegments = lines.flatMap((line, i): TextSegment[] => [
+    ...(i ? [{ text: '\n', style }] : []),
+    ...(line.length ? [{ text: '• ', style: line[0].style, bulletInfo: { char: '•', fontFamily: 'Arial', ownedByParagraph: false } }, ...line] : []),
+  ]);
+  return { textSegments, text: textSegments.map(({ text }) => text).join(''), paragraphIndents: lines.map(() => ({ marginLeft, indent })) };
+}
+
+/** 첫 줄이 제목인 빈 표. 색은 문서의 색을 따르는 표 모양에 맡긴다. */
+export function blankTable(columns: number, rows: number, width: number, height: number): PptxElement {
+  const [w, line] = [Math.round(width * 0.7), 40];
+  return {
+    type: 'table',
+    id: `table-${crypto.randomUUID()}`,
+    name: '표',
+    x: Math.round((width - w) / 2),
+    y: Math.round((height - line * rows) / 2),
+    width: w,
+    height: line * rows,
+    tableData: {
+      rows: Array.from({ length: rows }, () => ({ height: line, cells: Array.from({ length: columns }, () => ({ text: '' })) })),
+      columnWidths: Array.from({ length: columns }, () => 1 / columns),
+      firstRowHeader: true,
+      bandedRows: true,
+      tableStyleId: '{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}',
+    },
+  };
+}
+
+/**
+ * 부품이 적은 슬라이드를 다듬는다.
+ * - 고른 한글 글꼴을 영문 자리에만 적으므로 한글 자리에도 적는다. 그러지 않으면 PowerPoint 에서 한글의 모양이 바뀌지 않는다.
+ *   처음부터 그렇게 적혀 있던 짝(known)은 만든 사람이 정한 것이므로 둔다.
+ * - 비어 있는 자리에 빈 글을 적으므로 지운다. 문단만 있어야 안내 글이 보이는 빈 자리로 다룬다.
+ * - 왼쪽에서 쓴다는 표시(a:rtl)는 본래 그러하므로 지운다. 오래된 PowerPoint 는 모르는 표시다.
+ */
+export function tidySlide(xml: string, known: ReadonlySet<string> = new Set()): string {
+  const parsed = new DOMParser().parseFromString(xml, 'application/xml');
+  let changed = false;
+  for (const latin of parsed.getElementsByTagNameNS(DRAWING, 'latin')) {
+    const font = latin.getAttribute('typeface') ?? '';
+    const own = latin.parentElement!;
+    if (!isKorean(font) || !/^(?:rPr|endParaRPr)$/.test(own.localName) || known.has(pairOf(latin))) continue;
+    const old = eaOf(latin);
+    if (old?.getAttribute('typeface') === font) continue;
+    const made = old ?? parsed.createElementNS(DRAWING, 'a:ea');
+    made.setAttribute('typeface', font);
+    if (!old) latin.after(made);
+    changed = true;
+  }
+  for (const side of [...parsed.getElementsByTagNameNS(DRAWING, 'rtl')]) {
+    if (side.getAttribute('val') !== '0') continue;
+    side.remove();
+    changed = true;
+  }
+  for (const run of [...parsed.getElementsByTagNameNS(DRAWING, 'r')]) {
+    const line = run.parentElement!;
+    if (run.textContent || line.localName !== 'p' || [...line.children].some((each) => each !== run && each.localName !== 'pPr')) continue;
+    const look = [...run.children].find(({ localName }) => localName === 'rPr');
+    const end = parsed.createElementNS(DRAWING, 'a:endParaRPr');
+    for (const { name, value } of look?.attributes ?? []) end.setAttribute(name, value);
+    end.append(...(look?.children ?? []));
+    run.replaceWith(end);
+    changed = true;
+  }
+  return changed ? new XMLSerializer().serializeToString(parsed) : xml;
+}
+
+const eaOf = (latin: Element): Element | undefined => [...latin.parentElement!.children].find(({ localName }) => localName === 'ea');
+const pairOf = (latin: Element): string => `${latin.getAttribute('typeface')}\n${eaOf(latin)?.getAttribute('typeface') ?? ''}`;
+
+/** 문서에 처음부터 있던 영문과 한글 글꼴의 짝 */
+export async function fontPairs(data: ArrayBuffer | Uint8Array): Promise<Set<string>> {
+  const zip = await JSZip.loadAsync(data);
+  const pairs = new Set<string>();
+  for (const name of Object.keys(zip.files).filter((each) => SLIDE.test(each))) {
+    const xml = await zip.file(name)!.async('string');
+    if (!xml.includes('latin')) continue;
+    for (const latin of new DOMParser().parseFromString(xml, 'application/xml').getElementsByTagNameNS(DRAWING, 'latin')) pairs.add(pairOf(latin));
+  }
+  return pairs;
+}
+
+export async function tidyDeck(data: Uint8Array, known: ReadonlySet<string>): Promise<Uint8Array> {
+  const zip = await JSZip.loadAsync(data);
+  let changed = false;
+  for (const name of Object.keys(zip.files)) {
+    if (!SLIDE.test(name)) continue;
+    const xml = await zip.file(name)!.async('string');
+    const next = tidySlide(xml, known);
+    if (next === xml) continue;
+    zip.file(name, next, { createFolders: false });
+    changed = true;
+  }
+  return changed ? zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }) : data;
+}

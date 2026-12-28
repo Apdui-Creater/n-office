@@ -439,7 +439,7 @@ export const dropDraft = async (): Promise<void> => (isTauri() ? invoke('drop_dr
 export const backups = async (): Promise<number[]> => (isTauri() ? invoke('backups') : []);
 export const restoreBackup = (at: number): Promise<void> => invoke('restore_backup', { at });
 /** 저장할 곳을 물어 빈 Word 문서나 엑셀 문서를 만들고 새 탭에서 고치기 시작한다. */
-export const newDocument = (kind: 'docx' | 'xlsx'): Promise<boolean> => invoke('new_document', { kind });
+export const newDocument = (kind: 'docx' | 'xlsx' | 'pptx'): Promise<boolean> => invoke('new_document', { kind });
 /** 방금 새로 만든 문서인가. 한 번만 true 이다. */
 export const takeFresh = async (): Promise<boolean> => (isTauri() ? invoke('take_fresh') : false);
 

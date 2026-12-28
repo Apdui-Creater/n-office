@@ -498,12 +498,13 @@ function openComparer(): void {
   void comparer.show(own, own ? password : '').catch(console.error);
 }
 $('compare-big').onclick = openComparer;
-const makeNew = (kind: 'docx' | 'xlsx') => newDocument(kind).catch(async (error) => {
+const makeNew = (kind: 'docx' | 'xlsx' | 'pptx') => newDocument(kind).catch(async (error) => {
   console.error(error);
   await ask('새 문서를 만들지 못했습니다', error === 'open' ? '그 파일은 N-Vkit의 다른 탭에 열려 있습니다. 다른 이름을 골라 주세요.' : '그 폴더에 저장할 수 없습니다. 다른 폴더를 골라 주세요.', '확인');
 });
 $('new-word').onclick = () => void makeNew('docx');
 $('new-sheet').onclick = () => void makeNew('xlsx');
+$('new-deck').onclick = () => void makeNew('pptx');
 
 const toolMenu = $('tool-menu');
 /** style.css 의 #tool-menu, #turn-menu 와 같다. */

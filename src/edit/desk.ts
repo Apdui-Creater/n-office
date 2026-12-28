@@ -15,6 +15,7 @@ const DRAFT_MOST = 60_000;
 const EDITORS: Record<string, (host: HTMLElement, data: ArrayBuffer, name: string) => Promise<Editor>> = {
   docx: async (...given) => (await import('./word.ts')).WordEditor.open(...given),
   xlsx: async (...given) => (await import('./sheet.ts')).SheetEditor.open(...given),
+  pptx: async (...given) => (await import('./slide.ts')).SlideEditor.open(...given),
 };
 export const canEdit = (format = ''): boolean => format in EDITORS;
 

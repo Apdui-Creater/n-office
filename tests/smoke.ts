@@ -732,6 +732,22 @@ async function editSheet(home: Target): Promise<void> {
   await sleep(1000);
   await closeTab(own);
 
+  // 다른 시트에 동적 배열이 있어도, 연 뒤에 쉬었다가 처음 적은 수식을 셈한다.
+  const spill = join(folder, '배열.xlsx');
+  cpSync('tests/fixtures/spill.xlsx', spill);
+  run([spill]);
+  const arrays = await windowOf('배열.xlsx');
+  await state(arrays, 'complete');
+  await evaluate(arrays, `document.getElementById('edit-open').click()`);
+  await state(arrays, 'editing');
+  await sleep(2000);
+  await write(arrays, 'A6', '=1+2');
+  check((await evaluate<number | null>(arrays, `document.querySelector('#edit .edit-paper > *').workbook.sheets[0].rows.get(5)?.get(0)?.value ?? null`)) === 3, '동적 배열이 든 문서에서 처음 적은 수식을 셈함');
+  await save(arrays);
+  await press(arrays, '수정 끝내기');
+  await sleep(1000);
+  await closeTab('배열.xlsx');
+
   await press(home, '새 엑셀 문서');
   await acceptPlace('새 엑셀 문서를 저장할 곳');
   const made = await windowOf('새 문서.xlsx');
@@ -746,6 +762,75 @@ async function editSheet(home: Target): Promise<void> {
   await state(read, 'complete');
   check((await evaluate<string>(read, `document.getElementById('pages').textContent`)).includes('42'), '새 엑셀 문서를 만들어 쓰고, 셈한 값까지 저장');
   await closeTab('새 문서.xlsx');
+}
+
+/** 발표 자료를 고쳐 원본에 저장하고, 새 발표 자료를 만드는지 본다. */
+async function editSlide(home: Target): Promise<void> {
+  const folder = mkdtempSync(join(tmpdir(), 'slide-'));
+  const own = '고칠 발표.pptx';
+  const file = join(folder, own);
+  cpSync('tests/fixtures/elements.pptx', file);
+  const state = (target: Target, wanted: string) => until(`${target.title} ${wanted}`, async () => (await evaluate<string>(target, 'document.body.dataset.state')) === wanted || undefined);
+  /** 슬라이드에서 몇째 것을 두 번 눌러 그 끝에 쓴다. */
+  const write = async (target: Target, order: number, text: string) => {
+    const at = await until(`${order + 1}째 칸`, () =>
+      evaluate<{ x: number; y: number } | undefined>(
+        target,
+        `(() => { const boxes = [...document.querySelector('.edit-paper').shadowRoot.querySelectorAll('[data-element-id]')].map((each) => each.getBoundingClientRect()).filter(({ x, width }) => x > 200 && width > 50);
+          const box = boxes[${order}]; return box && { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()`,
+      ),
+    );
+    for (const clickCount of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) await command(target, 'Input.dispatchMouseEvent', { type, ...at, button: 'left', buttons: 1, clickCount });
+    await until('글 쓰는 칸', async () => (await evaluate<boolean>(target, `!!document.querySelector('.edit-paper').shadowRoot.activeElement?.isContentEditable`)) || undefined);
+    for (const type of ['keyDown', 'keyUp']) await command(target, 'Input.dispatchKeyEvent', { type, key: 'End', code: 'End', windowsVirtualKeyCode: 35 });
+    await command(target, 'Input.insertText', { text });
+  };
+  const tool = (target: Target, title: string) => evaluate(target, `document.querySelector('.edit-bar button[title^="${title}"]').click()`);
+  const save = async (target: Target) => {
+    await until('저장 단추', async () => (await evaluate<boolean>(target, `!document.querySelector('.edit-top [title^="원본"]').disabled`)) || undefined);
+    await press(target, '저장');
+    await until('저장', async () => (await evaluate<string>(target, `document.querySelector('.edit-status').textContent`)).includes('저장했습니다') || undefined);
+  };
+  const partsOf = async (path: string) => {
+    const zip = await JSZip.loadAsync(readFileSync(path));
+    const slides = Object.keys(zip.files).filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name));
+    return { names: Object.keys(zip.files).filter((name) => /charts\/chart|media\/|notesSlide\d/.test(name)), slides: await Promise.all(slides.map((name) => zip.file(name)!.async('string'))) };
+  };
+  run([file]);
+  const target = await windowOf(own);
+  await state(target, 'complete');
+  await evaluate(target, `document.getElementById('edit-open').click()`);
+  await state(target, 'editing');
+  await write(target, 0, ' 고친글자');
+  await tool(target, '굵게');
+  await until('굵게', async () => (await evaluate<boolean>(target, `document.querySelector('.edit-bar [title^="굵게"]').ariaPressed === 'true'`)) || undefined);
+  await evaluate(target, `(() => { const font = document.getElementById('font-name'); font.focus(); font.value = '나눔고딕'; font.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true })); })()`);
+  await evaluate(target, `[...document.querySelectorAll('.edit-bar [popover] button')].find((each) => each.textContent === '별').click()`);
+  const shown = await shownOn(target);
+  check(shown.includes('찾아 바꾸기') && !/Microsoft|Office|OneDrive|Copilot|검토|디자인/.test(shown), '발표 자료를 고치는 화면에 N-Vkit 의 도구만 보임');
+  await shoot(target, 'edit-slide');
+  await save(target);
+  const [before, after] = [await partsOf('tests/fixtures/elements.pptx'), await partsOf(file)];
+  const written = after.slides.find((xml) => xml.includes('고친글자')) ?? '';
+  check(/ b="1"/.test(written) && written.includes('prst="star5"') && /<a:ea typeface="나눔고딕"/.test(written), '발표 자료의 글과 모양을 고치고 도형을 넣어 원본에 저장');
+  check(after.slides.length === before.slides.length && after.names.length === before.names.length, '고치지 않은 슬라이드와 차트, 노트가 남음', after.names);
+  check(readdirSync(folder).length === 1, '발표 자료를 저장하며 쓴 임시 파일이 남지 않음', readdirSync(folder));
+  await press(target, '수정 끝내기');
+  await sleep(1000);
+  await closeTab(own);
+
+  await press(home, '새 PPT 문서');
+  await acceptPlace('새 PPT 문서를 저장할 곳');
+  const made = await windowOf('새 문서.pptx');
+  await state(made, 'editing');
+  await write(made, 0, '새로 쓴 제목');
+  await save(made);
+  await press(made, '수정 끝내기');
+  await sleep(1000);
+  const read = await windowOf('새 문서.pptx');
+  await state(read, 'complete');
+  check((await evaluate<string>(read, `document.getElementById('pages').textContent`)).includes('새로 쓴 제목'), '새 발표 자료를 만들어 쓰고 저장');
+  await closeTab('새 문서.pptx');
 }
 
 /** 글자가 없는 그림 PDF 에도 펜으로 그은 대로 칠해지고, 닫았다 열어도 남고, PDF 로 저장되는지 본다. */
@@ -1626,6 +1711,7 @@ try {
   await lightScan();
   await editWord(empty);
   await editSheet(empty);
+  await editSlide(empty);
   await bundle(empty, bundled);
   await versus(empty, bundled);
   // 덮어 설치와 제거 시험에 쓸 노트를 남긴다.

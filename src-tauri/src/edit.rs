@@ -29,7 +29,7 @@ const BUSY: &str = "busy";
 const OPEN: &str = "open";
 
 /// 새로 만들 수 있는 문서. 형식, 부르는 이름, 빈 문서
-const BLANKS: &[(&str, &str, &[u8])] = &[("docx", "Word", include_bytes!("../blank/blank.docx")), ("xlsx", "엑셀", include_bytes!("../blank/blank.xlsx"))];
+const BLANKS: &[(&str, &str, &[u8])] = &[("docx", "Word", include_bytes!("../blank/blank.docx")), ("xlsx", "엑셀", include_bytes!("../blank/blank.xlsx")), ("pptx", "PPT", include_bytes!("../blank/blank.pptx"))];
 
 pub struct Edits {
     backups: PathBuf,

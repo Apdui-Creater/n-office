@@ -1,5 +1,7 @@
 import JSZip from 'jszip';
+import type { TextSegment } from 'ooxml-core/pptx';
 import { DocumentError } from '../errors.ts';
+import { isBullet } from './slide-fix.ts';
 
 function parse(xml: string): Document {
   const parsed = new DOMParser().parseFromString(xml, 'application/xml');
@@ -27,6 +29,10 @@ export async function checkEditable(data: ArrayBuffer | Uint8Array): Promise<voi
   const book = await zip.file('xl/workbook.xml')?.async('string');
   if (book && first(parse(book), 'fileSharing')) {
     throw new DocumentError('읽기 전용으로 저장한 문서입니다', '만든 사람이 읽기 전용으로 열도록 해 두었습니다. 보기만 할 수 있습니다.');
+  }
+  const deck = await zip.file('ppt/presentation.xml')?.async('string');
+  if (deck && first(parse(deck), 'modifyVerifier')) {
+    throw new DocumentError('편집을 막아 둔 문서입니다', '만든 사람이 암호 없이는 고치지 못하게 해 두었습니다. 보기만 할 수 있습니다.');
   }
   const settings = await zip.file('word/settings.xml')?.async('string');
   if (!settings) return;
@@ -117,6 +123,25 @@ export function errorsIn({ sheets }: Book): Set<string> {
     const error = errorOf(value) ?? (formula && (value === null || value === undefined) ? '값 없음' : undefined);
     return error ? [`${sheet.name}!${at} ${error}`] : [];
   })));
+}
+
+/** 슬라이드마다 든 것과 글을 한 줄씩 적는다. 저장한 파일을 다시 열어 화면의 것과 견준다. */
+export function tallySlides(slides: readonly { elements: readonly unknown[]; notes?: string | undefined; hidden?: boolean | undefined }[]): string[] {
+  return slides.map(({ elements, notes, hidden }, index) => {
+    const kinds: string[] = [];
+    const words: string[] = [];
+    const visit = (value: unknown): void => {
+      if (Array.isArray(value)) return value.forEach(visit);
+      const found = value as { type?: string; text?: string; textSegments?: Pick<TextSegment, 'text' | 'bulletInfo'>[]; children?: unknown[]; tableData?: { rows?: { cells?: { text?: string }[] }[] } };
+      // 글이 든 네모는 저장하고 열면 글 상자가 되기도 하고 도형이 되기도 한다. 새로 넣은 그림(image)은 picture 로 열린다. 줄 앞의 점과 번호는 글이 아니라 모양이다.
+      kinds.push({ text: 'shape', image: 'picture' }[found.type ?? ''] ?? found.type ?? '');
+      words.push(found.textSegments ? found.textSegments.map((each) => (isBullet(each) ? '' : each.text)).join('') : (found.text ?? ''));
+      for (const { cells } of found.tableData?.rows ?? []) words.push(...(cells ?? []).map(({ text }) => text ?? ''));
+      if (found.children) visit(found.children);
+    };
+    visit(elements);
+    return `${index + 1}${hidden ? ' 숨김' : ''} ${kinds.join(',')} ${words.join('|').replace(/\s+/g, '')} 노트 ${(notes ?? '').replace(/\s+/g, '')}`;
+  });
 }
 
 /** 저장할 파일이 온전한가. 관계가 가리키는 것이 모두 들어 있고 XML 이 깨지지 않았는지 본다. */

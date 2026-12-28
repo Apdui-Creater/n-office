@@ -3,8 +3,10 @@ import { test } from 'node:test';
 import { Schema } from 'prosemirror-model';
 import { EditorState, TextSelection } from 'prosemirror-state';
 import { nextParagraph } from '../src/edit/enter.ts';
-import { isKorean, withHangul } from '../src/edit/fonts.ts';
-import { errorsIn, lockedCells, tally, tallySheets } from '../src/edit/guard.ts';
+import { withHangul } from '../src/edit/fonts.ts';
+import { isKorean } from '../src/edit/korean.ts';
+import { errorsIn, lockedCells, tally, tallySheets, tallySlides } from '../src/edit/guard.ts';
+import { blankTable, isBullet, withBullets } from '../src/edit/slide-fix.ts';
 
 // 편집 부품이 쓰는 표시와 같은 이름
 const schema = new Schema({
@@ -96,4 +98,37 @@ test('잠근 시트에서는 잠긴 칸이 바뀌었는지 안다', () => {
   assert.equal(look(1, 2, 3), look(1, 5, 6));
   assert.notEqual(look(1, 2, 3), look(4, 2, 6));
   assert.equal(look(1, 2, 3, false), undefined);
+});
+
+test('셈한 값이 없는 수식도 오류로 센다', () => {
+  const none = { merges: [], hyperlinks: [], comments: [], conditionalFormats: [], dataValidations: [], tables: [], drawings: [] };
+  const book = { sheets: [{ ...none, name: '표', rows: new Map([[5, new Map([[0, { value: null, formula: '1+2' }], [1, { value: 3, formula: '1+2' }], [2, { value: null }]])]]) }] };
+  assert.deepEqual([...errorsIn(book)], ['표!A6 값 없음']);
+});
+
+test('슬라이드에서 글이나 그림이 빠지면 알고, 부품이 바꾸어 적는 이름은 같게 본다', () => {
+  const dot = { text: '• ', bulletInfo: { char: '•' } };
+  const made = [{ elements: [{ type: 'text', textSegments: [dot, { text: '첫째' }] }, { type: 'image' }], notes: '노트\n둘' }];
+  const read = [{ elements: [{ type: 'shape', text: '첫째' }, { type: 'picture' }], notes: '노트 둘' }];
+  assert.deepEqual(tallySlides(made), tallySlides(read));
+  assert.notDeepEqual(tallySlides(made), tallySlides([{ ...read[0], elements: read[0].elements.slice(0, 1) }]));
+  assert.notDeepEqual(tallySlides(made), tallySlides([{ ...read[0], notes: '' }]));
+  assert.notDeepEqual(tallySlides(made), tallySlides([{ ...read[0], hidden: true }]));
+  const table = (text: string) => [{ elements: [{ type: 'table', tableData: { rows: [{ cells: [{ text }] }] } }] }];
+  assert.notDeepEqual(tallySlides(table('가')), tallySlides(table('나')));
+});
+
+test('빈 내용 자리에 쓴 글에는 줄마다 점을 한 번만 붙인다', () => {
+  const base = { id: 'a', x: 0, y: 0, width: 1, height: 1, type: 'text', promptText: '내용', text: '가\n나', textStyle: { paragraphMarginLeft: 20, paragraphIndent: -20 }, textSegments: [{ text: '가\n나', style: {} }] } as unknown as Parameters<typeof withBullets>[0];
+  const change = withBullets(base)! as { text: string; textSegments: { text: string }[] };
+  assert.equal(change.text, '• 가\n• 나');
+  assert.equal(withBullets({ ...base, ...change } as typeof base), undefined);
+  assert.equal(withBullets({ ...base, textStyle: {} } as typeof base), undefined);
+  assert.ok(isBullet({ text: '1. ', bulletInfo: { autoNumType: 'arabicPeriod' } }) && !isBullet({ text: '가', bulletInfo: { char: '•' } }));
+});
+
+test('새 표는 슬라이드 가운데에 놓이고 칸이 비어 있다', () => {
+  const { x, width, tableData } = blankTable(3, 2, 960, 540) as { x: number; width: number; tableData: { rows: { cells: { text: string }[] }[] } };
+  assert.equal(x * 2 + width, 960);
+  assert.deepEqual(tableData.rows.map(({ cells }) => cells.map(({ text }) => text)), [['', '', ''], ['', '', '']]);
 });

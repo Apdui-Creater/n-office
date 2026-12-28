@@ -4,7 +4,7 @@ import {
   Crop, Expand, EyeOff, Minimize2, Pencil, RefreshCcw, RotateCcw,
   RotateCw, Scaling, Stamp, SunMedium, FileDigit, FoldVertical, Frame, GalleryVertical, ListChecks, Layers, Columns2, LockKeyhole, Highlighter, FormInput, Eraser, ImageUpscale, Info, House, X, Wrench, type IconNode,
   AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, FilePlus2, History, IndentDecrease, IndentIncrease, Italic, List, ListOrdered, Pilcrow, Redo2, RemoveFormatting, Replace, Save, SaveAll, Strikethrough, Type, Underline, Undo2, CircleCheck,
-  ArrowDownAZ, DecimalsArrowLeft, DecimalsArrowRight, Grid2x2, PaintBucket, Printer, Sigma, Table, TableCellsMerge, WrapText,
+  ArrowDownAZ, DecimalsArrowLeft, DecimalsArrowRight, Grid2x2, Image, Shapes, SquarePlus, PaintBucket, PanelRight, Printer, Sigma, Table, TableCellsMerge, WrapText,
 } from 'lucide';
 import { element } from './dom.ts';
 
@@ -96,6 +96,13 @@ const ICONS: Record<string, IconNode> = {
   sum: Sigma,
   grid: Table,
   sort: ArrowDownAZ,
+  'new-slide': SquarePlus,
+  slides: GalleryVertical,
+  text: Type,
+  shape: Shapes,
+  picture: Image,
+  trash: Trash2,
+  panel: PanelRight,
   view: Printer,
 };
 
