@@ -396,7 +396,6 @@ pub fn add_to_bench(app: &AppHandle, label: &str, paths: &[PathBuf]) {
     let _ = app.emit_to(label, "images-added", added);
 }
 
-/// `same` 이면 화면에 보여 준 뒤로 내용이 바뀐 파일은 넘기지 않고 "changed" 라고 알린다.
 /// 읽지 못한 까닭. 화면 쪽이 이 말로 가려 알려 준다.
 fn unread(error: io::Error) -> String {
     const SHARING_VIOLATION: i32 = 32;
@@ -409,6 +408,7 @@ fn unread(error: io::Error) -> String {
     }
 }
 
+/// `same` 이면 화면에 보여 준 뒤로 내용이 바뀐 파일은 넘기지 않고 "changed" 라고 알린다.
 #[tauri::command(async)]
 pub fn read_image(window: Webview, benches: State<Benches>, id: usize, same: bool) -> Result<Response, String> {
     let path = benches.file(window.label(), id).ok_or(NO_DOCUMENT)?;
@@ -476,6 +476,11 @@ fn suffix(tool: &str) -> Option<&'static str> {
     })
 }
 
+/// 원본이 있던 폴더가 그사이 없어졌을 수 있다.
+fn check_folder(folder: &Path) -> Result<(), String> {
+    if folder.is_dir() { Ok(()) } else { Err("저장할 폴더가 없어졌습니다. 다른 폴더를 골라 주세요".into()) }
+}
+
 /// 파일이 많이 생길 때 담을 새 폴더를 만들고 그 이름을 돌려준다.
 #[tauri::command(async)]
 pub fn start_batch(window: Webview, benches: State<Benches>, id: usize, tool: String) -> Result<String, String> {
@@ -484,6 +489,7 @@ pub fn start_batch(window: Webview, benches: State<Benches>, id: usize, tool: St
     let mut benches = benches.0.lock().unwrap();
     let bench = benches.get_mut(window.label()).ok_or(NO_DOCUMENT)?;
     let parent = bench.output.as_deref().or(source.parent()).ok_or("저장할 폴더가 없음")?;
+    check_folder(parent)?;
     let folder = new_folder(parent, &stem(&source, suffix)).map_err(|e| e.to_string())?;
     let made = name(&folder);
     bench.batch = Some(Batch(folder));
@@ -575,9 +581,7 @@ pub fn save_image(window: Webview, benches: State<Benches>, request: Request) ->
     let source = benches.file(window.label(), id).ok_or(NO_DOCUMENT)?;
     let output = benches.0.lock().unwrap().get(window.label()).and_then(|bench| bench.batch.as_ref().map(|Batch(folder)| folder.clone()).or(bench.output.clone()));
     let folder = output.as_deref().or(source.parent()).ok_or("저장할 폴더가 없음")?;
-    if !folder.is_dir() {
-        return Err("저장할 폴더가 없어졌습니다. 다른 폴더를 골라 주세요".into());
-    }
+    check_folder(folder)?;
     let saved = write_new(folder, &stem(&source, &suffix), kind, data).map_err(|e| e.to_string())?;
     let made = name(&saved);
     if let Some(bench) = benches.0.lock().unwrap().get_mut(window.label()) {

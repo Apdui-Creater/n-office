@@ -8,7 +8,6 @@ import { check, heading, imagePick, labelled, note, pills as pillRow, slider } f
 import { bytes, type Rect, type Size } from '../images/edit.ts';
 import { Editor } from '../images/worker.ts';
 import {
-  CHANGED,
   chooseOutput,
   closeBench,
   endBatch,
@@ -17,7 +16,6 @@ import {
   onImagesAdded,
   openBench,
   pickImages,
-  readImage,
   removeImage,
   saveImage,
   showSaved,
@@ -37,6 +35,7 @@ import type { Finish } from './finish.ts';
 import { Grid } from './grid.ts';
 import { pictureOf, type Picture } from './export.ts';
 import { every, ranges, type Group } from './order.ts';
+import { Original } from './original.ts';
 import { countMissed, missedNote, poorNote } from '../ocr/scan.ts';
 import { turned, type Mark, type MarkKind, type Placed } from './marks.ts';
 import { KINDS, type PrivateKind } from './private.ts';
@@ -80,8 +79,7 @@ const LOST: Record<Loss, string> = {
 /** 목록에 담은 문서나 사진. 열지 못하면 count 가 없고 note 에 까닭이 적힌다. */
 interface Entry {
   file: ImageFile;
-  /** 보기 화면이 열어 둔 내용. 원본을 읽지 못하면 이것으로 작업한다. */
-  spare?: Blob;
+  original: Original;
   row: HTMLElement;
   note: HTMLElement;
   /** 목록에 적는 페이지 수. 저장하고 나면 뒤에 결과가 붙는다. */
@@ -367,7 +365,7 @@ export class Organizer {
     const { turn } = this;
     for (const file of files) {
       const note = element('span', { className: 'recent-place' }, '여는 중…');
-      const entry: Entry = { file, spare, note, password: typeof password === 'string' ? password : password(file), what: '', row: element('li'), forms: new Set(), answers: new Map() };
+      const entry: Entry = { file, original: new Original(file, spare), note, password: typeof password === 'string' ? password : password(file), what: '', row: element('li'), forms: new Set(), answers: new Map() };
       const name = element('div', { className: 'tool-name', title: `${file.folder}\\${file.name}` }, element('b', {}, file.name), note);
       entry.row.append(name, button('×', () => this.remove(entry), { className: 'tool-remove', ariaLabel: `${file.name} 빼기`, title: '목록에서 빼기' }));
       this.entries.push(entry);
@@ -387,7 +385,8 @@ export class Organizer {
 
   private async load(entry: Entry, turn: number, seen?: Seen): Promise<void> {
     try {
-      const data = await readFile(entry);
+      const data = await entry.original.read();
+      if (entry.original.held) entry.warnings = ['원본을 읽지 못해 열어 둔 내용으로 작업'];
       const kind = detectImage(new Uint8Array(data));
       if (kind) await this.readPhoto(entry, data, kind);
       else entry.doc = await this.readPdf(entry, await this.asPdf(entry, data, !!seen));
@@ -1167,7 +1166,7 @@ export class Organizer {
       if (kind === 'pptx') return { ...(await toSlides(entry.doc!, chosen, dpi, signal, step)), kind, tool: 'word' };
       const { made, password } = entry;
       const untouched = chosen.length === entry.count && chosen.every(({ index, turns }, i) => index === i && !turns);
-      const data = made && !(untouched && isHwp(made.format)) ? await made.data.arrayBuffer() : await unchanged(entry);
+      const data = made && !(untouched && isHwp(made.format)) ? await made.data.arrayBuffer() : await entry.original.again();
       signal.throwIfAborted();
       if (made && untouched && isHwp(made.format)) {
         step('글과 표를 옮기는 중…');
@@ -1194,7 +1193,7 @@ export class Organizer {
       for (const { entry } of chosen) {
         if (opened.has(entry)) continue;
         const { file, password, count, photo } = entry;
-        const read = await unchanged(entry);
+        const read = await entry.original.again();
         signal.throwIfAborted();
         const { made } = entry;
         const data = photo ? await this.photoPages(entry, read, signal) : made ? await made.data.arrayBuffer() : read;
@@ -1611,31 +1610,7 @@ const thumbOf = (card: HTMLElement) => card.querySelector<HTMLElement>('.card-th
 
 const isHwp = (format: Format): boolean => format === 'hwp' || format === 'hwpx';
 
-/** 원본을 다시 읽는다. 목록에 담은 뒤 바뀌었으면 다루지 않는다. */
-const unchanged = ({ file, spare }: Entry): Promise<ArrayBuffer> =>
-  readImage(file.id, true).catch((error) => {
-    if (error === CHANGED) throw new Error(`${file.name}: 목록에 담은 뒤 내용이 바뀌었습니다. 파일을 빼고 다시 추가해 확인해 주세요`);
-    if (spare) return spare.arrayBuffer();
-    throw new Error(`${file.name}: ${whyUnread(error)}`);
-  });
-
-/** 까닭의 이름은 images.rs 의 unread 와 같아야 한다. */
-const UNREAD: Record<string, string> = {
-  missing: '파일이 옮겨졌거나 이름이 바뀌었거나 지워졌습니다. 지금 있는 곳에서 다시 추가해 주세요',
-  busy: '다른 프로그램이 이 파일을 쓰고 있습니다. 그 프로그램을 닫고 다시 추가해 주세요',
-  denied: '이 파일을 읽을 권한이 없습니다',
-};
-const whyUnread = (error: unknown): string => UNREAD[String(error)] ?? '파일을 읽을 수 없습니다. 파일이 있는 드라이브가 연결되어 있는지 확인해 주세요';
-
 type Maker = ((chosen: Page[], finish?: Finish) => Promise<{ data: ArrayBuffer; kind: string; tool: string; notes?: string[] }>) & { end: () => void };
-
-const readFile = (entry: Entry): Promise<ArrayBuffer> =>
-  readImage(entry.file.id).catch((error) => {
-    console.error(error);
-    if (!entry.spare) throw new DocumentError(whyUnread(error), '');
-    entry.warnings = ['원본을 읽지 못해 열어 둔 내용으로 작업'];
-    return entry.spare.arrayBuffer();
-  });
 
 function release({ doc, photo }: Entry): void {
   void doc?.loadingTask.destroy();
