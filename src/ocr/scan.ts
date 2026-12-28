@@ -11,6 +11,8 @@ export interface Reading {
   y: number;
   w: number;
   size: number;
+  /** 글자마다의 가운데 자리. 줄의 폭에 대한 비율이다. */
+  places: number[];
 }
 
 /** 한 페이지에서 읽은 것. 기운 페이지는 바로 세운 뒤의 자리다. */
@@ -76,21 +78,21 @@ function stacked(areas: Area[]): Area[] {
   return made;
 }
 
-/** 읽어야 할 자리. 글이 거의 없는 스캔이면 'whole', 글과 스캔이 섞였으면 아직 글이 없는 큰 그림들, 읽을 것이 없으면 빈 목록 */
-export async function toRead(page: PDFPageProxy): Promise<'whole' | Area[]> {
+/** 읽어야 할 자리. 글이 거의 없는 스캔이면 'whole', 글과 스캔이 섞였으면 아직 글이 없는 큰 그림들, 읽을 것이 없으면 빈 목록. again 이면 그림 위에 이미 글이 있어도 다시 읽는다. */
+export async function toRead(page: PDFPageProxy, again = false): Promise<'whole' | Area[]> {
   const { items } = await page.getTextContent();
   const texts = items.flatMap((item) => ('str' in item && item.str.trim() ? [{ x: item.transform[4] + item.width / 2, y: item.transform[5], count: item.str.replace(/\s/g, '').length }] : []));
   const { width, height } = page.getViewport({ scale: 1, rotation: 0 });
   const pictures = await picturesOn(page);
   const count = (list: typeof texts) => list.reduce((sum, each) => sum + each.count, 0);
-  if (count(texts) < FEW && pictures.reduce((sum, { w, h }) => sum + w * h, 0) > width * height * 0.3) return 'whole';
-  return stacked(pictures).filter((area) => area.w * area.h > width * height * SHARE && Math.min(area.w, area.h) > 40 && count(texts.filter(({ x, y }) => x > area.x && x < area.x + area.w && y > area.y && y < area.y + area.h)) < COVERED);
+  if ((again || count(texts) < FEW) && pictures.reduce((sum, { w, h }) => sum + w * h, 0) > width * height * 0.3) return 'whole';
+  return stacked(pictures).filter((area) => area.w * area.h > width * height * SHARE && Math.min(area.w, area.h) > 40 && (again || count(texts.filter(({ x, y }) => x > area.x && x < area.x + area.w && y > area.y && y < area.y + area.h)) < COVERED));
 }
 
-/** 스캔한 자리의 글자를 읽는다. 읽을 자리가 없으면 비운다. keep 이면 읽지 못한 자리를 그림으로 떠 둔다. */
-export async function readScan(doc: PDFDocumentProxy, index: number, turns: number, reader: Reader, signal: AbortSignal, keep = false): Promise<Layer | undefined> {
+/** 스캔한 자리의 글자를 읽는다. 읽을 자리가 없으면 비운다. keep 이면 읽지 못한 자리를 그림으로 떠 두고, again 이면 이미 글로 적힌 자리도 읽는다. */
+export async function readScan(doc: PDFDocumentProxy, index: number, turns: number, reader: Reader, signal: AbortSignal, { keep = false, again = false } = {}): Promise<Layer | undefined> {
   const page = await doc.getPage(index + 1);
-  const wanted = await toRead(page);
+  const wanted = await toRead(page, again);
   if (!wanted.length) return undefined;
   const view = page.getViewport({ scale: 1, rotation: (page.rotate + turns * 90) % 360 });
   const areas =
@@ -106,7 +108,7 @@ export async function readScan(doc: PDFDocumentProxy, index: number, turns: numb
     const scale = canvas.width / view.width;
     const { texts, missed, rules, tilt, poor, bare } = await reader.read(canvas, scale * 72, keep);
     // 페이지 번호처럼 이미 글로 적힌 것은 두 번 넣지 않는다.
-    const { items } = await page.getTextContent();
+    const { items } = again ? { items: [] } : await page.getTextContent();
     const known = items.flatMap((item) => {
       if (!('str' in item) || !item.str.trim()) return [];
       const [, , c, d, e, f] = Util.transform(view.transform, item.transform);
@@ -119,7 +121,7 @@ export async function readScan(doc: PDFDocumentProxy, index: number, turns: numb
     const lines = placed(poor ? [] : texts);
     const sizes = sizesOf(lines);
     return {
-      readings: lines.map(({ text, x, y, w, h }, i) => ({ text, x, y: y + h / 2 + sizes[i] * 0.36, w, size: sizes[i] })),
+      readings: lines.map(({ text, places, x, y, w, h }, i) => ({ text, places, x, y: y + h / 2 + sizes[i] * 0.36, w, size: sizes[i] })),
       rules: rules.map(({ x1, y1, x2, y2, width }) => ({ x1: x1 / scale, y1: y1 / scale, x2: x2 / scale, y2: y2 / scale, width: width / scale })),
       missed: placed(missed),
       tilt,

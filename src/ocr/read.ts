@@ -35,10 +35,15 @@ const SHORT = 0.65;
 /** 모델에 넣을 글줄 그림의 폭. 높이는 LINE 이다. */
 export const widthOf = ({ w, h }: Spot): number => Math.min(3200, Math.max(16, Math.round((w / h) * LINE)));
 
-/** 자신이 없는 글은 비운다. 얼룩이나 도장을 글로 읽은 것이 많다. */
-export async function readLine(photo: Photo, { recognize, letters }: Pick<Models, 'recognize' | 'letters'>): Promise<{ text: string; sure: number }> {
+/** 자신이 없는 글은 비운다. 얼룩이나 도장을 글로 읽은 것이 많다. places 는 글자마다의 가운데 자리로, 줄의 폭에 대한 비율이다. */
+export async function readLine(photo: Photo, { recognize, letters }: Pick<Models, 'recognize' | 'letters'>): Promise<{ text: string; sure: number; places: number[] }> {
   const { read, at, steps, sure } = decode(await recognize(tensor(photo, [0.5, 0.5, 0.5], [0.5, 0.5, 0.5])), letters);
-  return { text: sure > (read.length > 3 ? SURE : SHORT) ? spaced(read, at, steps, photo).normalize('NFC').trim() : '', sure };
+  if (sure <= (read.length > 3 ? SURE : SHORT)) return { text: '', sure, places: [] };
+  const pieces = spacing(read, at, steps, photo).map((piece) => piece.normalize('NFC'));
+  const whole = pieces.join('');
+  const text = whole.trim();
+  const from = whole.length - whole.trimStart().length;
+  return { text, sure, places: pieces.flatMap((piece, i) => Array.from({ length: piece.length }, () => (at[i] + 0.5) / steps)).slice(from, from + text.length) };
 }
 
 /** 그림의 폭과 높이는 32의 배수여야 한다. */
@@ -112,7 +117,10 @@ export function decode({ data, dims }: Tensor, letters: string[]): { read: strin
 }
 
 /** 모델은 띄어쓰기를 자주 빠뜨린다. 글자 사이의 빈 자리를 그림에서 재어 채운다. */
-export function spaced(read: string[], at: number[], steps: number, { data, width, height }: Photo): string {
+export const spaced = (read: string[], at: number[], steps: number, photo: Photo): string => spacing(read, at, steps, photo).join('');
+
+/** 글자마다, 앞을 띄어야 하면 빈칸을 붙인 것 */
+function spacing(read: string[], at: number[], steps: number, { data, width, height }: Photo): string[] {
   // 바탕보다 짙은 점이 없는 세로줄
   const light = new Float32Array(width);
   let [low, high] = [255, 0];
@@ -153,14 +161,12 @@ export function spaced(read: string[], at: number[], steps: number, { data, widt
   const inner = middle(tight);
   const outer = Math.max(inner + height * 0.16, loose.length > 1 ? middle(loose) : inner + height * 0.26);
   const enough = inner + (outer - inner) * 0.6;
-  return read
-    .map((letter, i) => {
-      const before = read[i - 1];
-      if (!i || before === ' ' || letter === ' ' || gaps[i] < enough) return letter;
-      const close = /[([{‘“「『<·]/.test(before) || /[)\]}’”」』>·,.:;]/.test(letter) || (/[\d.,-]/.test(before) && /[\d.,-]/.test(letter));
-      return close ? letter : ` ${letter}`;
-    })
-    .join('');
+  return read.map((letter, i) => {
+    const before = read[i - 1];
+    if (!i || before === ' ' || letter === ' ' || gaps[i] < enough) return letter;
+    const close = /[([{‘“「『<·]/.test(before) || /[)\]}’”」』>·,.:;]/.test(letter) || (/[\d.,-]/.test(before) && /[\d.,-]/.test(letter));
+    return close ? letter : ` ${letter}`;
+  });
 }
 
 /** 짙은 점이 없는 빈 자리인지 */

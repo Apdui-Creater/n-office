@@ -3,7 +3,7 @@ import type { Photo, Tensor } from '../ai/photo.ts';
 import { findLines, readLine, type Found } from './read.ts';
 
 export type OcrJob = { find: Photo } | { read: Photo[] };
-export type OcrReply = { found: Found } | { texts: string[] } | { failed: string };
+export type OcrReply = { found: Found } | { texts: { text: string; places: number[] }[] } | { failed: string };
 
 declare const self: Worker;
 
@@ -23,7 +23,10 @@ self.onmessage = async ({ data: job }: MessageEvent<OcrJob>) => {
     else {
       const models = { recognize: await recognize(), letters: await letters() };
       reply = { texts: [] };
-      for (const photo of job.read) reply.texts.push((await readLine(photo, models)).text);
+      for (const photo of job.read) {
+        const { text, places } = await readLine(photo, models);
+        reply.texts.push({ text, places });
+      }
     }
   } catch (error) {
     console.error(error);

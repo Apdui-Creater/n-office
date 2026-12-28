@@ -71,7 +71,7 @@ export async function pdfToWord(doc: PDFDocumentProxy, pages: Turned[], scans: b
       step(`글과 표를 찾는 중… ${i + 1} / ${pages.length}페이지`);
       const { index, turns } = pages[i];
       const leaf = await readLeaf(doc, index, turns, painter);
-      const layer = scans && (await readScan(doc, index, turns, reader, signal, true));
+      const layer = scans && (await readScan(doc, index, turns, reader, signal, { keep: true }));
       if (layer && layer.poor) poor.push(i + 1);
       if (!layer || !layer.readings.length || layer.width !== leaf.width) return leaf;
       read = true;

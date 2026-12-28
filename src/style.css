@@ -483,10 +483,9 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 .task-save input { flex: 1; min-width: 0; font: inherit; padding: 6px 9px; }
 /* 크게 펼친 페이지. 겹 안의 자리는 페이지에 대한 비율이고, --pt 는 페이지에서의 1pt 다. */
 .sheets { --zoom: 1; flex: 1; min-height: 0; overflow: auto; padding: 4px 8px; }
-.sheets[data-pen='light'] { --cursor: var(--pen, crosshair); }
-.sheets[data-pen='cover'] { --cursor: crosshair; }
-.sheets[data-pen='light'] .on-sheet[data-kind='light']:not(:focus, :focus-within) { cursor: var(--cursor); outline: 0; }
-.sheets[data-pen='light'] .on-sheet[data-kind='light']:not(:focus, :focus-within) > * { display: none; }
+.sheets:is([data-pen='light'], [data-pen='cover']) { --cursor: var(--pen, crosshair); }
+.sheets:is([data-pen='light'], [data-pen='cover']) .on-sheet:is([data-kind='light'], [data-kind='cover']):not(:focus, :focus-within) { cursor: var(--cursor); outline: 0; }
+.sheets:is([data-pen='light'], [data-pen='cover']) .on-sheet:is([data-kind='light'], [data-kind='cover']):not(:focus, :focus-within) > * { display: none; }
 .sheets[data-pen='text'] { --cursor: text; }
 .sheets[data-pen='memo'], .sheets[data-pen='image'] { --cursor: copy; }
 .leaf { width: calc(100% * var(--zoom)); max-width: calc(900px * var(--zoom)); margin: 0 auto 18px; }
@@ -515,6 +514,20 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 .mark-memo { opacity: 0; pointer-events: none; position: absolute; left: calc(100% + 6px); top: 0; width: 210px; height: 96px; font-size: 13px; background: #fffbe6; box-shadow: var(--shadow); user-select: text; }
 .left > .mark-memo { left: auto; right: calc(100% + 6px); }
 .on-sheet:is(:focus, :focus-within, :hover) > .mark-memo { opacity: 1; pointer-events: auto; }
+/* 가리자고 권하는 자리와, 목록에서 눌러 찾아간 자리 */
+.leaf-layer > .hint { position: absolute; pointer-events: none; outline: 1.5px dashed #8a9794; outline-offset: 1px; }
+.hint[data-chosen='true'] { outline: 2px solid #d12828; background: rgb(209 40 40 / 14%); }
+.leaf-layer > .spot { position: absolute; z-index: 2; pointer-events: none; outline: 3px solid #f08a00; outline-offset: 4px; }
+.finds { max-height: 46vh; overflow: auto; margin: 10px 0; border: 1px solid var(--line); border-radius: 8px; }
+.finds:empty { display: none; }
+.finds label { display: flex; align-items: center; gap: 8px; }
+.finds .find-kind { position: sticky; top: 0; padding: 7px 10px; background: var(--soft); font-weight: 600; font-size: 13px; }
+.finds .find { display: flex; align-items: center; gap: 8px; padding: 3px 10px; font-size: 13px; }
+.finds .find button { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; padding: 4px 0; border: 0; background: none; text-align: left; font-size: 13px; }
+.finds .find button:hover span { text-decoration: underline; }
+.finds .find span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.finds .find small { flex: none; color: var(--muted); }
+.finds .find.done span { color: var(--muted); text-decoration: line-through; }
 .mark-corner { position: absolute; right: -7px; bottom: -7px; width: 13px; height: 13px; border: 2px solid #fff; border-radius: 50%; background: var(--accent); cursor: nwse-resize; }
 .mark-erase { position: absolute; left: -11px; top: -11px; width: 20px; height: 20px; padding: 0; border-radius: 50%; line-height: 1; background: #fff; }
 .on-sheet:not(:hover, :focus, :focus-within) > :is(.mark-corner, .mark-erase) { display: none; }

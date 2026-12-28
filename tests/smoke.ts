@@ -369,7 +369,12 @@ async function hideSecrets(): Promise<void> {
   const target = await ready('번호.pdf');
   await openTool(target, '가리기');
   await until('크게 펼친 페이지', async () => (await evaluate<boolean>(target, `!!document.querySelector('.leaf canvas')`)) || undefined);
-  await drawArea(target, '.leaf-page');
+  await evaluate(target, `document.querySelector('.tool-options button.primary').click()`);
+  await until('민감정보 찾기', async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-result').textContent`)).includes('찾았습니다') || undefined);
+  const found = await evaluate<string>(target, `document.querySelector('.finds').textContent`);
+  check(['본문', '본문의 계좌번호', '양식 칸', '메모'].every((name) => found.includes(SECRETS[name as keyof typeof SECRETS])), '가릴 번호를 찾아 목록으로 보여 줌', found);
+  check(await evaluate<boolean>(target, `document.querySelector('#pdf-tools .tool-save').disabled`), '고른 것을 가리기 전에는 저장하지 못함');
+  await press(target, '고른');
   await shoot(target, 'pdf-hide-secrets');
   const hidden = await save(target, '가리기', '번호_가림.pdf');
   const left = await traces(new Uint8Array(readFileSync(hidden)));
@@ -455,6 +460,16 @@ async function readScan(): Promise<void> {
   await save('Word·PPT로');
   const word = await (await JSZip.loadAsync(readFileSync(join(folder, '스캔.docx')))).file('word/document.xml')!.async('string');
   check(word.includes('<w:tbl>') && word.includes('홍길동'), '스캔을 Word로');
+  await press(target, '가리기');
+  await until('크게 펼친 스캔', async () => (await evaluate<boolean>(target, `!!document.querySelector('.leaf canvas')`)) || undefined);
+  await evaluate(target, `document.querySelector('.tool-options button.primary').click()`);
+  await until('스캔에서 찾기', async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-result').textContent`)).includes('찾았습니다') || undefined);
+  const listed = await evaluate<string>(target, `document.querySelector('.finds').textContent`);
+  check(listed.includes('홍길동'), '그림으로 된 PDF에서도 가릴 것을 찾음', listed);
+  await press(target, '고른');
+  await shoot(target, 'scan-hide');
+  await save('가리기');
+  check((await PDFDocument.load(readFileSync(join(folder, '스캔_가림.pdf')))).getPageCount() > 0, '찾은 것을 한 번에 가려 저장');
 }
 
 /** 한글 문서의 글을 바꾸고, 형식을 바꾸고, 나누고, 암호를 건 뒤 그 문서를 암호로 연다. */
@@ -582,8 +597,7 @@ async function editWord(home: Target): Promise<void> {
   let target = await windowOf(own);
   await state(target, 'complete');
   // 두 번 눌러도 편집기는 하나만 열린다.
-  await press(target, '수정');
-  await press(target, '수정');
+  await evaluate(target, `(() => { const edit = document.getElementById('edit-open'); edit.click(); edit.click(); })()`);
   await state(target, 'editing');
   check(await evaluate<boolean>(target, `document.querySelectorAll('docx-editor').length === 1 && !document.querySelector('dialog[open]')`), '[수정]을 두 번 눌러도 한 번만 열림');
   await type(target, '고친글자');

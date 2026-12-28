@@ -7,6 +7,8 @@ import type { OcrJob, OcrReply } from './ocr.worker.ts';
 /** 읽어 낸 글줄. 단위는 그림의 점이고, 기운 페이지를 바로 세운 뒤의 자리다. */
 export interface Text extends Spot {
   text: string;
+  /** 글자마다의 가운데 자리. 줄의 폭에 대한 비율이다. */
+  places: number[];
 }
 
 /** 글줄은 있는데 읽지 못한 자리. picture 는 달라고 했을 때만 있다. */
@@ -59,7 +61,7 @@ export class Reader {
       shares.map(async (share) => {
         const reply = await this.ask({ read: share.map((i) => pick(straight, spots[i], widthOf(spots[i]), LINE)) });
         if (!('texts' in reply)) throw new Error('글자를 읽지 못했습니다');
-        for (const [n, i] of share.entries()) if (reply.texts[n]) texts[i] = { ...spots[i], text: reply.texts[n] };
+        for (const [n, i] of share.entries()) if (reply.texts[n].text) texts[i] = { ...spots[i], ...reply.texts[n] };
       }),
     );
     const pen = straight.getContext('2d', { willReadFrequently: true })!;

@@ -68,7 +68,7 @@ test('읽은 글을 보이지 않게, 제자리에 얹는다', async () => {
   const doc = await PDFDocument.create();
   const page = doc.addPage([300, 400]);
   const font = await doc.embedFont(StandardFonts.Helvetica);
-  drawHidden(page, { readings: [{ text: 'Scanned line', x: 50, y: 100, w: 120, size: 14 }], rules: [], missed: [], poor: false, bare: true, tilt: 0, width: 300, height: 400 }, { font, known: new Set(font.getCharacterSet()), check: () => undefined });
+  drawHidden(page, { readings: [{ text: 'Scanned line', x: 50, y: 100, w: 120, size: 14, places: [] }], rules: [], missed: [], poor: false, bare: true, tilt: 0, width: 300, height: 400 }, { font, known: new Set(font.getCharacterSet()), check: () => undefined });
   const made = await getDocument({ data: await doc.save(), verbosity: 0, standardFontDataUrl: 'node_modules/pdfjs-dist/standard_fonts/' }).promise;
   const { items } = await (await made.getPage(1)).getTextContent();
   const [item] = items.filter((each) => 'str' in each && each.str.trim());
