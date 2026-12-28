@@ -77,3 +77,43 @@ test('줄이 바뀌며 끊긴 번호는 두 줄을 함께 가린다', () => {
   assert.equal(rest.length, 0);
   assert.deepEqual([found.kind, found.text, found.spans], ['resident', '900101-1234567', [{ row: 0, from: 4, to: 11 }, { row: 1, from: 0, to: 7 }]]);
 });
+
+test('직함이나 말이 앞뒤에 붙은 이름과 다르게 적은 번호도 찾는다', () => {
+  for (const [text, name] of [['사내이사 박철수', '박철수'], ['감사 김영희', '김영희'], ['이사 홍길동', '홍길동'], ['연대보증인 홍길동', '홍길동'], ['각자대표 홍길동', '홍길동'], ['담당: 박지성', '박지성'], ['홍길동 드림', '홍길동']]) assert.deepEqual(found(text), [['name', name]], text);
+  const cases: [string, [PrivateKind, string][]][] = [
+    ['900101~1234567', [['resident', '900101~1234567']]],
+    ['900101 1234567', [['resident', '900101 1234567']]],
+    ['생년월일 90.01.01', [['birth', '90.01.01']]],
+    ['여권 M 12345678', [['passport', 'M 12345678']]],
+    ['PM1234567', [['passport', 'PM1234567']]],
+    ['110123456789 신한은행', [['account', '110123456789']]],
+    ['휴대폰 1012345678', [['phone', '1012345678']]],
+  ];
+  for (const [text, want] of cases) assert.deepEqual(found(text), want, text);
+  for (const text of ['감사 보고서', '이사 회의록', '담당 부서', '감사 의견', '이사 선임의 건', '보증인 확인', '감사 드립니다', '사외이사 후보', '대표자 변경']) assert.deepEqual(found(text), [], text);
+});
+
+test('표의 제목을 보고 그 아래의 번호를 찾는다', () => {
+  const rows = [
+    row(['예금주', 0], ['계좌번호', 80], ['주민등록번호', 240], ['여권번호', 400], ['연락처', 520], ['금액', 640]),
+    row(['홍길동', 0], ['12345678901234', 60], ['900101', 240], ['M 12345678', 400], ['123-4567', 520], ['12345678', 640]),
+    row(['김하나', 0], ['123-456789', 80], ['910203', 240], ['-', 400], ['234-5678', 520], ['87654321', 640]),
+  ];
+  assert.deepEqual(
+    findPrivate(rows).map(({ text }) => text).sort(),
+    ['123-4567', '123-456789', '12345678901234', '234-5678', '900101', '910203', 'M 12345678', '김하나', '홍길동'],
+  );
+});
+
+test('줄이 바뀐 주소는 다음 줄까지 가린다', () => {
+  const spans = (...lines: string[]) => findPrivate(lines.map((line) => row([line, 0]))).map(({ kind, spans }) => [kind, ...spans.map(({ row, from, to }) => lines[row].slice(from, to))]);
+  assert.deepEqual(spans('주소: 서울특별시 강남구 가나로 123,', '101동 1001호 (우편)'), [['address', '서울특별시 강남구 가나로 123,', '101동 1001호']]);
+  assert.deepEqual(spans('본점은 서울특별시 강남구 테헤란로', '123, 101동에 둔다'), [['address', '서울특별시 강남구 테헤란로', '123, 101동']]);
+  assert.deepEqual(spans('서울특별시 강남구 가나로 123', '제3조 2항에 따른다'), [['address', '서울특별시 강남구 가나로 123']]);
+});
+
+test('아주 긴 글도 금방 본다', () => {
+  const start = Date.now();
+  for (const each of ['a', '1', '1 ', '가', '1-', 'a.', '@a', '동', '1동', '서울 ', '가1호 ']) inLine(each.repeat(20_000 / each.length));
+  assert.ok(Date.now() - start < 2_000);
+});

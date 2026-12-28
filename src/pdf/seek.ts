@@ -101,15 +101,6 @@ export function spread(text: string, w: number, size: number, known?: Map<string
   };
 }
 
-/** 글자 인식은 글자의 가운데만 알려 준다. 옆 글자와의 가운데를 끝으로 본다. */
-function between(places: number[], w: number, size: number): Pick<Piece, 'left' | 'right'> {
-  const pad = size * 0.15;
-  return {
-    left: places.map((place, i) => (i ? ((places[i - 1] + place) / 2) * w - pad : 0)),
-    right: places.map((place, i) => (i < places.length - 1 ? ((place + places[i + 1]) / 2) * w + pad : w)),
-  };
-}
-
 /** PDF 에 글로 적힌 것 */
 async function written(page: PDFPageProxy, turns: number): Promise<Pick<Leaf, 'pieces' | 'wholes' | 'width' | 'height'>> {
   const view = page.getViewport({ scale: 1, rotation: (page.rotate + turns * 90) % 360 });
@@ -131,7 +122,7 @@ async function written(page: PDFPageProxy, turns: number): Promise<Pick<Leaf, 'p
     return [{ text, x, y, angle: Math.atan2(b, a), w: item.width, size, ...spread(text, item.width, size, fonts?.get(item.fontName)) }];
   });
   const wholes = ((await page.getAnnotations()) as { rect: number[]; subtype?: string; hidden?: boolean; fieldValue?: unknown; contentsObj?: { str?: string }; url?: string }[]).flatMap(({ rect, fieldValue, contentsObj, url }): Whole[] => {
-    const texts = [typeof fieldValue === 'string' ? fieldValue : '', contentsObj?.str ?? '', url?.startsWith('mailto:') ? '' : (url ?? '')].filter((text) => text.trim());
+    const texts = [[fieldValue].flat().filter((value) => typeof value === 'string').join(' '), contentsObj?.str ?? '', url?.startsWith('mailto:') ? '' : (url ?? '')].filter((text) => text.trim());
     if (!texts.length) return [];
     const [x1, y1] = view.convertToViewportPoint(rect[0], rect[1]) as number[];
     const [x2, y2] = view.convertToViewportPoint(rect[2], rect[3]) as number[];
@@ -144,9 +135,19 @@ async function written(page: PDFPageProxy, turns: number): Promise<Pick<Leaf, 'p
 /** 글자 인식으로 읽은 것. 기운 페이지는 원래 자리로 되돌린다. */
 export function scannedPieces({ readings, tilt, width, height }: Pick<Layer, 'readings' | 'tilt' | 'width' | 'height'>): Piece[] {
   const [cos, sin] = [Math.cos(tilt), Math.sin(tilt)];
-  return readings.map(({ text, x, y, w, size, places }) => {
+  return readings.map(({ text, x, y, w, size, spans }) => {
     const [across, down] = [x - width / 2, y - height / 2];
-    return { text, x: width / 2 + across * cos - down * sin, y: height / 2 + across * sin + down * cos, angle: tilt, w, size, ...between(places, w, size) };
+    const pad = size * 0.08;
+    return {
+      text,
+      x: width / 2 + across * cos - down * sin,
+      y: height / 2 + across * sin + down * cos,
+      angle: tilt,
+      w,
+      size,
+      left: spans.map(([left]) => left * w - pad),
+      right: spans.map(([, right]) => right * w + pad),
+    };
   });
 }
 
@@ -211,7 +212,7 @@ function cover({ pieces, starts }: { pieces: Piece[]; starts: number[] }, from: 
     if (last < start) return [];
     const [left, right] = [Math.min(...piece.left.slice(start, last + 1)), Math.max(...piece.right.slice(start, last + 1))];
     const [cos, sin] = [Math.cos(piece.angle), Math.sin(piece.angle)];
-    const [above, below] = [piece.size * 0.98, piece.size * 0.3];
+    const [above, below] = [piece.size * 1.04, piece.size * 0.32];
     const parts = Math.max(1, Math.min(40, Math.ceil(((right - left) * Math.min(Math.abs(cos), Math.abs(sin))) / (piece.size * 0.35))));
     return Array.from({ length: parts }, (_, part) => {
       const [a, b] = [left + ((right - left) * part) / parts, left + ((right - left) * (part + 1)) / parts];

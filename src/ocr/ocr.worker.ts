@@ -1,9 +1,9 @@
 import { once, openModel } from '../ai/ort.ts';
 import type { Photo, Tensor } from '../ai/photo.ts';
-import { findLines, readLine, type Found } from './read.ts';
+import { findLines, readLine, type Found, type Span } from './read.ts';
 
 export type OcrJob = { find: Photo } | { read: Photo[] };
-export type OcrReply = { found: Found } | { texts: { text: string; places: number[] }[] } | { failed: string };
+export type OcrReply = { found: Found } | { texts: { text: string; spans: Span[] }[] } | { failed: string };
 
 declare const self: Worker;
 
@@ -24,8 +24,8 @@ self.onmessage = async ({ data: job }: MessageEvent<OcrJob>) => {
       const models = { recognize: await recognize(), letters: await letters() };
       reply = { texts: [] };
       for (const photo of job.read) {
-        const { text, places } = await readLine(photo, models);
-        reply.texts.push({ text, places });
+        const { text, spans } = await readLine(photo, models);
+        reply.texts.push({ text, spans });
       }
     }
   } catch (error) {

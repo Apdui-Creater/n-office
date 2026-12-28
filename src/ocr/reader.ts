@@ -1,14 +1,14 @@
 import type { Photo } from '../ai/photo.ts';
 import { Pool } from '../ai/pool.ts';
 import { findRules, type Stroke } from './rules.ts';
-import { inkOutside, isBlank, LINE, widthOf, type Found, type Spot } from './read.ts';
+import { inkOutside, isBlank, LINE, widthOf, type Found, type Span, type Spot } from './read.ts';
 import type { OcrJob, OcrReply } from './ocr.worker.ts';
 
 /** 읽어 낸 글줄. 단위는 그림의 점이고, 기운 페이지를 바로 세운 뒤의 자리다. */
 export interface Text extends Spot {
   text: string;
-  /** 글자마다의 가운데 자리. 줄의 폭에 대한 비율이다. */
-  places: number[];
+  /** 글자마다의 왼쪽 끝과 오른쪽 끝. 줄의 폭에 대한 비율이다. */
+  spans: Span[];
 }
 
 /** 글줄은 있는데 읽지 못한 자리. picture 는 달라고 했을 때만 있다. */

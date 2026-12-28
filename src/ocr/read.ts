@@ -18,6 +18,9 @@ export interface Spot {
   h: number;
 }
 
+/** 줄의 폭에 대한 비율 */
+export type Span = [left: number, right: number];
+
 export interface Found {
   spots: Spot[];
   /** 페이지가 오른쪽 아래로 기운 각도(라디안) */
@@ -35,15 +38,16 @@ const SHORT = 0.65;
 /** 모델에 넣을 글줄 그림의 폭. 높이는 LINE 이다. */
 export const widthOf = ({ w, h }: Spot): number => Math.min(3200, Math.max(16, Math.round((w / h) * LINE)));
 
-/** 자신이 없는 글은 비운다. 얼룩이나 도장을 글로 읽은 것이 많다. places 는 글자마다의 가운데 자리로, 줄의 폭에 대한 비율이다. */
-export async function readLine(photo: Photo, { recognize, letters }: Pick<Models, 'recognize' | 'letters'>): Promise<{ text: string; sure: number; places: number[] }> {
+/** 자신이 없는 글은 비운다. 얼룩이나 도장을 글로 읽은 것이 많다. spans 는 글자마다의 왼쪽 끝과 오른쪽 끝이다. */
+export async function readLine(photo: Photo, { recognize, letters }: Pick<Models, 'recognize' | 'letters'>): Promise<{ text: string; sure: number; spans: Span[] }> {
   const { read, at, steps, sure } = decode(await recognize(tensor(photo, [0.5, 0.5, 0.5], [0.5, 0.5, 0.5])), letters);
-  if (sure <= (read.length > 3 ? SURE : SHORT)) return { text: '', sure, places: [] };
+  if (sure <= (read.length > 3 ? SURE : SHORT)) return { text: '', sure, spans: [] };
   const pieces = spacing(read, at, steps, photo).map((piece) => piece.normalize('NFC'));
   const whole = pieces.join('');
   const text = whole.trim();
   const from = whole.length - whole.trimStart().length;
-  return { text, sure, places: pieces.flatMap((piece, i) => Array.from({ length: piece.length }, () => (at[i] + 0.5) / steps)).slice(from, from + text.length) };
+  const ends = spansOf(read, at, steps, photo);
+  return { text, sure, spans: pieces.flatMap((piece, i) => Array.from({ length: piece.length }, () => ends[i])).slice(from, from + text.length) };
 }
 
 /** 그림의 폭과 높이는 32의 배수여야 한다. */
@@ -118,6 +122,43 @@ export function decode({ data, dims }: Tensor, letters: string[]): { read: strin
 
 /** 모델은 띄어쓰기를 자주 빠뜨린다. 글자 사이의 빈 자리를 그림에서 재어 채운다. */
 export const spaced = (read: string[], at: number[], steps: number, photo: Photo): string => spacing(read, at, steps, photo).join('');
+
+/**
+ * 글자마다 차지하는 자리. 모델은 글자의 가운데쯤만 알려 주므로, 옆 글자와의 가운데와 그 사이의 가장 넓은 빈 자리 가운데 먼 쪽까지를 그 글자로 본다.
+ * 가릴 때 쓰므로 모자라는 것보다 넘치는 것이 낫다.
+ */
+export function spansOf(read: string[], at: number[], steps: number, { data, width, height }: Photo): Span[] {
+  const dark = new Uint8Array(width); // 세로줄마다 가장 짙은 정도
+  for (let x = 0; x < width; x++) for (let y = Math.round(height * 0.12); y < height * 0.88; y++) dark[x] = Math.max(dark[x], 255 - data[(y * width + x) * 4 + 1]);
+  const paper = dark.reduce((least, each) => Math.min(least, each), 255);
+  const most = dark.reduce((top, each) => Math.max(top, each), 0);
+  const blank = paper + (most - paper) * 0.35;
+  const middle = (i: number) => ((at[i] + 0.5) / steps) * width;
+  const own = [...read.keys()].filter((i) => read[i].trim());
+  const spans: Span[] = read.map((_, i) => [middle(i), middle(i)]);
+  for (const [n, i] of own.entries()) {
+    // 한글은 줄 높이의 0.7배쯤이고 숫자와 영문은 그 절반이 조금 넘는다.
+    const half = height * (read[i] > '\u2e80' ? 0.36 : 0.22);
+    const next = own[n + 1];
+    if (!n) spans[i][0] = 0;
+    if (next === undefined) {
+      spans[i][1] = width;
+      continue;
+    }
+    const [from, to] = [middle(i), middle(next)];
+    let [best, widest, start] = [(from + to) / 2, 0, -1];
+    for (let x = Math.ceil(from); x <= to; x++) {
+      if (x < to && dark[x] <= blank) start = start < 0 ? x : start;
+      else if (start >= 0) {
+        if (x - start > widest) [best, widest] = [(start + x) / 2, x - start];
+        start = -1;
+      }
+    }
+    spans[i][1] = Math.max(best, (from + to) / 2, from + half);
+    spans[next][0] = Math.min(best, (from + to) / 2, to - height * (read[next] > '\u2e80' ? 0.36 : 0.22));
+  }
+  return spans.map(([left, right]) => [Math.max(0, left / width), Math.min(1, right / width)]);
+}
 
 /** 글자마다, 앞을 띄어야 하면 빈칸을 붙인 것 */
 function spacing(read: string[], at: number[], steps: number, { data, width, height }: Photo): string[] {

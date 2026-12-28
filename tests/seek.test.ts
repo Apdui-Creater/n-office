@@ -51,7 +51,7 @@ test('페이지를 돌린 뒤에 가린 것도 알아보고, 조금이라도 드
 
 test('기운 스캔은 원래 자리로 되돌리고, 그은 자리도 줄을 따라간다', () => {
   const text = '900101-1234567';
-  const reading = { text, x: 100, y: 100, w: 400, size: 12, places: [...text].map((_, i) => (i + 0.5) / text.length) };
+  const reading = { text, x: 100, y: 100, w: 400, size: 12, spans: [...text].map((_, i): [number, number] => [i / text.length, (i + 1) / text.length]) };
   const [flat] = scannedPieces({ readings: [reading], tilt: 0, width: 600, height: 800 });
   assert.deepEqual([flat.x, flat.y], [100, 100]);
   const scanned = scannedPieces({ readings: [reading], tilt: 0.03, width: 600, height: 800 });

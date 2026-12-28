@@ -1,6 +1,6 @@
 import { OPS, Util, type PDFDocumentProxy, type PDFPageProxy } from 'pdfjs-dist';
 import { canvasOf } from '../pdf/export.ts';
-import type { Spot } from './read.ts';
+import type { Span, Spot } from './read.ts';
 import type { Missed, Reader } from './reader.ts';
 import type { Stroke } from './rules.ts';
 
@@ -11,8 +11,8 @@ export interface Reading {
   y: number;
   w: number;
   size: number;
-  /** 글자마다의 가운데 자리. 줄의 폭에 대한 비율이다. */
-  places: number[];
+  /** 글자마다의 왼쪽 끝과 오른쪽 끝. 줄의 폭에 대한 비율이다. */
+  spans: Span[];
 }
 
 /** 한 페이지에서 읽은 것. 기운 페이지는 바로 세운 뒤의 자리다. */
@@ -41,13 +41,17 @@ const FEW = 100;
 
 /** 글이 있는 페이지에서, 이만큼은 차지하는 그림만 읽는다. 로고나 도장은 읽지 않는다. */
 const SHARE = 0.06;
+/** 가릴 것을 찾을 때는 명함이나 신분증 사본처럼 작은 그림도 읽는다. */
+const SMALL = 0.003;
+/** 이보다 굽은 선이 많으면 글자를 윤곽선으로 바꾼 것일 수 있다. */
+const CURVES = 150;
 /** 그림 위에 이만큼 글이 있으면 이미 읽어 둔 것이다. */
 const COVERED = 30;
 
 type Area = Pick<Spot, 'x' | 'y' | 'w' | 'h'>;
 
 /** 그림이 놓인 자리. 단위는 돌리지 않은 페이지의 pt 이고, y 는 아래에서부터 잰다. */
-async function picturesOn(page: PDFPageProxy): Promise<Area[]> {
+async function picturesOn(page: PDFPageProxy): Promise<{ pictures: Area[]; paths: number; curves: number }> {
   const { fnArray, argsArray } = await page.getOperatorList();
   let now = [1, 0, 0, 1, 0, 0];
   const saved: number[][] = [];
@@ -64,7 +68,16 @@ async function picturesOn(page: PDFPageProxy): Promise<Area[]> {
       found.push({ x: e + Math.min(0, a) + Math.min(0, c), y: f + Math.min(0, b) + Math.min(0, d), w: Math.abs(a) + Math.abs(c), h: Math.abs(b) + Math.abs(d) });
     }
   }
-  return found;
+  // 글자를 윤곽선으로 바꾼 PDF 는 글도 그림도 없고 그린 모양만 있다.
+  const paths = argsArray.filter((_, i) => fnArray[i] === OPS.constructPath) as [number, (ArrayLike<number> | null)[]][];
+  return { pictures: found, paths: paths.length, curves: paths.reduce((sum, [, [path]]) => sum + (path ? curvesIn(path) : 0), 0) };
+}
+
+/** pdf.js 는 선을 [종류, 좌표…]로 늘어놓는다. 0 옮기기, 1 곧은 선, 2와 3 굽은 선, 4 닫기 */
+function curvesIn(path: ArrayLike<number>): number {
+  let count = 0;
+  for (let i = 0; i < path.length; i += [3, 3, 7, 5, 1][path[i]] ?? path.length) if (path[i] === 2 || path[i] === 3) count++;
+  return count;
 }
 
 /** 스캔한 그림 하나를 띠 여러 장으로 나눠 넣기도 한다. 위아래로 맞닿은 것은 잇는다. */
@@ -78,15 +91,20 @@ function stacked(areas: Area[]): Area[] {
   return made;
 }
 
-/** 읽어야 할 자리. 글이 거의 없는 스캔이면 'whole', 글과 스캔이 섞였으면 아직 글이 없는 큰 그림들, 읽을 것이 없으면 빈 목록. again 이면 그림 위에 이미 글이 있어도 다시 읽는다. */
+/** 읽어야 할 자리. 글이 거의 없는 스캔이면 'whole', 글과 스캔이 섞였으면 아직 글이 없는 큰 그림들, 읽을 것이 없으면 빈 목록. again 이면 그림 위에 이미 글이 있어도 다시 읽고, 작은 그림과 윤곽선으로 바꾼 글, 글꼴에 글자표가 없어 깨진 글도 읽는다. */
 export async function toRead(page: PDFPageProxy, again = false): Promise<'whole' | Area[]> {
   const { items } = await page.getTextContent();
   const texts = items.flatMap((item) => ('str' in item && item.str.trim() ? [{ x: item.transform[4] + item.width / 2, y: item.transform[5], count: item.str.replace(/\s/g, '').length }] : []));
   const { width, height } = page.getViewport({ scale: 1, rotation: 0 });
-  const pictures = await picturesOn(page);
+  const { pictures, paths, curves } = await picturesOn(page);
   const count = (list: typeof texts) => list.reduce((sum, each) => sum + each.count, 0);
+  if (again) {
+    const letters = items.map((item) => ('str' in item ? item.str : '')).join('').replace(/\s/g, '');
+    const broken = letters.match(/[\u0000-\u001f\u007f-\u009f\ue000-\uf8ff\ufffd]/g)?.length ?? 0;
+    if ((count(texts) < FEW && paths >= 8) || curves > CURVES || broken > letters.length * 0.2) return 'whole';
+  }
   if ((again || count(texts) < FEW) && pictures.reduce((sum, { w, h }) => sum + w * h, 0) > width * height * 0.3) return 'whole';
-  return stacked(pictures).filter((area) => area.w * area.h > width * height * SHARE && Math.min(area.w, area.h) > 40 && (again || count(texts.filter(({ x, y }) => x > area.x && x < area.x + area.w && y > area.y && y < area.y + area.h)) < COVERED));
+  return stacked(pictures).filter((area) => area.w * area.h > width * height * (again ? SMALL : SHARE) && Math.min(area.w, area.h) > (again ? 20 : 40) && (again || count(texts.filter(({ x, y }) => x > area.x && x < area.x + area.w && y > area.y && y < area.y + area.h)) < COVERED));
 }
 
 /** 스캔한 자리의 글자를 읽는다. 읽을 자리가 없으면 비운다. keep 이면 읽지 못한 자리를 그림으로 떠 두고, again 이면 이미 글로 적힌 자리도 읽는다. */
@@ -121,7 +139,7 @@ export async function readScan(doc: PDFDocumentProxy, index: number, turns: numb
     const lines = placed(poor ? [] : texts);
     const sizes = sizesOf(lines);
     return {
-      readings: lines.map(({ text, places, x, y, w, h }, i) => ({ text, places, x, y: y + h / 2 + sizes[i] * 0.36, w, size: sizes[i] })),
+      readings: lines.map(({ text, spans, x, y, w, h }, i) => ({ text, spans, x, y: y + h / 2 + sizes[i] * 0.36, w, size: sizes[i] })),
       rules: rules.map(({ x1, y1, x2, y2, width }) => ({ x1: x1 / scale, y1: y1 / scale, x2: x2 / scale, y2: y2 / scale, width: width / scale })),
       missed: placed(missed),
       tilt,

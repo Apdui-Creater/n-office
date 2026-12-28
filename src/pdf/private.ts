@@ -78,29 +78,31 @@ const isBirth = (six: string): boolean => /^\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]
 const BANK = /계\s*좌|은\s*행|예\s*금|입\s*금|농\s*협|수\s*협|신\s*협|금\s*고|뱅크|우체국|account/i;
 const CITY = '(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|충청[남북]|전북|전남|전라[남북]|경북|경남|경상[남북]|제주)(?:특별자치시|특별자치도|특별시|광역시|도|시)?';
 const STREET = '(?:[가-힣]{1,6}(?:읍|면)\\s*)?[가-힣\\d·.]{1,14}(?:로|길|동|리|가)\\s*(?:\\d+(?:번?길|가)\\s*)?(?:산\\s*)?\\d+(?:-\\d+)?(?:번지)?(?!\\d)';
-const DETAIL = '(?:[ ,]*\\(?[가-힣A-Za-z\\d·-]{1,20} ?(?:아파트|빌딩|타워|빌라|센터|오피스텔|동|층|호)(?![가-힣])\\)?)*';
+const DETAIL = '(?:[ ,]*\\d{1,5} ?(?:동|층|호)|[ ,]*\\(?[가-힣A-Za-z\\d·-]{1,20} ?(?:아파트|빌딩|타워|빌라|센터|오피스텔|동|층|호)(?![가-힣])\\)?)*';
 const DATE = '(?:19|20)\\d{2}\\s?[.\\-/년]\\s?(?:0?[1-9]|1[0-2])\\s?[.\\-/월]\\s?(?:0?[1-9]|[12]\\d|3[01])(?!\\d)\\s?일?';
 const BORN = /생\s*년\s*월\s*일|생\s*일|출\s*생/;
 
 /** 앞의 것이 먼저 자리를 차지한다. ok 는 찾은 글, 그 앞의 글, 그 뒤의 글을 보고 고른다. */
 const RULES: { kind: PrivateKind; find: RegExp; ok?: (text: string, before: string, after: string) => boolean | PrivateKind }[] = [
-  { kind: 'email', find: /[A-Za-z\d._%+-]+ ?@ ?[A-Za-z\d-]+(?: ?\. ?[A-Za-z\d-]+)* ?\. ?[A-Za-z]{2,}/g },
+  { kind: 'email', find: /(?<![A-Za-z\d._%+-])[A-Za-z\d._%+-]{1,64} ?@ ?[A-Za-z\d-]{1,63}(?: ?\. ?[A-Za-z\d-]{1,63}){0,4} ?\. ?[A-Za-z]{2,24}/g },
   {
     kind: 'resident',
     // 칸마다 한 글자씩 적은 서식도 있다.
-    find: /(?<![\d-])\d(?:[ \t]?\d){5}[ \t]?-?[ \t]?[\d*](?:[ \t]?[\d*]){6}(?![\d-])/g,
+    find: /(?<![\d-])\d(?:[ \t]?\d){5}[ \t]?[-~]?[ \t]?[\d*](?:[ \t]?[\d*]){6}(?![\d-])/g,
     ok: (text, before) => {
       const number = text.replace(/[^\d*]/g, '');
       if (/법\s*인\s*(?:등\s*록)?\s*번\s*호[^가-힣]*$/.test(before)) return 'company';
       const birth = isBirth(number.slice(0, 6)) && /[1-8]/.test(number[6]);
-      const spread = /\d[ \t]\d/.test(text) && !text.includes('-');
+      // 이름표도 붙임표도 없이 한 글자씩 떨어진 숫자는 표의 값일 때가 많다.
+      const spread = !/[-~]/.test(text) && (text.match(/[ \t]/g)?.length ?? 0) > 1;
       if (/주\s*민|외\s*국\s*인/.test(before)) return true;
-      if (/^\d+$/.test(number) && isFirm(number) && !(birth && !text.includes('-')) && /^(?:1[1-9]|2[0-9])/.test(number) && /[01]/.test(number[6])) return 'company';
+      if (/^\d+$/.test(number) && isFirm(number) && !(birth && !/[-~]/.test(text)) && /^(?:1[1-9]|2[0-9])/.test(number) && /[01]/.test(number[6])) return 'company';
       return birth && !spread;
     },
   },
   { kind: 'license', find: /(?<![\d-])(?:(?:서울|부산|대구|인천|광주|대전|울산|경기|강원|충[북남]|전[북남]|경[북남]|제주) ?\d{0,2}|1[1-9]|2[0-8]) ?- ?\d{2} ?- ?\d{6} ?- ?\d{2}(?![\d-])/g },
-  { kind: 'passport', find: /(?<![A-Za-z\d])(?:[MSRODG]\d{8}|[MSRODG]\d{3}[A-Z]\d{4})(?![A-Za-z\d])/g },
+  { kind: 'passport', find: /(?<![A-Za-z\d])(?:[MSRODG]\d{8}|[MSRODG]\d{3}[A-Z]\d{4}|P[MSRODG]\d{7})(?![A-Za-z\d])/g },
+  { kind: 'passport', find: /(?<![A-Za-z\d])[A-Z]{1,2} ?\d{3} ?[A-Z\d] ?\d{3,4}(?![A-Za-z\d])/g, ok: (_, before) => /여\s*권|passport/i.test(before) },
   {
     kind: 'card',
     find: /(?<![\d-])(?:[\d*]{4}(?:[- ]?[\d*]{4}){3}|3[47]\d{2}[- ]?\d{6}[- ]?\d{5})(?![\d-])/g,
@@ -115,6 +117,7 @@ const RULES: { kind: PrivateKind; find: RegExp; ok?: (text: string, before: stri
     find: /(?<![\d-]|\d\.)(?:\+? ?82[-. ]{0,2}(?:\(0\))?[-. ]?0?(?:1[016789]|2|[3-6]\d|70)|\(?0(?:1[016789]|2|[3-6]\d|70|80|50\d)\)?)[-. )]{0,3}[\d*]{3,4}[-. ]{0,3}\d{4}(?![\d-]|\.\d)/g,
     ok: (text) => /^0?1[016789]/.test(digits(text)) || /[-. )]/.test(text.slice(2)),
   },
+  { kind: 'phone', find: /(?<![\d-])10[-. ]?\d{4}[-. ]?\d{4}(?![\d-])/g, ok: (_, before) => /(?:휴\s*대|전\s*화|연\s*락|핸\s*드\s*폰|mobile|tel)[^\d]{0,12}$/i.test(before) },
   {
     kind: 'company',
     find: /(?<![\d-])\d{3} ?- ?\d{2} ?- ?\d{5}(?![\d-])/g,
@@ -130,18 +133,19 @@ const RULES: { kind: PrivateKind; find: RegExp; ok?: (text: string, before: stri
       return !/^(?:19|20)\d{2} ?-/.test(text) && (text.match(/-/g)?.length ?? 0) >= 2 && length >= 11 && length <= 14;
     },
   },
-  { kind: 'account', find: /(?<![\d-])\d(?: ?\d){9,15}(?![\d-])/g, ok: (_, before) => BANK.test(before) },
+  { kind: 'account', find: /(?<![\d-])\d(?: ?\d){9,15}(?![\d-])/g, ok: (_, before, after) => BANK.test(before) || BANK.test(after) },
   { kind: 'address', find: new RegExp(`(?<![가-힣])${CITY}\\s*(?:[가-힣]{1,6}(?:시|군|구)\\s*){0,3}${STREET}${DETAIL}`, 'g') },
   { kind: 'address', find: new RegExp(`(?<![가-힣])(?:[가-힣]{1,5}(?:시|군|구)\\s+){1,3}${STREET}${DETAIL}`, 'g') },
   { kind: 'birth', find: new RegExp(`(?<!\\d)${DATE}`, 'g'), ok: (_, before, after) => BORN.test(before) || /^[\s.]*(?:생|출생)/.test(after) },
+  { kind: 'birth', find: /(?<![\d.])\d{2} ?[.\-/년] ?(?:0?[1-9]|1[0-2]) ?[.\-/월] ?(?:0?[1-9]|[12]\d|3[01])(?!\d)/g, ok: (_, before) => BORN.test(before) },
   { kind: 'birth', find: /(?<![\d-])\d{6}(?![\d-])/g, ok: (text, before) => /(?:생\s*년\s*월\s*일|주\s*민\s*(?:등\s*록)?\s*번\s*호)[^\d]{0,12}$/.test(before) && isBirth(text) },
 ];
 
 const SURNAMES = '김이박최정강조윤장임한오서신권황안송류유전홍고문양손배백허남심노하곽성차주우구나진지엄채원천방공현함변염여추도소석선설마길연위표명기반왕금옥육인맹제모탁국은편용';
 const DOUBLE = '남궁|황보|제갈|선우|사공|독고|서문';
 const LABELS =
-  '성\\s*명|이\\s*름|성\\s*함|대\\s*표\\s*이\\s*사|대\\s*표\\s*자|예\\s*금\\s*주|담\\s*당\\s*자|신\\s*청\\s*인|위\\s*임\\s*인|수\\s*임\\s*인|대\\s*리\\s*인|보\\s*증\\s*인|임\\s*대\\s*인|임\\s*차\\s*인|매\\s*도\\s*인|매\\s*수\\s*인|채\\s*무\\s*자|채\\s*권\\s*자|계\\s*약\\s*자|수\\s*익\\s*자|세\\s*대\\s*주|소\\s*유\\s*자|작\\s*성\\s*자|책\\s*임\\s*자|상\\s*속\\s*인|고\\s*객\\s*명|주\\s*주\\s*명?|배\\s*우\\s*자|환\\s*자\\s*명?';
-const TITLES = '대표이사|대표|회장|사장|부회장|부사장|전무|상무|이사|감사|본부장|센터장|부장|차장|과장|대리|주임|사원|팀장|실장|변호사|회계사|세무사|교수|님|씨|귀하';
+  '성\\s*명|이\\s*름|성\\s*함|(?:각자|공동)?\\s*대\\s*표(?:\\s*자)?|(?:사\\s*내|사\\s*외|기타\\s*비상무)?\\s*이\\s*사|(?:상\\s*근|비\\s*상\\s*근)?\\s*감\\s*사|대\\s*표\\s*이\\s*사|대\\s*표\\s*자|예\\s*금\\s*주|담\\s*당(?:\\s*자)?|신\\s*청\\s*인|위\\s*임\\s*인|수\\s*임\\s*인|대\\s*리\\s*인|(?:연\\s*대\\s*)?보\\s*증\\s*인|임\\s*대\\s*인|임\\s*차\\s*인|매\\s*도\\s*인|매\\s*수\\s*인|채\\s*무\\s*자|채\\s*권\\s*자|계\\s*약\\s*자|수\\s*익\\s*자|세\\s*대\\s*주|소\\s*유\\s*자|작\\s*성\\s*자|책\\s*임\\s*자|상\\s*속\\s*인|고\\s*객\\s*명|주\\s*주\\s*명?|배\\s*우\\s*자|환\\s*자\\s*명?';
+const TITLES = '대표이사|대표|회장|사장|부회장|부사장|전무|상무|이사|감사|본부장|센터장|부장|차장|과장|대리|주임|사원|팀장|실장|변호사|회계사|세무사|교수|님|씨|귀하|드림|올림|배상|\\((?:인|서명)\\)';
 const NAME = `(?:(?:${DOUBLE})\\s?[가-힣]{1,2}|[${SURNAMES}]\\s{1,3}[가-힣]\\s{1,3}[가-힣]|[${SURNAMES}]\\s?[가-힣]{2}|[${SURNAMES}]\\s{0,3}[가-힣])`;
 const TAIL = '(?=(?:은|는|이|가|을|를|의|과|와|께|님|씨)?(?![가-힣])|\\s?\\()';
 const NAMED = new RegExp(`(?<![가-힣])(?:${LABELS})(?:\\s*\\([가-힣A-Za-z\\s]{1,8}\\))?[\\s:;·,.\\-(\\[|]{1,8}(${NAME})${TAIL}`, 'g');
@@ -169,7 +173,7 @@ export function inLine(text: string): Range[] {
     for (const match of line.matchAll(find)) {
       const { index } = match;
       const all = match[0].trimEnd();
-      const good = ok?.(all, line.slice(Math.max(0, index - 30), index), line.slice(index + all.length, index + all.length + 6)) ?? true;
+      const good = ok?.(all, line.slice(Math.max(0, index - 30), index), line.slice(index + all.length, index + all.length + 10)) ?? true;
       if (good) put(good === true ? kind : good, index, index + all.length);
     }
   }
@@ -188,24 +192,34 @@ export function inLine(text: string): Range[] {
   return made.sort((a, b) => a.from - b.from);
 }
 
-/** 표에서 '성명' 칸의 아래에 적힌 이름과 '생년월일' 칸의 아래에 적힌 날짜 */
+/** 표의 제목과 그 아래에 적히는 것. 칸 사이가 좁으면 옆 칸의 글이 이어져 있기도 하다. */
+const COLUMNS: { kind: PrivateKind; head: RegExp; value: RegExp }[] = [
+  { kind: 'name', head: HEADS, value: new RegExp(`^\\s*(${NAME})(?=\\s*$|\\s+[\\d(])`) },
+  { kind: 'birth', head: /^생년월일/, value: new RegExp(`(?<!\\d)(${DATE}|\\d{2}[.\\-/]\\d{1,2}[.\\-/]\\d{1,2}(?!\\d)|\\d{6}(?![\\d-]))`) },
+  { kind: 'resident', head: /^(?:주민|외국인)(?:등록)?번호/, value: /(?<!\d)(\d{6}(?: ?[-~]? ?[\d*]{7})?)(?!\d)/ },
+  { kind: 'account', head: /^(?:은행)?(?:입금|환불|송금|수취|출금|예금)?계좌(?:번호)?$/, value: /(?<!\d)(\d[\d -]{7,20}\d)(?!\d)/ },
+  { kind: 'passport', head: /^여권번호/, value: /(?<![A-Z\d])([A-Z]{1,2} ?\d{3} ?[A-Z\d] ?\d{3,4})(?!\d)/ },
+  { kind: 'phone', head: /^(?:연락처|(?:휴대)?전화(?:번호)?|휴대폰(?:번호)?|핸드폰(?:번호)?|팩스(?:번호)?|tel|fax|mobile)$/i, value: /(?<![A-Za-z\d])(\(?\+?\d[\d() .-]{6,16}\d)(?!\d)/ },
+  { kind: 'address', head: /^(?:주소|주소지|거주지|소재지)$/, value: /^\s*(.*[가-힣].*\d.*)$/ },
+];
+
 function underHeads(rows: Row[]): { row: number; range: Range }[] {
-  // 칸 사이가 좁으면 옆 칸의 글이 이어져 있기도 하다.
-  const name = new RegExp(`^\\s*(${NAME})(?=\\s*$|\\s+[\\d(])`);
-  const date = new RegExp(`(?<!\\d)(${DATE}|\\d{6}(?![\\d-]))`);
   return rows.flatMap((head, at) =>
     head.cells.flatMap((cell, i) => {
       const label = cell.text.replace(/\s/g, '');
-      const kind = HEADS.test(label) ? 'name' : /^생년월일/.test(label) ? 'birth' : undefined;
-      if (!kind) return [];
+      const column = COLUMNS.find((each) => each.head.test(label));
+      if (!column) return [];
+      const { kind, value } = column;
       const made: { row: number; range: Range }[] = [];
       // 제목은 가운데에, 값은 왼쪽에 맞춘 표가 많다. 옆 제목까지의 사이를 모두 그 칸으로 본다.
       const reach = cell.w * 2.5;
       const left = Math.max(cell.x - reach, head.cells[i - 1] ? head.cells[i - 1].x + head.cells[i - 1].w : -Infinity);
       const right = Math.min(cell.x + cell.w + reach, head.cells[i + 1]?.x ?? Infinity);
       for (let row = at + 1, misses = 0; row < rows.length && rows[row].page === head.page && misses < 3; row++) {
-        const [own] = rows[row].cells.flatMap(({ from, text, x, w }) => {
-          const match = x < right && x + w > left && (x > left - cell.w || x + w / 2 > left) ? (kind === 'name' ? name : date).exec(plain(text)) : null;
+        const middle = cell.x + cell.w / 2;
+        const near = [...rows[row].cells].sort((a, b) => Math.abs(a.x + a.w / 2 - middle) - Math.abs(b.x + b.w / 2 - middle));
+        const [own] = near.flatMap(({ from, text, x, w }) => {
+          const match = x < right && x + w > left && (x > left - cell.w || x + w / 2 > left) ? value.exec(plain(text)) : null;
           if (!match || (kind === 'name' && !isName(match[1]))) return [];
           const start = from + match.index + match[0].indexOf(match[1]);
           return [{ from: start, to: start + match[1].trimEnd().length }];
@@ -218,18 +232,42 @@ function underHeads(rows: Row[]): { row: number; range: Range }[] {
   );
 }
 
-/** 줄 끝에서 끊긴 번호. 앞줄의 끝과 다음 줄의 처음을 이어서 본다. */
-function overLines(rows: Row[]): Found[] {
-  return rows.flatMap((row, i) => {
-    const next = rows[i + 1];
-    if (next?.page !== row.page || !/[\d\-‐–—]\s*$/.test(row.text) || !/^\s*[\d\-‐–—]/.test(next.text)) return [];
-    const [head, tail] = [row.text.trimEnd(), next.text.split('\t')[0]];
-    const skip = tail.length - tail.trimStart().length;
-    const [found] = inLine(head + tail.trimStart()).filter(({ kind, from, to }) => kind !== 'name' && kind !== 'address' && from < head.length && to > head.length);
-    if (!found) return [];
-    const end = found.to - head.length + skip;
-    return [{ kind: found.kind, page: row.page, text: `${head.slice(found.from)}${tail.slice(skip, end)}`, spans: [{ row: i, from: found.from, to: head.length }, { row: i + 1, from: skip, to: end }] }];
-  });
+/** 줄 끝에서 끊긴 번호와 주소. 바로 아래에 이어지는 글을 붙여서 본다. */
+function overLines(rows: Row[], columns: { row: number; range: Range }[]): Found[] {
+  return rows.flatMap((row, i) =>
+    row.cells.flatMap((cell): Found[] => {
+      const head = cell.text.trimEnd();
+      // 표의 칸에 홀로 든 번호는 아래 칸의 번호와 이어지지 않는다.
+      const number = /[\d\-‐–—]$/.test(head) && !columns.some((each) => each.row === i && each.range.from < cell.from + head.length && each.range.to >= cell.from + head.length);
+      if (!number && !/[시군구]|로|길|동|읍|면|리/.test(head)) return [];
+      for (const at of [i + 1, i + 2]) {
+        const next = rows[at];
+        const under = next?.page === row.page ? next.cells.find(({ x, w }) => x < cell.x + cell.w && x + w > cell.x) : undefined;
+        if (!under) continue;
+        const skip = under.text.length - under.text.trimStart().length;
+        const tail = under.text.trimStart();
+        // 주소는 낱말 사이에서도, 낱말 안에서도 줄이 바뀐다.
+        const [found] = ['', ' ']
+          .flatMap((joint) =>
+            inLine(head + joint + tail)
+              .filter(({ kind, from, to }) => (kind === 'address' || (kind !== 'name' && number && !joint && /^[\d\-‐–—]/.test(tail))) && from < head.length && to > head.length + joint.length)
+              .map(({ kind, from, to }) => ({ kind, from, end: to - head.length - joint.length, joint })),
+          )
+          .sort((a, b) => b.end - a.end);
+        if (!found) return [];
+        const { kind, from, end, joint } = found;
+        return [
+          {
+            kind,
+            page: row.page,
+            text: `${head.slice(from)}${joint}${tail.slice(0, end)}`,
+            spans: [{ row: i, from: cell.from + from, to: cell.from + head.length }, { row: at, from: under.from + skip, to: under.from + skip + end }],
+          },
+        ];
+      }
+      return [];
+    }),
+  );
 }
 
 /** 줄마다 찾은 뒤, 찾은 이름은 이름표가 없는 곳에서도 찾는다. */
@@ -238,10 +276,11 @@ export function findPrivate(rows: Row[]): Found[] {
   const put = (row: number, range: Range) => {
     if (range.to > range.from && !ranges[row].some((each) => each.from < range.to && each.to > range.from)) ranges[row].push(range);
   };
-  const over = overLines(rows);
+  const columns = underHeads(rows);
+  const over = overLines(rows, columns);
   // 이어서 찾은 것이 한 줄만 보고 찾은 것보다 맞다.
   for (const { spans } of over) for (const { row, from, to } of spans) ranges[row] = ranges[row].filter((each) => each.to <= from || each.from >= to);
-  for (const { row, range } of underHeads(rows)) put(row, range);
+  for (const { row, range } of columns) put(row, range);
   const names = new Set(rows.flatMap(({ text }, i) => ranges[i].filter(({ kind }) => kind === 'name').map(({ from, to }) => text.slice(from, to).replace(/\s/g, ''))));
   for (const name of names) {
     if (name.length < 3) continue; // 두 글자 이름은 다른 말의 일부일 때가 많다

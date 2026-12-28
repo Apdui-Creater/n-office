@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PDFDocument, StandardFonts } from '@cantoo/pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { decode, findLines, inkOutside, isBlank, readLine, spaced } from '../src/ocr/read.ts';
+import { decode, findLines, inkOutside, isBlank, readLine, spaced, spansOf } from '../src/ocr/read.ts';
 import type { Photo } from '../src/ai/photo.ts';
 import { findRules } from '../src/ocr/rules.ts';
 import { Pool } from '../src/ai/pool.ts';
@@ -68,7 +68,7 @@ test('읽은 글을 보이지 않게, 제자리에 얹는다', async () => {
   const doc = await PDFDocument.create();
   const page = doc.addPage([300, 400]);
   const font = await doc.embedFont(StandardFonts.Helvetica);
-  drawHidden(page, { readings: [{ text: 'Scanned line', x: 50, y: 100, w: 120, size: 14, places: [] }], rules: [], missed: [], poor: false, bare: true, tilt: 0, width: 300, height: 400 }, { font, known: new Set(font.getCharacterSet()), check: () => undefined });
+  drawHidden(page, { readings: [{ text: 'Scanned line', x: 50, y: 100, w: 120, size: 14, spans: [] }], rules: [], missed: [], poor: false, bare: true, tilt: 0, width: 300, height: 400 }, { font, known: new Set(font.getCharacterSet()), check: () => undefined });
   const made = await getDocument({ data: await doc.save(), verbosity: 0, standardFontDataUrl: 'node_modules/pdfjs-dist/standard_fonts/' }).promise;
   const { items } = await (await made.getPage(1)).getTextContent();
   const [item] = items.filter((each) => 'str' in each && each.str.trim());
@@ -105,4 +105,15 @@ test('끝난 일은 그만두기 신호에 매달려 있지 않는다', async ()
   const pool = new Pool<number, number>(() => worker, stop.signal, 1);
   assert.deepEqual(await Promise.all([1, 2, 3].map((job) => pool.ask(job, []))), [2, 4, 6]);
   assert.equal(held, 1); // 모두 닫으려고 만들 때 단 것 하나
+});
+
+test('글자마다의 자리는 앞의 빈칸에 끌려가지 않고 글자를 모두 담는다', () => {
+  // 폭 100, 높이 20 인 줄에 글자 네 개: 0~18, 20~38, 50~68, 70~88
+  const [width, height] = [100, 20];
+  const data = new Uint8ClampedArray(width * height * 4).fill(255);
+  const ink = [[0, 18], [20, 38], [50, 68], [70, 88]];
+  for (const [from, to] of ink) for (let x = from; x < to; x++) for (let y = 4; y < 16; y++) data.fill(0, (y * width + x) * 4, (y * width + x) * 4 + 3);
+  // 모델이 알려 준 자리가 가운데에서 조금씩 어긋나 있다.
+  const spans = spansOf(['성', '명', ' ', '홍', '길'], [12, 26, 44, 62, 76], 100, { data, width, height });
+  for (const [i, at] of [0, 1, 3, 4].entries()) assert.ok(spans[at][0] * width <= ink[i][0] && spans[at][1] * width >= ink[i][1], `${at}: ${spans[at]}`);
 });
