@@ -581,8 +581,11 @@ async function editWord(home: Target): Promise<void> {
   run([file]);
   let target = await windowOf(own);
   await state(target, 'complete');
+  // 두 번 눌러도 편집기는 하나만 열린다.
+  await press(target, '수정');
   await press(target, '수정');
   await state(target, 'editing');
+  check(await evaluate<boolean>(target, `document.querySelectorAll('docx-editor').length === 1 && !document.querySelector('dialog[open]')`), '[수정]을 두 번 눌러도 한 번만 열림');
   await type(target, '고친글자');
   await save(target);
   const edited = await bodyOf(file);

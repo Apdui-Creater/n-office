@@ -19,6 +19,8 @@ use crate::{store, tabs, Documents, NO_DOCUMENT};
 
 /// 문서 하나에 남기는 백업의 수. 넘으면 오래된 것부터 지운다. 처음 고치기 전의 것은 언제나 남긴다.
 const BACKUPS: usize = 10;
+/// 모든 문서의 백업을 합친 크기. 넘으면 다른 문서의 오래된 백업부터 지운다.
+const BACKUPS_SIZE: u64 = 1 << 30;
 
 /// 화면이 알아보는 까닭. src/edit/desk.ts 와 같아야 한다.
 const CHANGED: &str = "changed";
@@ -37,6 +39,8 @@ pub struct Edits {
     kept: Mutex<HashMap<String, PathBuf>>,
     /// 새로 만들고 아직 열지 않은 문서
     fresh: Mutex<HashSet<PathBuf>>,
+    /// 파일이 바뀐 뒤에 옛 초안을 이어 고치는 탭과, 그 초안이 알던 원본. 저장하기 전에 물어야 한다.
+    stale: Mutex<HashMap<String, Option<Stamp>>>,
 }
 
 /// 저장하지 못한 채 꺼졌을 때 되살릴 내용
@@ -44,6 +48,9 @@ pub struct Edits {
 struct Draft {
     path: PathBuf,
     at: u64,
+    /// 고치던 원본. 그 뒤에 다른 프로그램이 바꿨는지 안다.
+    #[serde(default)]
+    stamp: Option<Stamp>,
 }
 
 /// 경로마다 폴더 하나. 이름에 경로를 그대로 쓰면 너무 길거나 쓸 수 없는 글자가 든다.
@@ -64,7 +71,7 @@ fn missing_is_fine(result: io::Result<()>) -> io::Result<()> {
 
 impl Edits {
     pub fn new(folder: &Path) -> Self {
-        Self { backups: folder.join("backups"), drafts: folder.join("drafts"), unsaved: Mutex::default(), kept: Mutex::default(), fresh: Mutex::default() }
+        Self { backups: folder.join("backups"), drafts: folder.join("drafts"), unsaved: Mutex::default(), kept: Mutex::default(), fresh: Mutex::default(), stale: Mutex::default() }
     }
 
     pub fn is_unsaved(&self, label: &str) -> bool {
@@ -74,6 +81,7 @@ impl Edits {
     pub fn forget(&self, label: &str) {
         self.unsaved.lock().unwrap().remove(label);
         self.kept.lock().unwrap().remove(label);
+        self.stale.lock().unwrap().remove(label);
     }
 
     /// 백업을 남긴 때(1970년부터 센 밀리초). 새것이 앞에 온다.
@@ -103,7 +111,28 @@ impl Edits {
         for at in times.iter().take(old).skip(BACKUPS - 2) {
             let _ = fs::remove_file(self.backup(path, *at));
         }
+        self.shrink(path, BACKUPS_SIZE);
         Ok(())
+    }
+
+    /// 백업을 모두 합쳐 `most` 가 넘으면 `path` 가 아닌 문서의 오래된 것부터 지운다.
+    fn shrink(&self, path: &Path, most: u64) {
+        let own = self.backups.join(key(path));
+        let folders = fs::read_dir(&self.backups).into_iter().flatten().flatten().map(|entry| entry.path());
+        let files = folders.flat_map(|folder| fs::read_dir(folder).into_iter().flatten().flatten());
+        let mut all: Vec<(u64, u64, PathBuf)> = files
+            .filter_map(|file| Some((file.path().file_stem()?.to_str()?.parse().ok()?, file.metadata().ok()?.len(), file.path())))
+            .collect();
+        let mut total: u64 = all.iter().map(|(_, size, _)| size).sum();
+        all.sort();
+        for (_, size, file) in all.into_iter().filter(|(_, _, file)| !file.starts_with(&own)) {
+            if total <= most {
+                break;
+            }
+            if fs::remove_file(file).is_ok() {
+                total -= size;
+            }
+        }
     }
 
     /// 고치기 시작한 뒤 처음 저장할 때만 백업을 남긴다.
@@ -121,10 +150,10 @@ impl Edits {
         (self.drafts.join(format!("{name}.data")), self.drafts.join(format!("{name}.json")))
     }
 
-    fn save_draft(&self, path: &Path, data: &[u8]) -> io::Result<()> {
+    fn save_draft(&self, path: &Path, data: &[u8], stamp: Option<Stamp>) -> io::Result<()> {
         let (body, about) = self.draft(path);
         store::write(&body, data)?;
-        store::write(&about, &serde_json::to_vec(&Draft { path: path.to_owned(), at: store::now() })?)
+        store::write(&about, &serde_json::to_vec(&Draft { path: path.to_owned(), at: store::now(), stamp })?)
     }
 
     fn drop_draft(&self, path: &Path) -> io::Result<()> {
@@ -133,11 +162,10 @@ impl Edits {
         missing_is_fine(fs::remove_file(body))
     }
 
-    /// 초안을 적은 때
-    fn draft_at(&self, path: &Path) -> Option<u64> {
+    fn find_draft(&self, path: &Path) -> Option<Draft> {
         let (body, about) = self.draft(path);
         let draft: Draft = serde_json::from_slice(&fs::read(about).ok()?).ok()?;
-        (body.is_file() && draft.path == path).then_some(draft.at)
+        (body.is_file() && draft.path == path).then_some(draft)
     }
 
     pub fn clear(&self) -> io::Result<()> {
@@ -152,19 +180,34 @@ fn replace(path: &Path, data: &[u8]) -> Result<(), String> {
     if fs::metadata(path).is_ok_and(|about| about.permissions().readonly()) {
         return Err(READ_ONLY.into());
     }
-    let beside = path.with_file_name(format!("~nvkit-{}.tmp", store::now()));
+    let now = store::now();
+    let beside = path.with_file_name(format!("~nvkit-{now}.tmp"));
+    let spare = path.with_file_name(format!("~nvkit-{now}.old"));
     let written = (|| {
         let mut file = OpenOptions::new().write(true).create_new(true).open(&beside)?;
         file.write_all(data)?;
         file.sync_all()?;
         drop(file);
-        swap(path, &beside)
+        swap(path, &beside, &spare)
     })();
-    written.map_err(|error: io::Error| {
-        let _ = fs::remove_file(&beside);
-        eprintln!("저장하지 못함: {error}");
-        reason(&error)
-    })
+    match written {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            eprintln!("저장하지 못함: {error}");
+            mend(path, &beside, &spare);
+            Err(reason(&error))
+        }
+    }
+}
+
+/// 바꿔치기가 가운데서 끊겼으면 원본을 제자리에 돌려놓는다. 그럴 수 없으면 새 내용이라도 남긴다.
+fn mend(path: &Path, beside: &Path, spare: &Path) {
+    if !path.exists() && fs::rename(spare, path).is_err() {
+        let _ = fs::rename(beside, path);
+    }
+    if path.exists() {
+        let _ = fs::remove_file(beside);
+    }
 }
 
 fn reason(error: &io::Error) -> String {
@@ -176,9 +219,10 @@ fn reason(error: &io::Error) -> String {
     }
 }
 
-/// 원본의 권한과 만든 날을 그대로 둔 채 내용만 바꾼다.
+/// 원본의 권한과 만든 날을 그대로 둔 채 내용만 바꾼다. 원본은 잠시 `spare` 로 비켜 둔다.
+/// 비켜 둘 이름을 주지 않으면, 가운데서 실패했을 때(1176) Windows 가 원본을 지운 뒤일 수 있다.
 #[cfg(windows)]
-fn swap(path: &Path, beside: &Path) -> io::Result<()> {
+fn swap(path: &Path, beside: &Path, spare: &Path) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::{ReplaceFileW, REPLACEFILE_IGNORE_MERGE_ERRORS};
@@ -187,14 +231,16 @@ fn swap(path: &Path, beside: &Path) -> io::Result<()> {
         return fs::rename(beside, path);
     }
     let wide = |path: &Path| path.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
-    let (old, new) = (wide(path), wide(beside));
-    unsafe { ReplaceFileW(PCWSTR(old.as_ptr()), PCWSTR(new.as_ptr()), PCWSTR::null(), REPLACEFILE_IGNORE_MERGE_ERRORS, None, None) }
+    let (old, new, aside) = (wide(path), wide(beside), wide(spare));
+    unsafe { ReplaceFileW(PCWSTR(old.as_ptr()), PCWSTR(new.as_ptr()), PCWSTR(aside.as_ptr()), REPLACEFILE_IGNORE_MERGE_ERRORS, None, None) }
         // HRESULT 의 아래쪽 16비트가 Windows 오류 번호이다.
-        .map_err(|error| io::Error::from_raw_os_error(error.code().0 & 0xffff))
+        .map_err(|error| io::Error::from_raw_os_error(error.code().0 & 0xffff))?;
+    let _ = fs::remove_file(spare);
+    Ok(())
 }
 
 #[cfg(not(windows))]
-fn swap(path: &Path, beside: &Path) -> io::Result<()> {
+fn swap(path: &Path, beside: &Path, _spare: &Path) -> io::Result<()> {
     fs::rename(beside, path)
 }
 
@@ -210,9 +256,16 @@ fn text(error: impl ToString) -> String {
 }
 
 #[derive(Serialize)]
+pub struct Unsaved {
+    at: u64,
+    /// 그 뒤에 파일이 바뀌었다.
+    changed: bool,
+}
+
+#[derive(Serialize)]
 pub struct Start {
-    /// 저장하지 못한 채 꺼진 내용을 적은 때
-    draft: Option<u64>,
+    /// 저장하지 못한 채 꺼진 내용
+    draft: Option<Unsaved>,
     /// 고쳐도 이 파일에는 저장할 수 없다.
     read_only: bool,
 }
@@ -224,7 +277,8 @@ pub fn begin_edit(window: Webview, documents: State<Documents>, edits: State<Edi
     edits.forget(window.label());
     // 쓰기로 열어 보면 권한이 없는지, 다른 프로그램이 잡고 있는지 미리 안다. 내용은 건드리지 않는다.
     let read_only = OpenOptions::new().write(true).open(&path).is_err_and(|error| reason(&error) == READ_ONLY);
-    Ok(Start { draft: edits.draft_at(&path), read_only })
+    let draft = edits.find_draft(&path).map(|draft| Unsaved { at: draft.at, changed: draft.stamp != documents.stamp(window.label()) });
+    Ok(Start { draft, read_only })
 }
 
 /// 저장하지 않은 것이 있으면 탭을 닫기 전에 묻게 한다.
@@ -245,7 +299,8 @@ pub fn save_document(window: Webview, documents: State<Documents>, edits: State<
     let label = window.label();
     let path = documents.of(label).ok_or(NO_DOCUMENT)?;
     let now = Stamp::of(&path);
-    if now != documents.stamp(label) && !request.headers().contains_key("force") {
+    let changed = now != documents.stamp(label) || edits.stale.lock().unwrap().contains_key(label);
+    if changed && !request.headers().contains_key("force") {
         return Err(CHANGED.into());
     }
     // 백업을 남기지 못하면 원본도 건드리지 않는다.
@@ -253,6 +308,7 @@ pub fn save_document(window: Webview, documents: State<Documents>, edits: State<
         edits.keep_once(label, &path).map_err(|error| format!("백업을 남기지 못함: {error}"))?;
     }
     replace(&path, data)?;
+    edits.stale.lock().unwrap().remove(label);
     documents.mark_read(label, Stamp::of(&path));
     if let Err(error) = edits.drop_draft(&path) {
         eprintln!("초안을 지우지 못함: {error}");
@@ -286,6 +342,7 @@ pub fn save_document_as(app: AppHandle, window: Webview, documents: State<Docume
     }
     replace(&path, data)?;
     let _ = edits.drop_draft(&old);
+    edits.stale.lock().unwrap().remove(label);
     if path != old {
         if let Err(error) = notes.copy(&old, &path) {
             eprintln!("노트를 새 문서에 잇지 못함: {error}");
@@ -312,12 +369,17 @@ pub fn keep_draft(window: Webview, documents: State<Documents>, edits: State<Edi
     if !edits.is_unsaved(window.label()) {
         return Ok(());
     }
-    edits.save_draft(&path, raw(&request)?).map_err(text)
+    let known = edits.stale.lock().unwrap().get(window.label()).copied();
+    edits.save_draft(&path, raw(&request)?, known.unwrap_or_else(|| documents.stamp(window.label()))).map_err(text)
 }
 
 #[tauri::command(async)]
 pub fn read_draft(window: Webview, documents: State<Documents>, edits: State<Edits>) -> Result<Response, String> {
     let path = documents.of(window.label()).ok_or(NO_DOCUMENT)?;
+    let stamp = edits.find_draft(&path).ok_or("초안이 없음")?.stamp;
+    if stamp != documents.stamp(window.label()) {
+        edits.stale.lock().unwrap().insert(window.label().to_owned(), stamp);
+    }
     fs::read(edits.draft(&path).0).map(Response::new).map_err(text)
 }
 
@@ -425,14 +487,45 @@ mod tests {
     }
 
     #[test]
+    fn old_backups_of_other_documents_go_when_there_are_too_many() {
+        let (edits, file) = place("size");
+        let other = file.with_file_name("다른.docx");
+        fs::write(&other, "0123456789").unwrap();
+        edits.keep(&other).unwrap();
+        edits.keep(&other).unwrap();
+        edits.keep(&file).unwrap();
+        edits.shrink(&file, 16);
+        assert_eq!((edits.list(&other).len(), edits.list(&file).len()), (1, 1));
+        edits.shrink(&file, 0);
+        assert_eq!((edits.list(&other).len(), edits.list(&file).len()), (0, 1));
+    }
+
+    #[test]
+    fn a_broken_swap_puts_the_original_back() {
+        let (_, file) = place("mend");
+        let (beside, spare) = (file.with_file_name("new"), file.with_file_name("old"));
+        let names = || fs::read_dir(file.parent().unwrap()).unwrap().count();
+        // 원본을 비켜 두고 멈춤
+        fs::rename(&file, &spare).unwrap();
+        fs::write(&beside, "새것").unwrap();
+        mend(&file, &beside, &spare);
+        assert_eq!((fs::read_to_string(&file).unwrap().as_str(), names()), ("처음", 1));
+        // 원본이 이미 없음
+        fs::remove_file(&file).unwrap();
+        fs::write(&beside, "새것").unwrap();
+        mend(&file, &beside, &spare);
+        assert_eq!((fs::read_to_string(&file).unwrap().as_str(), names()), ("새것", 1));
+    }
+
+    #[test]
     fn a_draft_belongs_to_one_document() {
         let (edits, file) = place("draft");
-        assert_eq!(edits.draft_at(&file), None);
-        edits.save_draft(&file, b"draft").unwrap();
-        assert!(edits.draft_at(&file).is_some());
-        assert_eq!(edits.draft_at(&file.with_file_name("다른.docx")), None);
+        assert!(edits.find_draft(&file).is_none());
+        edits.save_draft(&file, b"draft", Stamp::of(&file)).unwrap();
+        assert_eq!(edits.find_draft(&file).unwrap().stamp, Stamp::of(&file));
+        assert!(edits.find_draft(&file.with_file_name("다른.docx")).is_none());
         edits.drop_draft(&file).unwrap();
-        assert_eq!(edits.draft_at(&file), None);
+        assert!(edits.find_draft(&file).is_none());
         edits.drop_draft(&file).unwrap();
     }
 
@@ -464,10 +557,10 @@ mod tests {
     fn clearing_removes_backups_and_drafts() {
         let (edits, file) = place("clear");
         edits.keep(&file).unwrap();
-        edits.save_draft(&file, b"draft").unwrap();
+        edits.save_draft(&file, b"draft", Stamp::of(&file)).unwrap();
         edits.clear().unwrap();
         assert!(edits.list(&file).is_empty());
-        assert_eq!(edits.draft_at(&file), None);
+        assert!(edits.find_draft(&file).is_none());
         assert!(file.is_file());
     }
 

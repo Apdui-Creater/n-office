@@ -424,7 +424,7 @@ export function onImagesAdded(callback: (files: ImageFile[]) => void): void {
 }
 
 /** 이 창의 문서를 고치기 시작한다. draft 는 저장하지 못한 채 꺼진 내용을 적어 둔 때이다. */
-export const beginEdit = async (): Promise<{ draft: number | null; read_only: boolean }> => (isTauri() ? invoke('begin_edit') : { draft: null, read_only: false });
+export const beginEdit = async (): Promise<{ draft: { at: number; changed: boolean } | null; read_only: boolean }> => (isTauri() ? invoke('begin_edit') : { draft: null, read_only: false });
 /** 저장하지 않은 것이 있으면 탭을 닫기 전에 onCloseAsked 로 알린다. */
 export const markEdited = async (unsaved: boolean): Promise<void> => (isTauri() ? invoke('mark_edited', { unsaved }) : undefined);
 /** 원본에 저장한다. 연 뒤에 다른 프로그램이 파일을 바꿨으면 `force` 일 때만 덮고, 아니면 'changed' 를 던진다. */

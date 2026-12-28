@@ -442,7 +442,22 @@ desk.onLeave = () => location.reload();
 desk.onRename = (name) => (document.title = `${name} - N-Vkit`);
 
 /** 이 문서를 고치는 화면을 연다. 보던 화면은 다 고치면 새로 연다. */
-async function edit(data: ArrayBuffer, name: string): Promise<void> {
+let opening = false;
+async function edit(name: string): Promise<void> {
+  // 여는 동안 또 누르면 편집기가 두 개 뜬다.
+  if (opening || desk.open) return;
+  opening = true;
+  try {
+    await startEditing(await readDocument(), name);
+  } catch (error) {
+    console.error(error);
+    await ask('이 문서를 고칠 수 없습니다', '파일이 옮겨졌거나 읽을 권한이 없습니다.', '확인');
+  } finally {
+    opening = false;
+  }
+}
+
+async function startEditing(data: ArrayBuffer, name: string): Promise<void> {
   // 보던 화면에서 쓰던 노트를 먼저 저장한다.
   await source?.notebook.flush();
   marker?.hold(undefined);
@@ -897,8 +912,8 @@ async function load(): Promise<void> {
     offerTurns(engine, file);
     if (to) jump(to);
     if (format === 'docx') {
-      $('edit-open').onclick = () => void readDocument().then((now) => edit(now, name)).catch(console.error);
-      if (await takeFresh()) void edit(await readDocument(), name);
+      $('edit-open').onclick = () => void edit(name);
+      if (await takeFresh()) void edit(name);
     }
     if (task?.present) void startShow('dialog');
   } catch (error) {

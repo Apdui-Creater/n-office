@@ -70,6 +70,8 @@ export class WordEditor {
     const { element } = binding;
     element.googleFonts = false;
     element.emailProvider = false;
+    // 오른쪽 단추로 단 메모의 작성자
+    element.reviewAuthor = 'N-Vkit 사용자';
     const editor = new WordEditor(binding);
     try {
       await binding.load(data);

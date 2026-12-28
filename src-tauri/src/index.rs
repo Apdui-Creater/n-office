@@ -19,7 +19,7 @@ const MAX_DOCUMENTS: usize = 50;
 const MAX_PAGES: usize = 30;
 
 /// 파일이 그대로인지 가리는 값. 하나라도 다르면 내용을 읽어 확인한다.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Stamp {
     size: i64,
     modified: i64,

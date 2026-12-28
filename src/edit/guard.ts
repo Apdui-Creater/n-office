@@ -1,7 +1,6 @@
 import JSZip from 'jszip';
 import { DocumentError } from '../errors.ts';
 
-const W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
 
 function parse(xml: string): Document {
   const parsed = new DOMParser().parseFromString(xml, 'application/xml');
@@ -9,8 +8,12 @@ function parse(xml: string): Document {
   return parsed;
 }
 
-/** `w:val` 처럼 켜고 끄는 값. 적지 않으면 켠 것이다. */
-const on = (value: string | null) => value === null || !['0', 'false', 'off'].includes(value);
+/** 이름 공간은 보지 않는다. Word 의 "Strict" 형식은 같은 이름을 다른 공간에 적는다. */
+const first = (parsed: Document, name: string): Element | undefined => parsed.getElementsByTagNameNS('*', name)[0];
+const valueOf = (node: Element, name: string): string | undefined => [...node.attributes].find(({ localName }) => localName === name)?.value;
+
+/** `w:val` 처럼 켜고 끄는 값 */
+const on = (value: string) => !['0', 'false', 'off'].includes(value);
 
 /** 만든 사람이 막아 두었거나 고치면 잃는 것이 있는 문서는 고치지 않는다. 그 까닭을 던진다. */
 export async function checkEditable(data: ArrayBuffer | Uint8Array): Promise<void> {
@@ -25,11 +28,12 @@ export async function checkEditable(data: ArrayBuffer | Uint8Array): Promise<voi
   const settings = await zip.file('word/settings.xml')?.async('string');
   if (!settings) return;
   const parsed = parse(settings);
-  const lock = parsed.getElementsByTagNameNS(W, 'documentProtection')[0];
-  if (lock && lock.hasAttributeNS(W, 'enforcement') && on(lock.getAttributeNS(W, 'enforcement'))) {
+  const lock = first(parsed, 'documentProtection');
+  const enforced = lock && valueOf(lock, 'enforcement');
+  if (enforced !== undefined && on(enforced)) {
     throw new DocumentError('편집을 막아 둔 문서입니다', '만든 사람이 고치지 못하게 해 두었습니다. Word에서 편집 제한을 푼 뒤 고쳐 주세요.');
   }
-  if (parsed.getElementsByTagNameNS(W, 'writeProtection')[0]) {
+  if (first(parsed, 'writeProtection')) {
     throw new DocumentError('읽기 전용으로 저장한 문서입니다', '만든 사람이 읽기 전용으로 열도록 해 두었습니다. 보기만 할 수 있습니다.');
   }
 }
@@ -59,9 +63,8 @@ export function tally(model: unknown): Tally {
       else visit(inner, name);
     }
   };
-  const { blocks, sections } = model as { blocks: unknown; sections?: unknown };
-  visit(blocks, '');
-  visit(sections, '');
+  // 본문, 머리말과 꼬리말(구역마다), 각주와 미주, 메모
+  for (const name of ['blocks', 'sections', 'footnotes', 'endnotes', 'comments']) visit((model as Record<string, unknown>)[name], '');
   // 줄바꿈을 나누어 적는 자리는 저장하면서 달라질 수 있다.
   return { text: parts.join('').replace(/\s+/g, ''), tables, drawings };
 }

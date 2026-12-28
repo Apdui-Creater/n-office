@@ -54,6 +54,8 @@ export class Desk {
   private marked = false;
   private draftTimer: number | undefined;
   private draftedAt = 0;
+  /** 적고 있는 초안. 저장이 지운 뒤에 늦게 적히지 않도록 저장이 기다린다. */
+  private drafting: Promise<unknown> | undefined;
 
   private saveButton = this.tool('save', '저장', '원본 파일에 저장합니다 (Ctrl+S)', () => void this.save());
   private undoButton = this.tool('undo', '되돌리기', '되돌리기 (Ctrl+Z)', () => this.editor?.undo());
@@ -77,7 +79,8 @@ export class Desk {
     let content: ArrayBuffer = data;
     this.restored = false;
     if (draft !== null) {
-      const answer = await ask('저장하지 못한 내용이 있습니다', `${when(draft)}에 고치다가 저장하지 못하고 꺼졌습니다. 그 내용부터 이어서 고칠까요?`, '버리기', '이어서 고치기');
+      const later = draft.changed ? ' 그 뒤에 이 파일이 바뀌었습니다. 이어서 고치면 바뀌기 전의 내용이 열립니다.' : '';
+      const answer = await ask('저장하지 못한 내용이 있습니다', `${when(draft.at)}에 고치다가 저장하지 못하고 꺼졌습니다. 그 내용부터 이어서 고칠까요?${later}`, '버리기', '이어서 고치기');
       if (answer === 1) {
         content = await readDraft();
         this.restored = true;
@@ -164,7 +167,10 @@ export class Desk {
   private async draft(): Promise<void> {
     if (!this.editor || !this.dirty || this.saving) return;
     this.draftedAt = performance.now();
-    await keepDraft(await this.editor.bytes());
+    const data = await this.editor.bytes();
+    if (this.saving) return;
+    this.drafting = keepDraft(data).finally(() => (this.drafting = undefined));
+    await this.drafting;
   }
 
   /** 저장했으면 true. 누른 채로 여러 번 불려도 한 번만 저장한다. */
@@ -185,6 +191,7 @@ export class Desk {
     this.say('저장하는 중입니다…');
     // 조합하던 한글을 문서에 넣은 뒤에 저장한다.
     await editor.settle();
+    await this.drafting?.catch(() => {});
     const edits = this.edits;
     let data: Uint8Array;
     try {
@@ -256,6 +263,7 @@ export class Desk {
     if (answer === 2) return this.readOnly ? this.saveAs() : this.save();
     if (answer !== 1) return false;
     clearTimeout(this.draftTimer);
+    await this.drafting?.catch(() => {});
     await markEdited(false).catch(console.error);
     await dropDraft().catch(console.error);
     return true;
