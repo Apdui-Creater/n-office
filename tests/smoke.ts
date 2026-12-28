@@ -606,21 +606,7 @@ async function editWord(home: Target): Promise<void> {
   check(edited.includes('고친글자') && edited.split('<w:tbl>').length === (await bodyOf('tests/fixtures/elements.docx')).split('<w:tbl>').length, 'Word 를 고쳐 원본에 저장');
   check(readdirSync(folder).length === 1, '저장하며 쓴 임시 파일이 남지 않음', readdirSync(folder));
   // 부품의 화면이 그대로 드러나거나 다른 회사의 이름이 보이면 안 된다.
-  const shown = await evaluate<string>(
-    target,
-    `(() => {
-       const found = [];
-       const look = (root) => {
-         for (const each of root.querySelectorAll('*')) {
-           if (each.shadowRoot) look(each.shadowRoot);
-           const own = [...each.childNodes].filter((node) => node.nodeType === 3).map((node) => node.data).join('') + (each.title ?? '');
-           if (own.trim() && each.checkVisibility({ visibilityProperty: true }) && each.getBoundingClientRect().height) found.push(own);
-         }
-       };
-       look(document.getElementById('edit'));
-       return found.join(' ');
-     })()`,
-  );
+  const shown = await shownOn(target);
   check(shown.includes('찾아 바꾸기') && !/Microsoft|Office|OneDrive|Copilot|검토|디자인/.test(shown), '고치는 화면에 N-Vkit 의 도구만 보임');
   await shoot(target, 'edit-word');
   // 다른 프로그램이 잡고 있으면 까닭을 알리고, 원본을 그대로 둔다.
@@ -648,14 +634,7 @@ async function editWord(home: Target): Promise<void> {
 
   // 저장할 곳을 묻는 창에서 [저장]을 누른다.
   await press(home, '새 Word 문서');
-  await until('저장할 곳을 묻는 창', async () =>
-    execFileSync('pwsh', [
-      '-NoProfile',
-      '-Command',
-      `Add-Type -Namespace N -Name W -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'
-       $h = [N.W]::FindWindow([NullString]::Value, '새 Word 문서를 저장할 곳')
-       if ($h -ne [IntPtr]::Zero) { Start-Sleep 1; $null = [N.W]::PostMessage($h, 0x111, 1, 0); 'ok' }`,
-    ]).toString().includes('ok') || undefined);
+  await acceptPlace('새 Word 문서를 저장할 곳');
   const made = await windowOf('새 문서.docx');
   await state(made, 'editing');
   await type(made, '새로 쓴 글');
@@ -667,6 +646,106 @@ async function editWord(home: Target): Promise<void> {
   await state(read, 'complete');
   check((await evaluate<string>(read, `document.getElementById('pages').textContent`)).includes('새로 쓴 글'), '새 Word 문서를 만들어 쓰고 저장');
   await closeTab('새 문서.docx');
+}
+
+/** 고치는 화면에 보이는 글. 부품의 감춘 화면이 드러났는지 본다. */
+const shownOn = (target: Target) =>
+  evaluate<string>(
+    target,
+    `(() => {
+       const found = [];
+       const look = (root) => {
+         for (const each of root.querySelectorAll('*')) {
+           if (each.shadowRoot) look(each.shadowRoot);
+           const own = [...each.childNodes].filter((node) => node.nodeType === 3).map((node) => node.data).join('') + (each.title ?? '');
+           if (own.trim() && each.checkVisibility({ visibilityProperty: true }) && each.getBoundingClientRect().height) found.push(own);
+         }
+       };
+       look(document.getElementById('edit'));
+       return found.join(' ');
+     })()`,
+  );
+
+/** 저장할 곳을 묻는 창에서 [저장]을 누른다. */
+const acceptPlace = (title: string) =>
+  until(title, async () =>
+    execFileSync('pwsh', [
+      '-NoProfile',
+      '-Command',
+      `Add-Type -Namespace N -Name W -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);'
+       $h = [N.W]::FindWindow([NullString]::Value, '${title}')
+       if ($h -ne [IntPtr]::Zero) { Start-Sleep 1; $null = [N.W]::PostMessage($h, 0x111, 1, 0); 'ok' }`,
+    ]).toString().includes('ok') || undefined);
+
+/** 엑셀 문서를 고쳐 원본에 저장하고, 새 엑셀 문서를 만드는지 본다. */
+async function editSheet(home: Target): Promise<void> {
+  const folder = mkdtempSync(join(tmpdir(), 'sheet-'));
+  const own = '고칠 표.xlsx';
+  const file = join(folder, own);
+  cpSync('tests/fixtures/elements.xlsx', file);
+  const state = (target: Target, wanted: string) => until(`${target.title} ${wanted}`, async () => (await evaluate<string>(target, 'document.body.dataset.state')) === wanted || undefined);
+  const key = async (target: Target, name: string) => {
+    const code = name === 'Enter' ? 13 : 40;
+    await command(target, 'Input.dispatchKeyEvent', { type: 'keyDown', key: name, code: name, windowsVirtualKeyCode: code, ...(name === 'Enter' && { text: '\r' }) });
+    await command(target, 'Input.dispatchKeyEvent', { type: 'keyUp', key: name, code: name, windowsVirtualKeyCode: code });
+  };
+  // 이름 상자에 적어 그 칸으로 간다.
+  const go = async (target: Target, cell: string) => {
+    await evaluate(target, `(() => { const box = [...document.querySelector('#edit .edit-paper > *').shadowRoot.querySelectorAll('input')].find((each) => each.checkVisibility({ visibilityProperty: true })); box.focus(); box.select(); })()`);
+    await command(target, 'Input.insertText', { text: cell });
+    await key(target, 'Enter');
+    await until(`${cell} 칸`, async () => (await evaluate<string>(target, `document.querySelector('.edit-place').textContent`)).startsWith(cell) || undefined);
+  };
+  const write = async (target: Target, cell: string, text: string) => {
+    await go(target, cell);
+    await command(target, 'Input.insertText', { text });
+    await key(target, 'Enter');
+  };
+  const save = async (target: Target) => {
+    await until('저장 단추', async () => (await evaluate<boolean>(target, `!document.querySelector('.edit-top [title^="원본"]').disabled`)) || undefined);
+    await press(target, '저장');
+    await until('저장', async () => (await evaluate<string>(target, `document.querySelector('.edit-status').textContent`)).includes('저장했습니다') || undefined);
+  };
+  const partsOf = async (path: string) => {
+    const zip = await JSZip.loadAsync(readFileSync(path));
+    return { names: Object.keys(zip.files), sheet: await zip.file('xl/worksheets/sheet1.xml')!.async('string'), strings: (await zip.file('xl/sharedStrings.xml')?.async('string')) ?? '' };
+  };
+  run([file]);
+  const target = await windowOf(own);
+  await state(target, 'complete');
+  await evaluate(target, `document.getElementById('edit-open').click()`);
+  await state(target, 'editing');
+  await write(target, 'C6', '220');
+  await write(target, 'J20', '고친글자');
+  await go(target, 'J20');
+  await evaluate(target, `document.querySelector('.edit-bar [title^="굵게"]').click()`);
+  await until('굵게', async () => (await evaluate<boolean>(target, `document.querySelector('.edit-bar [title^="굵게"]').ariaPressed === 'true'`)) || undefined);
+  const shown = await shownOn(target);
+  check(shown.includes('찾아 바꾸기') && !/Microsoft|Office|OneDrive|Copilot|검토|디자인/.test(shown), '엑셀을 고치는 화면에 N-Vkit 의 도구만 보임');
+  await shoot(target, 'edit-sheet');
+  await save(target);
+  const [before, after] = [await partsOf('tests/fixtures/elements.xlsx'), await partsOf(file)];
+  const charts = (names: string[]) => names.filter((name) => /charts\/chart\d+\.xml$|media\//.test(name)).length;
+  check(`${after.sheet}${after.strings}`.includes('고친글자') && />220</.test(after.sheet) && charts(after.names) === charts(before.names), '엑셀을 고쳐 원본에 저장하고 차트와 그림이 남음', after.names);
+  check(readdirSync(folder).length === 1, '엑셀을 저장하며 쓴 임시 파일이 남지 않음', readdirSync(folder));
+  await press(target, '수정 끝내기');
+  await sleep(1000);
+  await closeTab(own);
+
+  await press(home, '새 엑셀 문서');
+  await acceptPlace('새 엑셀 문서를 저장할 곳');
+  const made = await windowOf('새 문서.xlsx');
+  await state(made, 'editing');
+  await write(made, 'A1', '12');
+  await write(made, 'A2', '30');
+  await write(made, 'A3', '=SUM(A1:A2)');
+  await save(made);
+  await press(made, '수정 끝내기');
+  await sleep(1000);
+  const read = await windowOf('새 문서.xlsx');
+  await state(read, 'complete');
+  check((await evaluate<string>(read, `document.getElementById('pages').textContent`)).includes('42'), '새 엑셀 문서를 만들어 쓰고, 셈한 값까지 저장');
+  await closeTab('새 문서.xlsx');
 }
 
 /** 글자가 없는 그림 PDF 에도 펜으로 그은 대로 칠해지고, 닫았다 열어도 남고, PDF 로 저장되는지 본다. */
@@ -1546,6 +1625,7 @@ try {
   await lightPages();
   await lightScan();
   await editWord(empty);
+  await editSheet(empty);
   await bundle(empty, bundled);
   await versus(empty, bundled);
   // 덮어 설치와 제거 시험에 쓸 노트를 남긴다.
