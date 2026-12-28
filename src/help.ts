@@ -34,6 +34,17 @@ const KEYS: [group: string, keys: [key: string, what: string][]][] = [
     ],
   ],
   [
+    '엑셀 수정',
+    [
+      ['F2', '고른 칸 고치기'],
+      ['Alt+Enter', '칸 안에서 줄 바꾸기'],
+      ['Ctrl+1', '칸 모양 자세히'],
+      ['Alt+=', '합계 넣기'],
+      ['F4', '수식의 칸 고정하기'],
+      ['Ctrl+D, Ctrl+R', '아래로, 오른쪽으로 채우기'],
+    ],
+  ],
+  [
     '사진',
     [
       ['←, →', '같은 폴더의 이전 사진, 다음 사진'],
@@ -87,7 +98,7 @@ export function drawHelp(host: HTMLElement): void {
       ]),
     ),
     element('p', {}, UNSUPPORTED),
-    element('h2', {}, 'Word 문서 고치기'),
+    element('h2', {}, 'Word·엑셀 문서 고치기'),
     element('p', {}, '저장하면 원본 파일이 바뀝니다. 고치기 전의 파일은 이 PC에 문서마다 10개까지 남겨 두고, [이전 파일]에서 되돌릴 수 있습니다. 남겨 둔 파일에는 문서 내용이 들어 있으니, 여럿이 쓰는 PC라면 설정의 [모든 기록 지우기]로 지워 주세요.'),
     element('p', {}, '함께 넣은 글꼴(Pretendard, Noto Sans KR, 나눔고딕, 나눔명조, Arimo, Tinos, Carlito, Caladea)은 N-Vkit 안에서만 보입니다. 그 글꼴이 없는 PC에서 문서를 열면 다른 글꼴로 보일 수 있습니다.'),
     ...KEYS.flatMap(([group, keys]) => [

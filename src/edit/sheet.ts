@@ -44,7 +44,7 @@ export class SheetEditor implements Editor {
 
   static async open(host: HTMLElement, data: ArrayBuffer | Uint8Array, name: string): Promise<SheetEditor> {
     // 처음부터 있던 오류는 저장할 때 알리지 않는다.
-    const known = errorsIn((await loadWorkbook(new Uint8Array(data.slice(0)))) as never);
+    const known = errorsIn((await loadWorkbook(new Uint8Array(data.slice(0)))));
     const binding = mountEditor(host, {
       fileName: name,
       locale: 'ko',
@@ -99,15 +99,15 @@ export class SheetEditor implements Editor {
   async checked(): Promise<Uint8Array> {
     const data = await this.binding.saveBytes('xlsx');
     await checkPackage(data, 'xl/workbook.xml');
-    const shown = tallySheets(this.binding.element.workbook as never);
-    const saved = tallySheets((await loadWorkbook(data)) as never);
+    const shown = tallySheets(this.binding.element.workbook!);
+    const saved = tallySheets((await loadWorkbook(data)));
     const lost = shown.findIndex((line, index) => line !== saved[index]);
     if (lost >= 0 || shown.length !== saved.length) throw new Error(`저장한 것이 다름: ${shown[lost]} → ${saved[lost]}`);
     return data;
   }
 
   concern(): string | undefined {
-    const found = [...errorsIn(this.binding.element.workbook as never)].filter((each) => !this.known.has(each));
+    const found = [...errorsIn(this.binding.element.workbook!)].filter((each) => !this.known.has(each));
     if (!found.length) return undefined;
     for (const each of found) this.known.add(each);
     return `${found.slice(0, 5).join(', ')}${found.length > 5 ? ` 외 ${found.length - 5}칸` : ''}`;

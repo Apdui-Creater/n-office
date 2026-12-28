@@ -73,13 +73,13 @@ export function tally(model: unknown): Tally {
   return { text: parts.join('').replace(/\s+/g, ''), tables, drawings };
 }
 
-type Counted = unknown[] | undefined;
-interface Sheet extends Record<'merges' | 'hyperlinks' | 'comments' | 'conditionalFormats' | 'dataValidations' | 'tables' | 'drawings' | 'pivotTables', Counted> {
+interface Sheet extends Record<'merges' | 'hyperlinks' | 'comments' | 'conditionalFormats' | 'dataValidations' | 'tables' | 'drawings', unknown[]> {
+  pivotTables?: unknown[];
   name: string;
   rows: Map<number, Map<number, { value: unknown; formula?: string }>>;
 }
 interface Book {
-  worksheets: Sheet[];
+  sheets: Sheet[];
 }
 
 const column = (index: number): string => (index < 26 ? '' : column(Math.floor(index / 26) - 1)) + String.fromCharCode(65 + (index % 26));
@@ -92,8 +92,8 @@ function* cellsOf({ rows }: Sheet) {
 }
 
 /** 시트마다 든 것을 한 줄씩 적는다. 저장한 파일을 다시 열어 화면의 것과 견준다. */
-export function tallySheets({ worksheets }: Book): string[] {
-  return worksheets.flatMap((sheet) => [
+export function tallySheets({ sheets }: Book): string[] {
+  return sheets.flatMap((sheet) => [
     `${sheet.name} 합친 칸 ${sheet.merges.length}, 링크 ${sheet.hyperlinks.length}, 메모 ${sheet.comments.length}, 조건부 서식 ${sheet.conditionalFormats.length}, 입력 제한 ${sheet.dataValidations.length}, 표 ${sheet.tables.length}, 그림과 차트 ${sheet.drawings.length}, 피벗 ${sheet.pivotTables?.length ?? 0}`,
     ...[...cellsOf(sheet)]
       .filter(({ value, formula }) => value !== null || formula)
@@ -102,8 +102,8 @@ export function tallySheets({ worksheets }: Book): string[] {
 }
 
 /** 오류가 난 칸의 자리와 오류 */
-export function errorsIn({ worksheets }: Book): Set<string> {
-  return new Set(worksheets.flatMap((sheet) => [...cellsOf(sheet)].flatMap(({ at, value }) => (errorOf(value) ? [`${sheet.name}!${at} ${errorOf(value)}`] : []))));
+export function errorsIn({ sheets }: Book): Set<string> {
+  return new Set(sheets.flatMap((sheet) => [...cellsOf(sheet)].flatMap(({ at, value }) => (errorOf(value) ? [`${sheet.name}!${at} ${errorOf(value)}`] : []))));
 }
 
 /** 저장할 파일이 온전한가. 관계가 가리키는 것이 모두 들어 있고 XML 이 깨지지 않았는지 본다. */

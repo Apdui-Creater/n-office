@@ -644,5 +644,8 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 .edit-palette:popover-open { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
 .edit-bar .edit-palette button { height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 6px; }
 .edit-palette .none { background: linear-gradient(to top right, transparent 47%, #c00000 47% 53%, transparent 53%) !important; }
+.edit-menu { position: fixed; inset: auto; min-width: 168px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); background: #fff; }
+.edit-menu:popover-open { display: grid; }
+.edit-bar .edit-menu button { justify-content: flex-start; padding: 6px 10px; text-align: left; }
 .edit-paper { flex: 1; min-height: 0; --office-accent: var(--accent); }
 .edit-history { display: grid; gap: 6px; max-height: 40vh; overflow: auto; }

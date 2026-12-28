@@ -16,7 +16,7 @@ const EDITORS: Record<string, (host: HTMLElement, data: ArrayBuffer, name: strin
   docx: async (...given) => (await import('./word.ts')).WordEditor.open(...given),
   xlsx: async (...given) => (await import('./sheet.ts')).SheetEditor.open(...given),
 };
-export const canEdit = (format: string): boolean => format in EDITORS;
+export const canEdit = (format = ''): boolean => format in EDITORS;
 
 /** 원본에 저장하지 못한 까닭. src-tauri/src/edit.rs 와 같아야 한다. */
 const REASONS: Record<string, string> = {

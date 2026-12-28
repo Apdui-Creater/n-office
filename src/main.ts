@@ -10,7 +10,7 @@ import { LIGHTS } from './lights.ts';
 import { detectFormat, detectImage, type Format, type ImageKind } from './detect.ts';
 import { openDocument } from './engines/index.ts';
 import type { Engine, Limit } from './engines/types.ts';
-import { Desk } from './edit/desk.ts';
+import { canEdit, Desk } from './edit/desk.ts';
 import { DocumentError } from './errors.ts';
 import { toolsFor, type Group } from './file-tools.ts';
 import { DECK_EXITS, DECK_TOOLS, DeckBench, type DeckTool } from './deck/bench.ts';
@@ -120,7 +120,7 @@ function showPart(part: Part): void {
   $('page-box').hidden = $('zoom-box').hidden = part !== 'pages' && part !== 'photo';
   $('photo-box').hidden = part !== 'photo';
   $('file-tools').hidden = !fileKind || (part !== 'pages' && part !== 'photo');
-  $('edit-open').hidden = fileKind !== 'docx' || part !== 'pages';
+  $('edit-open').hidden = !canEdit(fileKind) || part !== 'pages';
   document.body.dataset.part = part;
   if (part === 'start') {
     void showRecent($('recent'));
@@ -468,7 +468,7 @@ async function startEditing(data: ArrayBuffer, name: string): Promise<void> {
   showPart('edit');
   document.body.dataset.state = 'opening';
   try {
-    await desk.show(data, name);
+    await desk.show(data, name, fileKind!);
     document.body.dataset.state = 'editing';
   } catch (error) {
     const known = error instanceof DocumentError;
@@ -498,10 +498,12 @@ function openComparer(): void {
   void comparer.show(own, own ? password : '').catch(console.error);
 }
 $('compare-big').onclick = openComparer;
-$('new-big').onclick = () => void newDocument().catch(async (error) => {
+const makeNew = (kind: 'docx' | 'xlsx') => newDocument(kind).catch(async (error) => {
   console.error(error);
   await ask('새 문서를 만들지 못했습니다', error === 'open' ? '그 파일은 N-Vkit의 다른 탭에 열려 있습니다. 다른 이름을 골라 주세요.' : '그 폴더에 저장할 수 없습니다. 다른 폴더를 골라 주세요.', '확인');
 });
+$('new-word').onclick = () => void makeNew('docx');
+$('new-sheet').onclick = () => void makeNew('xlsx');
 
 const toolMenu = $('tool-menu');
 /** style.css 의 #tool-menu, #turn-menu 와 같다. */
@@ -911,7 +913,7 @@ async function load(): Promise<void> {
     showDocument(engine, { name, words, saved, notes: notebook, books: [notebook], content: { file, password }, started, onLoaded: () => indexer.opened(words, hash, password !== '') });
     offerTurns(engine, file);
     if (to) jump(to);
-    if (format === 'docx') {
+    if (canEdit(format)) {
       $('edit-open').onclick = () => void edit(name);
       if (await takeFresh()) void edit(name);
     }

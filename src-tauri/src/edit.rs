@@ -28,7 +28,8 @@ const READ_ONLY: &str = "read-only";
 const BUSY: &str = "busy";
 const OPEN: &str = "open";
 
-const BLANK_WORD: &[u8] = include_bytes!("../blank/blank.docx");
+/// 새로 만들 수 있는 문서. 형식, 부르는 이름, 빈 문서
+const BLANKS: &[(&str, &str, &[u8])] = &[("docx", "Word", include_bytes!("../blank/blank.docx")), ("xlsx", "엑셀", include_bytes!("../blank/blank.xlsx"))];
 
 pub struct Edits {
     backups: PathBuf,
@@ -412,17 +413,18 @@ pub fn restore_backup(window: Webview, documents: State<Documents>, edits: State
 
 /// 새 문서를 만들 곳을 묻고, 빈 문서를 만들어 새 탭에서 고치기 시작한다. 취소하면 false.
 #[tauri::command(async)]
-pub fn new_document(app: AppHandle, window: Webview, documents: State<Documents>, edits: State<Edits>) -> Result<bool, String> {
+pub fn new_document(app: AppHandle, window: Webview, documents: State<Documents>, edits: State<Edits>, kind: String) -> Result<bool, String> {
+    let &(kind, name, blank) = BLANKS.iter().find(|(each, ..)| *each == kind).ok_or("모르는 형식")?;
     let picked = app
         .dialog()
         .file()
         .set_parent(&window.window())
-        .set_title("새 Word 문서를 저장할 곳")
-        .set_file_name("새 문서.docx")
-        .add_filter("Word 문서", &["docx"])
+        .set_title(format!("새 {name} 문서를 저장할 곳"))
+        .set_file_name(format!("새 문서.{kind}"))
+        .add_filter(format!("{name} 문서"), &[kind])
         .blocking_save_file();
     let Some(path) = picked.and_then(|file| file.into_path().ok()) else { return Ok(false) };
-    let path = with_kind(path, "docx");
+    let path = with_kind(path, kind);
     if documents.window_showing(&path).is_some() {
         return Err(OPEN.into());
     }
@@ -430,7 +432,7 @@ pub fn new_document(app: AppHandle, window: Webview, documents: State<Documents>
         edits.keep(&path).map_err(text)?;
         let _ = edits.drop_draft(&path);
     }
-    replace(&path, BLANK_WORD)?;
+    replace(&path, blank)?;
     // 여는 쪽과 같은 모양의 경로로 적어 둔다.
     let path = std::path::absolute(&path).unwrap_or(path);
     edits.fresh.lock().unwrap().insert(path.clone());

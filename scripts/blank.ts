@@ -1,4 +1,4 @@
-// 새 Word 문서의 바탕이 되는 빈 문서를 만든다. 고치면 다시 돌려 src-tauri/blank 에 넣는다: node scripts/blank.ts
+// 새 Word·엑셀 문서의 바탕이 되는 빈 문서를 만든다. 고치면 다시 돌려 src-tauri/blank 에 넣는다: node scripts/blank.ts
 import { writeFileSync } from 'node:fs';
 import JSZip from 'jszip';
 
@@ -12,7 +12,7 @@ const heading = (level: number, size: number) =>
   `<w:style w:type="paragraph" w:styleId="Heading${level}"><w:name w:val="heading ${level}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/>` +
   `<w:pPr><w:keepNext/><w:spacing w:before="240" w:after="80"/><w:outlineLvl w:val="${level - 1}"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val="${size}"/><w:szCs w:val="${size}"/></w:rPr></w:style>`;
 
-const parts: Record<string, string> = {
+const word: Record<string, string> = {
   '[Content_Types].xml':
     `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>` +
     `<Override PartName="/word/document.xml" ContentType="${TYPE}.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="${TYPE}.styles+xml"/><Override PartName="/word/settings.xml" ContentType="${TYPE}.settings+xml"/>` +
@@ -39,7 +39,29 @@ const parts: Record<string, string> = {
   'word/fontTable.xml': `<w:fonts ${W}><w:font w:name="${FONT}"><w:altName w:val="Malgun Gothic"/><w:charset w:val="81"/><w:family w:val="modern"/><w:pitch w:val="variable"/></w:font><w:font w:name="Times New Roman"><w:charset w:val="00"/><w:family w:val="roman"/><w:pitch w:val="variable"/></w:font></w:fonts>`,
 };
 
-const zip = new JSZip();
-// 다시 만들어도 같은 파일이 되게 한다.
-for (const [name, text] of Object.entries(parts)) zip.file(name, HEAD + text, { date: new Date(Date.UTC(2026, 0, 1)), createFolders: false });
-writeFileSync('src-tauri/blank/blank.docx', await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));
+const S = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"';
+const BOOK = 'application/vnd.openxmlformats-officedocument.spreadsheetml';
+const sheet: Record<string, string> = {
+  '[Content_Types].xml':
+    `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>` +
+    `<Override PartName="/xl/workbook.xml" ContentType="${BOOK}.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="${BOOK}.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="${BOOK}.styles+xml"/></Types>`,
+  '_rels/.rels': `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${OFFICE}/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+  'xl/_rels/workbook.xml.rels':
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${OFFICE}/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${OFFICE}/relationships/styles" Target="styles.xml"/></Relationships>`,
+  'xl/workbook.xml': `<workbook ${S} xmlns:r="${OFFICE}/relationships"><bookViews><workbookView activeTab="0"/></bookViews><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+  // A4 세로
+  'xl/worksheets/sheet1.xml':
+    `<worksheet ${S}><sheetViews><sheetView tabSelected="1" workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="16.5"/><sheetData/><pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><pageSetup paperSize="9"/></worksheet>`,
+  'xl/styles.xml':
+    `<styleSheet ${S}><fonts count="1"><font><sz val="11"/><color rgb="FF000000"/><name val="${FONT}"/><family val="2"/><charset val="129"/></font></fonts>` +
+    `<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>` +
+    `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"><alignment vertical="center"/></xf></cellStyleXfs>` +
+    `<cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"><alignment vertical="center"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`,
+};
+
+for (const [kind, parts] of Object.entries({ docx: word, xlsx: sheet })) {
+  const zip = new JSZip();
+  // 다시 만들어도 같은 파일이 되게 한다.
+  for (const [name, text] of Object.entries(parts)) zip.file(name, HEAD + text, { date: new Date(Date.UTC(2026, 0, 1)), createFolders: false });
+  writeFileSync(`src-tauri/blank/blank.${kind}`, await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));
+}
