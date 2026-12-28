@@ -2,8 +2,10 @@ import { OPS, Util, type PDFDocumentProxy, type PDFPageProxy } from 'pdfjs-dist'
 import type { Rect } from '../images/edit.ts';
 import type { Reader } from '../ocr/reader.ts';
 import { countMissed, readScan, type Layer } from '../ocr/scan.ts';
-import { findPrivate, type PrivateKind, type Row } from './private.ts';
+import { findPrivate, type Found, type PrivateKind, type Row } from './private.ts';
 import { turned, type Mark } from './marks.ts';
+
+type Span = Found['spans'][number];
 
 /** 한 줄로 이어진 글 조각. 단위는 보이는 페이지의 pt 이고 왼쪽 위에서부터 잰다. */
 export interface Piece {
@@ -51,6 +53,8 @@ export interface Hit {
   page: string;
   turns: number;
   rects: Rect[];
+  /** 주민등록번호의 뒷자리만 덮는 자리. 앞뒤를 나눌 수 없으면 없다. */
+  back?: Rect[] | undefined;
 }
 
 /** 글자 하나의 폭을 어림한다. 글꼴에서 알아낸 것이 없을 때 쓴다. */
@@ -237,8 +241,20 @@ const shared = (a: Rect, b: Rect): number => {
   return w > 0 && h > 0 ? (w * h) / (a.w * a.h || 1) : 0;
 };
 
+/** 글자 여섯 개 다음부터의 자리. 칸마다 띄어 썼거나 줄이 바뀌었어도 센다. */
+function backOf(spans: readonly Span[], textOf: (row: number) => string): Span[] {
+  let seen = 0;
+  return spans.flatMap(({ row, from, to }) => {
+    const text = textOf(row);
+    let start = from;
+    for (; start < to; start++) if (/[^\s\-~‐-―－～]/.test(text[start]) && ++seen > 6) break;
+    // 다음 줄은 처음부터 뒷자리다.
+    return start < to ? [{ row, from: start, to }] : [];
+  });
+}
+
 /** 가린 자리들이 빠짐없이 덮었는지. 옮기거나 줄여서 조금이라도 드러나면 아니다. */
-export function isCovered({ rects, turns }: Hit, covers: readonly Mark[]): boolean {
+export function isCovered({ rects, turns }: Pick<Hit, 'rects' | 'turns'>, covers: readonly Mark[]): boolean {
   return rects.every((rect) => covers.some((mark) => shared(turned(rect, (mark.turns - turns + 4) % 4), mark.rect) > 0.97));
 }
 
@@ -278,12 +294,19 @@ export function hitsIn(leaves: Leaf[]): Hit[] {
   for (const { kind, text, spans } of findPrivate(lines.map(({ row }) => row))) {
     const { leaf } = lines[spans[0].row];
     const { page, turns } = leaf;
-    const rects = spans.flatMap(({ row, from, to }) => (lines[row].whole ? [lines[row].whole] : cover(lines[row], from, to, leaf))).filter(({ w, h }) => w > 0 && h > 0);
+    const rectsOf = (parts: readonly Span[]) => parts.flatMap(({ row, from, to }) => (lines[row].whole ? [lines[row].whole] : cover(lines[row], from, to, leaf))).filter(({ w, h }) => w > 0 && h > 0);
+    const rects = rectsOf(spans);
+    const parts = kind === 'resident' && !spans.some(({ row }) => lines[row].whole) ? rectsOf(backOf(spans, (row) => lines[row].row.text)) : [];
+    const back = parts.length ? parts : undefined;
     if (!rects.length) continue; // 페이지 밖에 적혀 보이지 않는다
     // 글로도 적혀 있고 그림에서도 읽은 것은 하나로 보여 주되, 자리는 둘 다 가린다.
     const same = made.find((hit) => hit.page === page && hit.kind === kind && rects.some((rect) => hit.rects.some((own) => shared(turned(rect, (hit.turns - turns + 4) % 4), own) > 0.5)));
-    if (same) same.rects.push(...rects.map((rect) => turned(rect, (same.turns - turns + 4) % 4)));
-    else made.push({ id: '', kind, text, page, turns, rects });
+    const over = (list: Rect[]) => list.map((rect) => turned(rect, (same!.turns - turns + 4) % 4));
+    if (same) {
+      // 한쪽이라도 앞뒤를 나눌 수 없으면, 그쪽은 모두 가린다.
+      if (same.back || back) same.back = [...(same.back ?? same.rects), ...over(back ?? rects)];
+      same.rects.push(...over(rects));
+    } else made.push({ id: '', kind, text, page, turns, rects, back });
   }
   const seen = new Map<string, number>();
   for (const hit of made) {

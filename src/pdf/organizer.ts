@@ -158,6 +158,8 @@ export class Organizer {
   private hits: Hit[] = [];
   /** 목록에서 뺀 것과, 처음부터 빼 둔 것 가운데 고른 것 */
   private flipped = new Set<string>();
+  /** 주민등록번호는 앞의 생년월일을 남기고 뒷자리만 가릴 수도 있다. */
+  private backOnly = false;
   private finds = element('div', { className: 'finds', role: 'group', ariaLabel: '찾은 민감정보' });
   private covering = button('', () => this.coverHits(), { className: 'primary' });
   /** 저장하지 않은 표시나 적은 값이 있는 도구 */
@@ -851,15 +853,30 @@ export class Organizer {
     return !KINDS.find((each) => each.kind === kind)!.off !== this.flipped.has(id);
   }
 
+  /** 지금 고른 범위로 가릴 자리 */
+  private rectsOf({ rects, back }: Hit): Hit['rects'] {
+    return (this.backOnly && back) || rects;
+  }
+
+  /** 가리는 범위를 바꾸면 이미 가린 번호도 새 범위로 바꾼다. */
+  private coverBack(backOnly: boolean): void {
+    if (this.job || backOnly === this.backOnly) return;
+    const hits = this.standing().flatMap(({ hit, done }) => (done && hit.back ? [hit] : []));
+    // 되돌리기로 앞 범위의 자리가 남았을 수 있어 둘 다 걷는다.
+    const old = new Set(hits.flatMap(({ rects, back = [] }) => [...rects, ...back]));
+    this.backOnly = backOnly;
+    if (hits.length) this.easel.cover(hits.flatMap((hit) => this.rectsOf(hit).map((rect) => ({ on: hit.page, turns: hit.turns, rect }))), old);
+  }
+
   /** 찾은 것마다 이미 가렸는지 */
   private standing(): { hit: Hit; done: boolean }[] {
     const covers = new Map<string, Mark[]>();
     for (const mark of this.easel.marks) if (mark.kind === 'cover') covers.set(mark.on, [...(covers.get(mark.on) ?? []), mark]);
-    return this.hits.map((hit) => ({ hit, done: isCovered(hit, covers.get(hit.page) ?? []) }));
+    return this.hits.map((hit) => ({ hit, done: isCovered({ turns: hit.turns, rects: this.rectsOf(hit) }, covers.get(hit.page) ?? []) }));
   }
 
   private coverHits(): void {
-    this.easel.cover(this.standing().flatMap(({ hit, done }) => (done || !this.wanted(hit) ? [] : hit.rects.map((rect) => ({ on: hit.page, turns: hit.turns, rect })))));
+    this.easel.cover(this.standing().flatMap(({ hit, done }) => (done || !this.wanted(hit) ? [] : this.rectsOf(hit).map((rect) => ({ on: hit.page, turns: hit.turns, rect })))));
   }
 
   /** 찾은 것의 목록과 페이지 위의 테두리를 지금에 맞춘다. 보던 자리와 고르던 칸은 지킨다. */
@@ -905,7 +922,7 @@ export class Organizer {
     this.covering.textContent = chosen ? `고른 ${chosen}곳 모두 가리기` : '고른 것 모두 가리기';
     this.covering.disabled = !chosen;
     this.covering.hidden = !this.hits.length;
-    easel.hints = open.map(({ hit }) => ({ id: hit.id, on: hit.page, turns: hit.turns, rects: hit.rects, chosen: this.wanted(hit) }));
+    easel.hints = open.map(({ hit }) => ({ id: hit.id, on: hit.page, turns: hit.turns, rects: this.rectsOf(hit), chosen: this.wanted(hit) }));
     easel.showHints();
   }
 
@@ -1419,6 +1436,13 @@ export class Organizer {
         note('이름, 번호, 주소처럼 가려야 할 듯한 것을 찾아 목록으로 보여 줍니다. 그림으로 된 PDF도 글자를 읽어 찾습니다. 문서는 이 PC 밖으로 나가지 않습니다.'),
         row(...(left ? [button(this.leaves.size ? `나머지 ${left}페이지에서 찾기` : '민감정보 찾기', () => void this.seek(), { className: this.leaves.size ? '' : 'primary' })] : [])),
         ...(blind ? [note(blind)] : []),
+        ...(this.hits.some(({ back }) => back)
+          ? [
+              heading('주민등록번호 가리는 범위'),
+              pillRow('주민등록번호 가리는 범위', [['전체', false], ['뒷자리만', true]], this.backOnly, (value) => (this.coverBack(value), redraw())),
+              ...(this.backOnly ? [note('앞의 생년월일 6자리는 남습니다. 양식 칸이나 메모에 적힌 번호는 나눌 수 없어 모두 가립니다.')] : []),
+            ]
+          : []),
         this.finds,
         row(this.covering),
         ...(this.hits.length ? [note('빠뜨리거나 잘못 찾은 것이 있을 수 있으니 저장하기 전에 꼭 살펴보세요. 사업자·법인등록번호는 체크하면 함께 가립니다.')] : []),
