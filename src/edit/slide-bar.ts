@@ -26,11 +26,11 @@ export class SlideBar extends Toolbar {
   private root: ShadowRoot;
   private known = new Map<string, HTMLElement>();
 
-  constructor(host: HTMLElement, viewer: PptxViewerInstance, root: ShadowRoot, size: { width: number; height: number }, back: () => void) {
+  constructor(host: HTMLElement, viewer: PptxViewerInstance, root: ShadowRoot, size: () => { width: number; height: number }, back: () => void) {
     super(back);
     this.root = root;
     const insertTable = (columns: number, rows: number) => {
-      const made = blankTable(columns, rows, size.width, size.height);
+      const made = blankTable(columns, rows, size().width, size().height);
       viewer.addElement(made);
       viewer.selectElements([made.id]);
     };

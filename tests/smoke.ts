@@ -769,7 +769,12 @@ async function editSlide(home: Target): Promise<void> {
   const folder = mkdtempSync(join(tmpdir(), 'slide-'));
   const own = '고칠 발표.pptx';
   const file = join(folder, own);
-  cpSync('tests/fixtures/elements.pptx', file);
+  // 구역이 둘인 문서로 만든다.
+  const deck = await JSZip.loadAsync(readFileSync('tests/fixtures/elements.pptx'));
+  const main = 'ppt/presentation.xml';
+  const part = (name: string, id: number) => `<p14:section name="${name}" id="{0000000${id % 10}-1111-2222-3333-444444444444}"><p14:sldIdLst><p14:sldId id="${id}"/></p14:sldIdLst></p14:section>`;
+  deck.file(main, (await deck.file(main)!.async('string')).replace('</p:presentation>', `<p:extLst><p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}"><p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">${part('앞', 256)}${part('뒤', 257)}</p14:sectionLst></p:ext></p:extLst></p:presentation>`));
+  writeFileSync(file, await deck.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));
   const state = (target: Target, wanted: string) => until(`${target.title} ${wanted}`, async () => (await evaluate<string>(target, 'document.body.dataset.state')) === wanted || undefined);
   /** 슬라이드에서 몇째 것을 두 번 눌러 그 끝에 쓴다. */
   const write = async (target: Target, order: number, text: string) => {
@@ -815,6 +820,22 @@ async function editSlide(home: Target): Promise<void> {
   check(/ b="1"/.test(written) && written.includes('prst="star5"') && /<a:ea typeface="나눔고딕"/.test(written), '발표 자료의 글과 모양을 고치고 도형을 넣어 원본에 저장');
   check(after.slides.length === before.slides.length && after.names.length === before.names.length, '고치지 않은 슬라이드와 차트, 노트가 남음', after.names);
   check(readdirSync(folder).length === 1, '발표 자료를 저장하며 쓴 임시 파일이 남지 않음', readdirSync(folder));
+  // 크기를 바꾸었다가 되돌리고, 슬라이드를 하나 더 넣는다.
+  const inside = `document.querySelector('.edit-paper').shadowRoot`;
+  const click = (selector: string, text: string) => until(text, () => evaluate<boolean | undefined>(target, `(() => { const found = [...${inside}.querySelectorAll('${selector}')].find((each) => each.textContent.trim() === '${text}'); found?.click(); return found && true; })()`));
+  await tool(target, '속성 창');
+  await click('.pptxv-inspector button', '세로');
+  await click('.pptxv-slide-size-rescale:not([hidden]) button', '모두 들어가게');
+  await save(target);
+  const mainOf = async () => (await JSZip.loadAsync(readFileSync(file))).file(main)!.async('string');
+  const upright = await mainOf();
+  await press(target, '되돌리기');
+  await evaluate(target, `[...document.querySelectorAll('.edit-bar [popover] button')].find((each) => each.textContent === '똑같이 하나 더').click()`);
+  await save(target);
+  const again = await mainOf();
+  check(/<p:sldSz cx="6858000" cy="9144000"/.test(upright) && /<p:sldSz cx="9144000" cy="6858000"/.test(again), '슬라이드 크기를 바꾸고 되돌림', again.match(/<p:sldSz[^>]*>/)?.[0]);
+  const groups = [...again.matchAll(/<p14:section .*?<\/p14:section>/gs)].map(([group]) => group.match(/<p14:sldId /g)?.length);
+  check(groups.join() === '2,1', '새 슬라이드가 앞 슬라이드의 구역에 듦', groups);
   await press(target, '수정 끝내기');
   await sleep(1000);
   await closeTab(own);

@@ -6,7 +6,8 @@ import { nextParagraph } from '../src/edit/enter.ts';
 import { withHangul } from '../src/edit/fonts.ts';
 import { isKorean } from '../src/edit/korean.ts';
 import { errorsIn, lockedCells, tally, tallySheets, tallySlides } from '../src/edit/guard.ts';
-import { blankTable, isBullet, withBullets } from '../src/edit/slide-fix.ts';
+import { blankTable, followLayout, isBullet, promptOf, withBullets } from '../src/edit/slide-fix.ts';
+import { keepSections } from '../src/edit/slide-store.ts';
 
 // 편집 부품이 쓰는 표시와 같은 이름
 const schema = new Schema({
@@ -131,4 +132,28 @@ test('새 표는 슬라이드 가운데에 놓이고 칸이 비어 있다', () =
   const { x, width, tableData } = blankTable(3, 2, 960, 540) as { x: number; width: number; tableData: { rows: { cells: { text: string }[] }[] } };
   assert.equal(x * 2 + width, 960);
   assert.deepEqual(tableData.rows.map(({ cells }) => cells.map(({ text }) => text)), [['', '', ''], ['', '', '']]);
+});
+
+test('새로 넣거나 옮긴 슬라이드는 앞 슬라이드의 구역에 든다', () => {
+  type Slides = Parameters<typeof keepSections>[0];
+  const deck = (...names: string[]) => names.map((name) => ({ id: name, ...(name[1] && { sectionId: name[1] }) })) as unknown as Slides;
+  const sections = [{ id: 'A', name: '앞', slideIds: ['256', '257'] }, { id: 'B', name: '뒤', slideIds: ['258', '259'] }];
+  const old = deck('1A', '2A', '3B', '4B');
+  const pick = (names: string[]) => keepSections(old, names.map((name) => old.find(({ id }) => id === name) ?? deck(name)[0]), sections)?.sections.map(({ slideIds }) => slideIds.join());
+  assert.deepEqual(pick(['1A', '2A', '새', '3B', '4B']), ['1A,2A,새', '3B,4B']);
+  assert.deepEqual(pick(['새', '1A', '2A', '3B', '4B']), ['새,1A,2A', '3B,4B']);
+  assert.deepEqual(pick(['1A', '4B', '2A', '3B']), ['1A,4B,2A', '3B']);
+  assert.deepEqual(pick(['2A', '3B', '4B', '1A']), ['2A', '3B,4B,1A']);
+  assert.equal(pick(['1A', '2A', '4B', '3B']), undefined);
+  assert.equal(pick(['1A', '3B', '4B']), undefined);
+  assert.equal(keepSections(old, [...old, ...deck('새')], []), undefined);
+});
+
+test('빈 자리의 안내 글은 한국어로 짧게 하고, 모양은 서식에서 온 것으로 적는다', () => {
+  assert.equal(promptOf('Click to edit Master text stylesSecond levelThird level'), '내용을 입력하세요');
+  assert.equal(promptOf('마스터 제목 스타일 편집'), '제목을 입력하세요');
+  assert.equal(promptOf('담당 부서둘째 수준셋째 수준'), '담당 부서');
+  const element = { type: 'text', promptText: '제목', textStyle: { color: '#000000', autoFit: true } } as unknown as Parameters<typeof followLayout>[0];
+  followLayout(element);
+  assert.deepEqual((element as { textStyle: { inheritedRunStyle: object } }).textStyle.inheritedRunStyle, { color: '#000000' });
 });

@@ -5,7 +5,8 @@ import look from 'pptx-vanilla-viewer/styles.css?inline';
 import type { Editor, EditState } from './editor.ts';
 import { checkPackage, tallySlides } from './guard.ts';
 import { SlideBar } from './slide-bar.ts';
-import { fontPairs, isBullet, tidyDeck, withBullets } from './slide-fix.ts';
+import { followLayout, fontPairs, isBullet, promptOf, tidyDeck, withBullets } from './slide-fix.ts';
+import { mendStore } from './slide-store.ts';
 
 /** 부품의 제목 줄과 도구 줄, 상태 줄은 보이지 않게 둔다. 명령은 SlideBar 가 도구 줄에 대신 전하므로 지우지는 않는다. */
 const HIDE = `
@@ -17,15 +18,38 @@ const HIDE = `
   .pptxv-findreplace:not([hidden]) { position: absolute; z-index: 30; top: 12px; right: 24px; width: 440px; box-sizing: border-box; padding: 14px; border: 1px solid #dfe5e3; border-radius: 12px; background: #fff; box-shadow: 0 8px 28px #0003; }
 `;
 
-/** 부품은 화면의 모양 일부를 문서의 head 에 적는다. 따로 둔 곳에는 닿지 않으므로 옮겨 적는다. 끊는 함수를 돌려준다. */
+/** 부품은 화면의 모양 일부를 문서의 head 에, 창 일부를 body 에 적는다. 따로 둔 곳으로 옮긴다. 끊는 함수를 돌려준다. */
 function followStyles(root: ShadowRoot): () => void {
-  const copy = () => {
+  const move = () => {
     for (const style of document.head.querySelectorAll('style[id^="pptx-"]')) if (!root.getElementById(style.id)) root.append(style.cloneNode(true));
+    const host = root.querySelector('.pptxv');
+    for (const dialog of host ? document.querySelectorAll<HTMLElement>('body > [class^="pptxv-"]') : []) {
+      const at = document.activeElement;
+      host!.append(dialog);
+      if (at instanceof HTMLElement && dialog.contains(at)) at.focus();
+    }
   };
-  copy();
-  const watcher = new MutationObserver(copy);
-  watcher.observe(document.head, { childList: true });
+  move();
+  const watcher = new MutationObserver(move);
+  for (const place of [document.head, document.body]) watcher.observe(place, { childList: true });
   return () => watcher.disconnect();
+}
+
+/** 왼쪽 목록에서 Delete 를 누르면 고른 슬라이드를 지운다. 무엇을 골랐는지는 부품만 알아서 오른쪽 단추 메뉴를 거친다. */
+function removeSlides(event: Event): void {
+  const { key, target } = event as KeyboardEvent;
+  const slide = key === 'Delete' && target instanceof HTMLElement ? target.closest<HTMLElement>('[data-slide-index]') : undefined;
+  if (!slide) return;
+  event.preventDefault();
+  event.stopPropagation();
+  slide.dispatchEvent(new MouseEvent('contextmenu', { cancelable: true }));
+  (slide.getRootNode() as ShadowRoot).querySelector('pptx-ui-context-menu')?.dispatchEvent(new CustomEvent('menu-request', { detail: { id: 'delete' } }));
+}
+
+/** 슬라이드 크기를 고르면 나오는 물음이 화면 아래에 가려지지 않게 한다. */
+function showQuestion({ currentTarget, target }: Event): void {
+  const question = (currentTarget as ShadowRoot).querySelector<HTMLElement>('.pptxv-slide-size-rescale:not([hidden])');
+  if (question?.parentElement!.contains(target as Node)) question.scrollIntoView({ block: 'nearest' });
 }
 
 /** 오른쪽 단추 메뉴에서 뺄 것. 그림으로 저장하기는 브라우저의 내려받기를 써서 여기서는 되지 않는다. */
@@ -45,19 +69,26 @@ const PASSED = new Set([...'ZYXCVABIULERJDGH'].map((letter) => `Key${letter}`));
  * 새로 넣은 슬라이드의 것과 같은 모양으로 바꾸면 안내 글이 보이고 글을 쓸 수 있다.
  */
 const { load } = PptxHandler.prototype;
-const sizes = new WeakMap<object, { width: number; height: number }>();
 PptxHandler.prototype.load = async function (...given) {
   const deck = await load.apply(this, given);
-  sizes.set(this, deck);
   for (const { elements } of deck.slides) {
     for (const element of elements) {
       if (!('promptText' in element) || !element.promptText || element.textSegments?.some((each) => each.text.trim() && !isBullet(each))) continue;
       delete element.textSegments;
       element.text = '';
+      element.promptText = promptOf(element.promptText);
       if (element.type === 'shape') Object.assign(element, { type: 'text' });
     }
   }
   return deck;
+};
+
+/** 새로 넣은 자리의 글꼴과 색은 서식에서 온 것이다. 그렇게 적어 두지 않으면 부품이 파일에 하나하나 적어, 테마를 바꾸어도 따라가지 않는다. */
+const { applyLayoutToSlide } = PptxHandler.prototype;
+PptxHandler.prototype.applyLayoutToSlide = async function (...given) {
+  const slide = await applyLayoutToSlide.apply(this, given);
+  for (const element of slide.elements) if ('promptText' in element) followLayout(element);
+  return slide;
 };
 
 /** 발표 자료 편집 부품을 감싼 틀. 인터넷을 쓰는 기능(공유, 글꼴 내려받기, 클라우드, 자막)은 켜지 않은 채로 띄운다. */
@@ -73,6 +104,7 @@ export class SlideEditor implements Editor {
 
   private pairs: ReadonlySet<string>;
   private unfollow: () => void;
+  private size: () => { width: number; height: number };
   /** 글을 적고 있는 칸. 그 글은 문서에 아직 들어가지 않았다. */
   private typed: HTMLElement | undefined;
 
@@ -80,7 +112,10 @@ export class SlideEditor implements Editor {
     this.pairs = pairs;
     this.viewer = viewer;
     this.root = root;
+    this.size = mendStore(viewer);
     this.unfollow = followStyles(root);
+    root.addEventListener('keydown', removeSlides);
+    for (const kind of ['click', 'change']) root.addEventListener(kind, showQuestion);
     root.addEventListener('input', () => {
       const { writing } = this;
       if (!writing || writing === this.typed) return;
@@ -111,7 +146,7 @@ export class SlideEditor implements Editor {
       editable: true,
       fileName: name,
       locale: 'ko',
-      messages: { ko: { ...translationsKo, 'pptx.slideSize.rescaleMaximize': '내용을 크게', 'pptx.slideSize.rescaleEnsureFit': '모두 들어가게' } },
+      messages: { ko: { ...translationsKo, 'pptx.slideSize.rescaleMaximize': '내용을 크게', 'pptx.slideSize.rescaleEnsureFit': '모두 들어가게', 'pptx.transition.spokes': '바퀴살 수' } },
       theme: { colors: { primary: '#00836d', ring: '#00836d' } },
       authorName: 'N-Vkit 사용자',
       googleFonts: false,
@@ -165,7 +200,7 @@ export class SlideEditor implements Editor {
   }
 
   tools(host: HTMLElement): () => void {
-    const bar = new SlideBar(host, this.viewer, this.root, sizes.get(this.viewer.getHandler()!)!, () => this.focus());
+    const bar = new SlideBar(host, this.viewer, this.root, this.size, () => this.focus());
     return () => bar.refresh();
   }
 
