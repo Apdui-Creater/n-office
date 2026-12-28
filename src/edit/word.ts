@@ -127,13 +127,12 @@ export class WordEditor implements Editor {
   redo = () => this.binding.redo();
   zoom = (percent: number) => this.binding.setZoom(percent);
 
-  async settle(): Promise<boolean> {
+  async settle(): Promise<undefined> {
     const at = this.binding.element.shadowRoot!.activeElement;
-    if (!(at instanceof HTMLElement)) return true;
+    if (!(at instanceof HTMLElement)) return;
     at.blur();
     await new Promise((done) => setTimeout(done, 30));
     at.focus({ preventScroll: true });
-    return true;
   }
 
   focus(): void {

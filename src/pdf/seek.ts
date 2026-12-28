@@ -208,13 +208,14 @@ export function rowsOf(page: string, pieces: Piece[]): { row: Row; pieces: Piece
   });
 }
 
-/** 줄 안의 글자들이 차지하는 자리. 기운 줄은 여러 토막으로 나누어 옆 줄까지 가리지 않게 한다. */
-function cover({ pieces, starts }: { pieces: Piece[]; starts: number[] }, from: number, to: number, { width, height }: Pick<Leaf, 'width' | 'height'>): Rect[] {
+/** 줄 안의 글자들이 차지하는 자리. 기운 줄은 여러 토막으로 나누어 옆 줄까지 가리지 않게 한다. inset 은 첫 글자의 왼쪽을 남기는 비율이다. */
+function cover({ pieces, starts }: { pieces: Piece[]; starts: number[] }, from: number, to: number, { width, height }: Pick<Leaf, 'width' | 'height'>, inset = 0): Rect[] {
   return pieces.flatMap((piece, i) => {
     const start = Math.max(0, from - starts[i]);
     const last = Math.min(piece.text.length, to - starts[i]) - 1;
     if (last < start) return [];
-    const [left, right] = [Math.min(...piece.left.slice(start, last + 1)), Math.max(...piece.right.slice(start, last + 1))];
+    const spared = from >= starts[i] ? inset * (piece.right[start] - piece.left[start]) : 0;
+    const [left, right] = [Math.min(...piece.left.slice(start, last + 1)) + spared, Math.max(...piece.right.slice(start, last + 1))];
     const [cos, sin] = [Math.cos(piece.angle), Math.sin(piece.angle)];
     const [above, below] = [piece.size * 1.04, piece.size * 0.32];
     const parts = Math.max(1, Math.min(40, Math.ceil(((right - left) * Math.min(Math.abs(cos), Math.abs(sin))) / (piece.size * 0.35))));
@@ -245,7 +246,7 @@ const shared = (a: Rect, b: Rect): number => {
  * 주민등록번호의 뒷자리. 붙임표부터 덮는다. 글자 인식이 숫자를 빠뜨리거나 더 읽었을 수 있으므로 붙임표와 여섯 자리 다음 가운데 앞선 쪽에서 나눈다.
  * 열세 자리도 아니고 붙임표도 없으면 어디서 나눌지 알 수 없다.
  */
-function backOf(spans: readonly Span[], textOf: (row: number) => string): Span[] {
+function backOf(spans: readonly Span[], textOf: (row: number) => string): (Span & { inset: number })[] {
   const letters = spans.flatMap(({ row, from, to }) => [...textOf(row).slice(from, to)].map((letter, i) => ({ row, at: from + i, dash: /[-~‐-―－～ㅡ─]/.test(letter), own: /\S/.test(letter) })));
   const signs = letters.filter(({ own }) => own);
   const numbers = signs.filter(({ dash }) => !dash);
@@ -256,7 +257,8 @@ function backOf(spans: readonly Span[], textOf: (row: number) => string): Span[]
   const start = letters.indexOf(first);
   return spans.flatMap(({ row, from, to }) => {
     const at = letters.findIndex((letter, i) => i >= start && letter.row === row && letter.at >= from && letter.at < to);
-    return at < 0 ? [] : [{ row, from: letters[at].at, to }];
+    // 글자의 자리는 넉넉히 잡혀 있어, 붙임표의 왼쪽 끝부터 덮으면 앞 숫자가 잘려 보인다.
+    return at < 0 ? [] : [{ row, from: letters[at].at, to, inset: letters[at].dash ? 0.35 : 0 }];
   });
 }
 
@@ -301,7 +303,7 @@ export function hitsIn(leaves: Leaf[]): Hit[] {
   for (const { kind, text, spans } of findPrivate(lines.map(({ row }) => row))) {
     const { leaf } = lines[spans[0].row];
     const { page, turns } = leaf;
-    const rectsOf = (parts: readonly Span[]) => parts.flatMap(({ row, from, to }) => (lines[row].whole ? [lines[row].whole] : cover(lines[row], from, to, leaf))).filter(({ w, h }) => w > 0 && h > 0);
+    const rectsOf = (parts: readonly (Span & { inset?: number })[]) => parts.flatMap(({ row, from, to, inset }) => (lines[row].whole ? [lines[row].whole] : cover(lines[row], from, to, leaf, inset))).filter(({ w, h }) => w > 0 && h > 0);
     const rects = rectsOf(spans);
     const parts = kind === 'resident' && !spans.some(({ row }) => lines[row].whole) ? rectsOf(backOf(spans, (row) => lines[row].row.text)) : [];
     const back = parts.length ? parts : undefined;

@@ -189,12 +189,13 @@ export class Desk {
     const before = this.status.textContent!;
     this.say('저장하는 중입니다…');
     // 조합하던 한글을 문서에 넣은 뒤에 저장한다.
-    if (!(await editor.settle())) {
-      this.say('쓰던 칸에 넣을 수 없는 값이 있어 저장하지 않았습니다');
+    const unfit = await editor.settle();
+    if (unfit) {
+      this.say(`${unfit}. 저장하지 않았습니다`);
       return false;
     }
     const concern = editor.concern();
-    if (concern && (await ask('새로 오류가 난 칸이 있습니다', `${concern}. 그대로 저장할까요?`, '계속 고치기', '저장')) !== 1) {
+    if (concern && (await ask('새로 오류가 나거나 값이 빈 칸이 있습니다', `${concern}. 그대로 저장할까요?`, '계속 고치기', '저장')) !== 1) {
       this.say(before);
       return false;
     }

@@ -26,8 +26,8 @@ export interface Editor {
   checked(): Promise<Uint8Array>;
   /** 저장하기 전에 알릴 것. 알리고도 저장한 것은 다시 알리지 않는다. */
   concern(): string | undefined;
-  /** 쓰던 글을 문서에 넣는다. 넣을 수 없는 값이면 false */
-  settle(): Promise<boolean>;
+  /** 쓰던 글을 문서에 넣는다. 넣지 못했으면 그 까닭을 돌려준다. */
+  settle(): Promise<string | undefined>;
   saved(): void;
   rename(name: string): void;
   undo(): void;

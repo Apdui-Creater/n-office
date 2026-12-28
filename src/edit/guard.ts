@@ -111,9 +111,12 @@ export function lockedCells(sheet: Sheet & { protection?: { sheet: boolean } }, 
     .join('\n');
 }
 
-/** 오류가 난 칸의 자리와 오류 */
+/** 오류가 난 칸의 자리와 오류. 수식이 있는데 셈한 값이 없는 칸도 든다. */
 export function errorsIn({ sheets }: Book): Set<string> {
-  return new Set(sheets.flatMap((sheet) => [...cellsOf(sheet)].flatMap(({ at, value }) => (errorOf(value) ? [`${sheet.name}!${at} ${errorOf(value)}`] : []))));
+  return new Set(sheets.flatMap((sheet) => [...cellsOf(sheet)].flatMap(({ at, value, formula }) => {
+    const error = errorOf(value) ?? (formula && (value === null || value === undefined) ? '값 없음' : undefined);
+    return error ? [`${sheet.name}!${at} ${error}`] : [];
+  })));
 }
 
 /** 저장할 파일이 온전한가. 관계가 가리키는 것이 모두 들어 있고 XML 이 깨지지 않았는지 본다. */

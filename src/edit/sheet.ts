@@ -9,6 +9,8 @@ const HIDE = `
   .xve-titlebar, .xve-ribbon, office-ui-status-bar { display: none !important; }
 `;
 
+const LOCKED = '잠긴 칸이 있는 시트라 고치지 않았습니다';
+
 /** 부품으로 넘기는 Ctrl 단축키 */
 const PASSED = new Set([...'ZYXCVABIUDRFHG'].map((letter) => `Key${letter}`));
 
@@ -23,6 +25,10 @@ export class SheetEditor implements Editor {
   /** 잠근 시트마다, 잠긴 칸에 적혀 있어야 하는 것 */
   private locked = new Map<string, string>();
   private refused: string | undefined;
+  /** 되돌린 횟수 */
+  private refusals = 0;
+  /** 마지막으로 받아들인 뒤에 저장하지 않은 것이 있었는가 */
+  private wasDirty = false;
 
   private constructor(binding: EditorBinding, known: Set<string>) {
     this.binding = binding;
@@ -60,9 +66,9 @@ export class SheetEditor implements Editor {
     const editor = new SheetEditor(binding, known);
     try {
       await binding.load(new Uint8Array(data.slice(0)), name);
-      // 열 때 모두 셈하라는 표시는 부품이 여는 동안 따른다. 그대로 두면 처음 적은 수식의 값이 비므로 끈다.
-      const book = binding.element.workbook!;
-      if (book.fullCalcOnLoad && !book.valuesStale) delete book.fullCalcOnLoad;
+      // 부품은 쉬는 동안 수식의 관계를 미리 엮어 둔다. 그 뒤에 처음 고칠 때 모두 다시 셈하면(동적 배열이나 fullCalcOnLoad 가 든 문서) 엮어 둔 것만 보아,
+      // 방금 적은 수식의 값이 빈다. 미리 엮지 않으면 처음 고칠 때 엮으므로 맞게 셈한다.
+      editor.context.session()!.prepareCalculation = () => true;
       editor.keepsLocked();
       return editor;
     } catch (error) {
@@ -74,11 +80,19 @@ export class SheetEditor implements Editor {
   private changed(tell: () => void): void {
     // 부품은 잠긴 칸에도 적고 붙여 넣는다. 그러면 되돌린다.
     if (!this.keepsLocked()) {
-      this.refused = '잠긴 칸이 있는 시트라 고치지 않았습니다';
-      queueMicrotask(() => this.binding.undo());
+      this.refused = LOCKED;
+      this.refusals++;
+      const { wasDirty } = this;
+      queueMicrotask(() => {
+        this.binding.undo();
+        if (wasDirty) return;
+        this.binding.markClean();
+        this.wasDirty = false;
+      });
       return;
     }
-    this.onEdit?.();
+    this.wasDirty = this.binding.dirty;
+    if (!this.refused) this.onEdit?.();
     tell();
     this.refused = undefined;
   }
@@ -141,8 +155,9 @@ export class SheetEditor implements Editor {
     return `${found.slice(0, 5).join(', ')}${found.length > 5 ? ` 외 ${found.length - 5}칸` : ''}`;
   }
 
-  async settle(): Promise<boolean> {
+  async settle(): Promise<string | undefined> {
     const at = this.binding.element.shadowRoot!.activeElement;
+    const { refusals } = this;
     // 조합하던 한글을 먼저 칸에 넣는다.
     if (at instanceof HTMLElement && this.context.grid()?.isEditing()) {
       at.blur();
@@ -150,12 +165,15 @@ export class SheetEditor implements Editor {
     }
     const done = this.binding.element.commitEdit();
     this.focus();
-    return done;
+    await Promise.resolve();
+    if (refusals !== this.refusals) return LOCKED;
+    return done ? undefined : '쓰던 칸에 넣을 수 없는 값이 있습니다';
   }
 
   saved(): void {
     this.known = errorsIn(this.binding.element.workbook!);
     this.binding.markClean();
+    this.wasDirty = false;
   }
 
   rename(name: string): void {
