@@ -111,7 +111,7 @@ export class SlideEditor implements Editor {
       editable: true,
       fileName: name,
       locale: 'ko',
-      messages: { ko: translationsKo },
+      messages: { ko: { ...translationsKo, 'pptx.slideSize.rescaleMaximize': '내용을 크게', 'pptx.slideSize.rescaleEnsureFit': '모두 들어가게' } },
       theme: { colors: { primary: '#00836d', ring: '#00836d' } },
       authorName: 'N-Vkit 사용자',
       googleFonts: false,
