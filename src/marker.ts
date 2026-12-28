@@ -61,6 +61,8 @@ export class Marker {
   private content: Content;
   private shelves: readonly Shelf[];
   private scroller: HTMLElement;
+  /** 글을 읽다가 실패한 페이지. 글자가 없는 페이지와 달리 칠하지 못한다. */
+  private unread = new Set<number>();
   private carets = new Map<number, Promise<Caret>>();
   /** 고른 글의 양 끝. 뒤쪽이 먼저일 수도 있다. */
   private picked: { from: Point; to: Point } | undefined;
@@ -238,7 +240,7 @@ export class Marker {
     return shelf.book.lights.find(({ id }) => id === light.id);
   }
 
-  /** 글을 읽지 못한 페이지도 글자가 없는 페이지처럼 칠할 수 있다. */
+  /** 이미 칠한 것을 보여 줄 때 쓴다. 글을 읽지 못하면 글에 맞춘 표시만 보이지 않는다. */
   private textOf(page: number): Promise<PageText> {
     return this.content.textOf(page).catch((error) => (console.error(error), { text: '', boxes: () => [] }));
   }
@@ -270,10 +272,11 @@ export class Marker {
   private caretOf(page: number): Promise<Caret> {
     let known = this.carets.get(page);
     if (!known) {
-      known = this.content.textOf(page).then((text) => new Caret(text), (error) => {
+      known = this.content.textOf(page).then((text) => (this.unread.delete(page), new Caret(text)), (error) => {
         // 읽지 못한 것은 기억하지 않고 다음에 다시 읽는다.
         console.error(error);
         this.carets.delete(page);
+        this.unread.add(page);
         return new Caret({ text: '', boxes: () => [] });
       });
       this.carets.set(page, known);
@@ -311,7 +314,7 @@ export class Marker {
     const lay = () => {
       line.spans = known?.swath(known.row(x, y), line.area) ?? [];
       const [left, right] = [Math.max(0, line.area.x), Math.min(width, line.area.x + line.area.w)];
-      line.band = line.spans.length || right <= left ? undefined : { x: left, y: Math.max(0, Math.min(height - thick, y - thick / 2)), w: right - left, h: thick };
+      line.band = line.spans.length || right <= left || (known && this.unread.has(page)) ? undefined : { x: left, y: Math.max(0, Math.min(height - thick, y - thick / 2)), w: right - left, h: thick };
       this.paint();
     };
     let reached: Promise<void> = Promise.resolve();
@@ -350,7 +353,7 @@ export class Marker {
   }
 
   private async ink({ page, from, spans, band }: Pick<Line, 'page' | 'from' | 'spans' | 'band'>, color: string): Promise<void> {
-    const trouble = this.trouble([{ page, from: 0, to: 0 }]);
+    const trouble = this.trouble([{ page, from: 0, to: 0 }]) ?? (this.unread.has(page) ? '이 페이지의 글을 읽지 못해 칠하지 않았습니다. 다시 그어 보고, 그래도 안 되면 문서를 닫았다가 다시 열어 주세요.' : undefined);
     if (trouble) {
       this.place(page, { ...from, w: 0, h: 0 }, element('span', { role: 'status' }, trouble));
       return;
@@ -379,7 +382,7 @@ export class Marker {
   private async addBand(page: number, band: Box, color: string): Promise<number[]> {
     // 가로로 거의 움직이지 않은 것은 그은 것이 아니다.
     if (band.w < band.h / 2) return [];
-    const { key } = markOf((await this.textOf(page)).text);
+    const { key } = markOf((await this.content.textOf(page)).text);
     const { book, first } = this.shelfAt(page);
     const bands = this.itemsOn(page).flatMap(({ light }) => (light.area && !light.memo ? [{ light, box: this.shown(light.area, page) }] : []));
     const whole = joined(band, bands.filter(({ light }) => light.color === color).map(({ box }) => box));
