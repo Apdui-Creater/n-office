@@ -78,9 +78,13 @@ const isBirth = (six: string): boolean => /^\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]
 const BANK = /계\s*좌|은\s*행|예\s*금|입\s*금|농\s*협|수\s*협|신\s*협|금\s*고|뱅크|우체국|account/i;
 const CITY = '(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|충청[남북]|전북|전남|전라[남북]|경북|경남|경상[남북]|제주)(?:특별자치시|특별자치도|특별시|광역시|도|시)?';
 const STREET = '(?:[가-힣]{1,6}(?:읍|면)\\s*)?[가-힣\\d·.]{1,14}(?:로|길|동|리|가)\\s*(?:\\d+(?:번?길|가)\\s*)?(?:산\\s*)?\\d+(?:-\\d+)?(?:번지)?(?!\\d)';
-const DETAIL = '(?:[ ,]{0,6}\\d{1,5} ?(?:동|층|호)|[ ,]{0,6}\\(?[가-힣A-Za-z\\d·-]{1,20} ?(?:아파트|빌딩|타워|빌라|센터|오피스텔|동|층|호)(?![가-힣])\\)?)*';
+const DETAIL = '(?:[ ,]{0,6}[가-힣A-Za-z]{2,15}(?= [A-Za-z\\d]{1,5} ?(?:동|층|호)(?![가-힣]))|[ ,]{0,6}\\d{1,5} ?(?:동|층|호)|[ ,]{0,6}\\(?[가-힣A-Za-z\\d·-]{1,20} ?(?:아파트|빌딩|타워|빌라|센터|오피스텔|동|층|호)(?![가-힣])\\)?)*';
 const DATE = '(?:19|20)\\d{2}\\s?[.\\-/년]\\s?(?:0?[1-9]|1[0-2])\\s?[.\\-/월]\\s?(?:0?[1-9]|[12]\\d|3[01])(?!\\d)\\s?일?';
 const BORN = /생\s*년\s*월\s*일|생\s*일|출\s*생/;
+
+const RESIDENT = /(?:주\s*민|외\s*국\s*인)[^\d]{0,20}$/;
+/** 숫자가 모자라거나 넘치는 주민등록번호. 붙임표 뒤는 숫자로 읽지 못한 글자까지 잡는다. */
+const ROUGH = '(?:\\d(?:[ \\t]?\\d){4,6}[ \\t]{0,3}[-~][ \\t]{0,3}[\\dA-Za-z*](?:[ \\t]?[\\dA-Za-z*]){0,8}|\\d(?:[ \\t]{0,3}\\d){9,14})';
 
 /** 앞의 것이 먼저 자리를 차지한다. ok 는 찾은 글, 그 앞의 글, 그 뒤의 글을 보고 고른다. */
 const RULES: { kind: PrivateKind; find: RegExp; ok?: (text: string, before: string, after: string) => boolean | PrivateKind }[] = [
@@ -98,6 +102,16 @@ const RULES: { kind: PrivateKind; find: RegExp; ok?: (text: string, before: stri
       if (/주\s*민|외\s*국\s*인/.test(before)) return true;
       if (/^\d+$/.test(number) && isFirm(number) && !(birth && !/[-~]/.test(text)) && /^(?:1[1-9]|2[0-9])/.test(number) && /[01]/.test(number[6])) return 'company';
       return birth && !spread;
+    },
+  },
+  // 글자 인식은 이어진 같은 숫자를 빠뜨리거나 더 읽기도 한다. 이름표가 있거나 생년월일로 시작하면 자릿수가 달라도 끝까지 잡는다.
+  {
+    kind: 'resident',
+    find: new RegExp(`(?<![\\d-])${ROUGH}(?![\\d-])`, 'g'),
+    ok: (text, before) => {
+      if (RESIDENT.test(before)) return true;
+      const [front, back = ''] = text.split(/[-~]/).map((part) => part.replace(/\s/g, ''));
+      return isBirth(front) && /^[1-8][\d*]{4,7}$/.test(back) && !BANK.test(before);
     },
   },
   { kind: 'license', find: /(?<![\d-])(?:(?:서울|부산|대구|인천|광주|대전|울산|경기|강원|충[북남]|전[북남]|경[북남]|제주) ?\d{0,2}|1[1-9]|2[0-8]) ?- ?\d{2} ?- ?\d{6} ?- ?\d{2}(?![\d-])/g },
@@ -196,7 +210,7 @@ export function inLine(text: string): Range[] {
 const COLUMNS: { kind: PrivateKind; head: RegExp; value: RegExp }[] = [
   { kind: 'name', head: HEADS, value: new RegExp(`^\\s*(${NAME})(?=\\s*$|\\s+[\\d(])`) },
   { kind: 'birth', head: /^생년월일/, value: new RegExp(`(?<!\\d)(${DATE}|\\d{2}[.\\-/]\\d{1,2}[.\\-/]\\d{1,2}(?!\\d)|\\d{6}(?![\\d-]))`) },
-  { kind: 'resident', head: /^(?:주민|외국인)(?:등록)?번호/, value: /(?<!\d)(\d{6}(?: ?[-~]? ?[\d*]{7})?)(?!\d)/ },
+  { kind: 'resident', head: /^(?:주민|외국인)(?:등록)?번호/, value: new RegExp(`(?<!\\d)(${ROUGH}|\\d{6})(?!\\d)|^\\s*([1-8]\\d{6})\\s*$`) },
   { kind: 'account', head: /^(?:은행)?(?:입금|환불|송금|수취|출금|예금)?계좌(?:번호)?$/, value: /(?<!\d)(?!(?:19|20)\d\d ?- ?\d{1,2} ?- ?\d{1,2}(?!\d))(\d[\d -]{7,20}\d)(?!\d)/ },
   { kind: 'passport', head: /^여권번호/, value: /(?<![A-Z\d])([A-Z]{1,2} ?\d{3} ?[A-Z\d] ?\d{3,4})(?!\d)/ },
   { kind: 'phone', head: /^(?:연락처|(?:휴대)?전화(?:번호)?|휴대폰(?:번호)?|핸드폰(?:번호)?|팩스(?:번호)?|tel|fax|mobile)$/i, value: /(?<![A-Za-z\d])(\(?\+?\d[\d() .-]{6,16}\d)(?!\d)/ },
@@ -220,9 +234,10 @@ function underHeads(rows: Row[]): { row: number; range: Range }[] {
         const near = [...rows[row].cells].sort((a, b) => Math.abs(a.x + a.w / 2 - middle) - Math.abs(b.x + b.w / 2 - middle));
         const [own] = near.flatMap(({ from, text, x, w }) => {
           const match = x < right && x + w > left && (x > left - cell.w || x + w / 2 > left) ? value.exec(plain(text)) : null;
-          if (!match || (kind === 'name' && !isName(match[1]))) return [];
-          const start = from + match.index + match[0].indexOf(match[1]);
-          return [{ from: start, to: start + match[1].trimEnd().length }];
+          const own = match?.[1] ?? match?.[2];
+          if (!match || !own || (kind === 'name' && !isName(own))) return [];
+          const start = from + match.index + match[0].indexOf(own);
+          return [{ from: start, to: start + own.trimEnd().length }];
         });
         misses = own ? 0 : misses + 1;
         if (own) made.push({ row, range: { kind, ...own } });

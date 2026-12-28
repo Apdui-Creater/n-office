@@ -68,13 +68,17 @@ test('주민등록번호는 뒷자리의 자리를 따로 알려 준다', () => 
   const [back, ...rest] = within('번호 900101-1234567 끝').back!;
   assert.equal(rest.length, 0);
   // 앞의 생년월일은 드러나고(x 30~90), 뒤 일곱 자리는 끝까지 덮인다(x 100~170).
-  assert.ok(whole.x * 600 < 31 && back.x * 600 > 92 && back.x * 600 <= 100 && Math.abs(back.x + back.w - whole.x - whole.w) < 1e-6);
+  assert.ok(whole.x * 600 < 31 && back.x * 600 > 85 && back.x * 600 <= 91 && Math.abs(back.x + back.w - whole.x - whole.w) < 1e-6);
   assert.ok(within('9 0 0 1 0 1 - 1 2 3 4 5 6 7').back![0].x * 600 <= 140);
   assert.equal(within('010-1234-5678').back, undefined);
-  // 줄이 바뀐 번호는 다음 줄만 가린다.
+  // 글자 인식이 숫자를 빠뜨려도 붙임표부터 끝까지 가리고, 나눌 자리를 모르면 모두 가린다.
+  const short = within('주민등록번호 880808-28888').back![0];
+  assert.ok(short.x * 600 <= 131 && (short.x + short.w) * 600 >= 190);
+  assert.equal(within('주민등록번호 771111177777').back, undefined);
+  // 줄이 바뀐 번호는 붙임표와 다음 줄을 가린다.
   const [split] = hitsIn([leaf([piece('번호 900101-', 0, 100), piece('1234567 끝', 0, 120)])]);
-  assert.equal(split.back!.length, 1);
-  assert.ok(split.back![0].y * 800 > 105);
+  assert.equal(split.back!.length, 2);
+  assert.ok(split.back![1].y * 800 > 105);
   // 글과 그림 양쪽에서 찾았으면 양쪽의 뒷자리를 모두 가리고, 양식 칸은 나누지 않는다.
   const [both] = hitsIn([leaf([piece('900101-1234567', 40, 100)], { scanned: [piece('900101-1234567', 42, 101)] })]);
   assert.equal(both.back!.length, 2);

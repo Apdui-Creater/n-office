@@ -241,15 +241,22 @@ const shared = (a: Rect, b: Rect): number => {
   return w > 0 && h > 0 ? (w * h) / (a.w * a.h || 1) : 0;
 };
 
-/** 글자 여섯 개 다음부터의 자리. 칸마다 띄어 썼거나 줄이 바뀌었어도 센다. */
+/**
+ * 주민등록번호의 뒷자리. 붙임표부터 덮는다. 글자 인식이 숫자를 빠뜨리거나 더 읽었을 수 있으므로 붙임표와 여섯 자리 다음 가운데 앞선 쪽에서 나눈다.
+ * 열세 자리도 아니고 붙임표도 없으면 어디서 나눌지 알 수 없다.
+ */
 function backOf(spans: readonly Span[], textOf: (row: number) => string): Span[] {
-  let seen = 0;
+  const letters = spans.flatMap(({ row, from, to }) => [...textOf(row).slice(from, to)].map((letter, i) => ({ row, at: from + i, dash: /[-~‐-―－～ㅡ─]/.test(letter), own: /\S/.test(letter) })));
+  const signs = letters.filter(({ own }) => own);
+  const numbers = signs.filter(({ dash }) => !dash);
+  const dash = signs.findIndex((sign, i) => sign.dash && i > 4);
+  const cut = Math.min(dash < 0 ? Infinity : dash, numbers.length === 13 ? signs.indexOf(numbers[5]) + 1 : Infinity);
+  const first = signs[cut];
+  if (!first) return [];
+  const start = letters.indexOf(first);
   return spans.flatMap(({ row, from, to }) => {
-    const text = textOf(row);
-    let start = from;
-    for (; start < to; start++) if (/[^\s\-~‐-―－～]/.test(text[start]) && ++seen > 6) break;
-    // 다음 줄은 처음부터 뒷자리다.
-    return start < to ? [{ row, from: start, to }] : [];
+    const at = letters.findIndex((letter, i) => i >= start && letter.row === row && letter.at >= from && letter.at < to);
+    return at < 0 ? [] : [{ row, from: letters[at].at, to }];
   });
 }
 
