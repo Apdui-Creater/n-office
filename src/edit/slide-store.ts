@@ -8,6 +8,7 @@ interface Size {
 
 interface Deck extends Size {
   slides: readonly PptxSlide[];
+  currentSlide: number;
   sections: PptxSection[];
 }
 
@@ -26,15 +27,13 @@ const sizeOf = ({ slideSize, canvasSize, firstSlideNumber }: Size): Size => ({ s
 
 /**
  * 새로 넣거나 옮긴 슬라이드를 앞 슬라이드의 구역에 넣는다. 그러지 않으면 목록의 맨 아래로 가고, 저장한 파일의 구역에서도 빠진다.
- * 바꿀 것이 없으면 undefined.
+ * 바꿀 것이 없으면 undefined. at 은 옮긴 슬라이드가 놓인 자리.
  */
-export function keepSections(before: readonly PptxSlide[], after: readonly PptxSlide[], sections: PptxSection[]): Pick<Deck, 'slides' | 'sections'> | undefined {
+export function keepSections(before: readonly PptxSlide[], after: readonly PptxSlide[], sections: PptxSection[], at?: number): Pick<Deck, 'slides' | 'sections'> | undefined {
   if (!sections.length || !before.length) return undefined;
   const old = new Set(before.map(({ id }) => id));
   const same = after.length === before.length && after.every(({ id }) => old.has(id));
-  const at = same ? after.findIndex(({ id }, i) => id !== before[i].id) : -1;
-  // 뒤로 옮겼으면 처음 달라진 자리에 있던 것이, 앞으로 옮겼으면 그 자리에 온 것이 옮긴 슬라이드다.
-  const moved = at < 0 ? undefined : after[at + 1]?.id === before[at].id ? after[at].id : before[at].id;
+  const moved = same && at !== undefined && after.some(({ id }, i) => id !== before[i].id) ? after[at]?.id : undefined;
   let changed = false;
   const slides: PptxSlide[] = [];
   after.forEach((slide, i) => {
@@ -62,8 +61,8 @@ export function mendStore(viewer: object): () => Size['canvasSize'] {
   store.set = (change) => {
     const now = store.get();
     // 크기를 직접 고칠 때는 부품이 되돌릴 자리를 남기지 않는다.
-    if (!change.slides && (change.slideSize || (change.firstSlideNumber !== undefined && change.firstSlideNumber !== (now.firstSlideNumber ?? 1)))) editor.updateSections(now.sections);
-    set(change.slides && !change.sections ? { ...change, ...keepSections(now.slides, change.slides, now.sections) } : change);
+    if (!change.slides && (change.slideSize || change.canvasSize || (change.firstSlideNumber !== undefined && change.firstSlideNumber !== (now.firstSlideNumber ?? 1)))) editor.updateSections(now.sections);
+    set(change.slides && !change.sections ? { ...change, ...keepSections(now.slides, change.slides, now.sections, change.currentSlide) } : change);
   };
   history.record = (past, label) => record(Object.assign(past, sizeOf(store.get())), label);
   for (const way of ['undo', 'redo'] as const) {

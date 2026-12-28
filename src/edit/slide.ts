@@ -5,7 +5,7 @@ import look from 'pptx-vanilla-viewer/styles.css?inline';
 import type { Editor, EditState } from './editor.ts';
 import { checkPackage, tallySlides } from './guard.ts';
 import { SlideBar } from './slide-bar.ts';
-import { followLayout, fontPairs, isBullet, promptOf, tidyDeck, withBullets } from './slide-fix.ts';
+import { followLayout, fontPairs, isBullet, tidyDeck, withBullets } from './slide-fix.ts';
 import { mendStore } from './slide-store.ts';
 
 /** 부품의 제목 줄과 도구 줄, 상태 줄은 보이지 않게 둔다. 명령은 SlideBar 가 도구 줄에 대신 전하므로 지우지는 않는다. */
@@ -14,6 +14,7 @@ const HIDE = `
   .pptxv-ribbon { position: absolute !important; inset: 0 auto auto 0; width: 1600px; height: 0 !important; min-height: 0 !important; overflow: hidden; visibility: hidden !important; pointer-events: none; }
   [aria-label="${translationsKo['pptx.notes.printNotes']}"] { display: none !important; }
   .pptxv-inline-editing-source .pptxv-placeholder-prompt { visibility: hidden; }
+  .pptxv-thumb a, .pptxv-thumb [data-element-id] { pointer-events: none !important; }
   .pptxv-ribbon * { visibility: hidden !important; }
   .pptxv-findreplace:not([hidden]) { position: absolute; z-index: 30; top: 12px; right: 24px; width: 440px; box-sizing: border-box; padding: 14px; border: 1px solid #dfe5e3; border-radius: 12px; background: #fff; box-shadow: 0 8px 28px #0003; }
 `;
@@ -76,8 +77,8 @@ PptxHandler.prototype.load = async function (...given) {
       if (!('promptText' in element) || !element.promptText || element.textSegments?.some((each) => each.text.trim() && !isBullet(each))) continue;
       delete element.textSegments;
       element.text = '';
-      element.promptText = promptOf(element.promptText);
       if (element.type === 'shape') Object.assign(element, { type: 'text' });
+      followLayout(element);
     }
   }
   return deck;

@@ -833,6 +833,14 @@ async function editSlide(home: Target): Promise<void> {
   await evaluate(target, `[...document.querySelectorAll('.edit-bar [popover] button')].find((each) => each.textContent === '똑같이 하나 더').click()`);
   await save(target);
   const again = await mainOf();
+  // 글을 쓴 다음 너비만 고치고 한 번 되돌리면 너비만 돌아온다.
+  await write(target, 0, ' 뒤에쓴글자');
+  await evaluate(target, `(() => { ${inside}.activeElement.blur(); const [wide] = [...${inside}.querySelectorAll('.pptxv-inspector input[type=number]')].filter((each) => each.value === '960'); wide.value = '1000'; for (const kind of ['input', 'change']) wide.dispatchEvent(new Event(kind, { bubbles: true })); })()`);
+  await save(target);
+  const wider = await mainOf();
+  await press(target, '되돌리기');
+  await save(target);
+  check(/<p:sldSz cx="9525000"/.test(wider) && /<p:sldSz cx="9144000"/.test(await mainOf()) && (await partsOf(file)).slides.some((xml) => xml.includes('뒤에쓴글자')), '너비만 고친 것을 되돌려도 앞서 쓴 글은 남음', wider.match(/<p:sldSz[^>]*>/)?.[0]);
   check(/<p:sldSz cx="6858000" cy="9144000"/.test(upright) && /<p:sldSz cx="9144000" cy="6858000"/.test(again), '슬라이드 크기를 바꾸고 되돌림', again.match(/<p:sldSz[^>]*>/)?.[0]);
   const groups = [...again.matchAll(/<p14:section .*?<\/p14:section>/gs)].map(([group]) => group.match(/<p14:sldId /g)?.length);
   check(groups.join() === '2,1', '새 슬라이드가 앞 슬라이드의 구역에 듦', groups);

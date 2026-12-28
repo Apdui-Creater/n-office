@@ -139,12 +139,14 @@ test('새로 넣거나 옮긴 슬라이드는 앞 슬라이드의 구역에 든�
   const deck = (...names: string[]) => names.map((name) => ({ id: name, ...(name[1] && { sectionId: name[1] }) })) as unknown as Slides;
   const sections = [{ id: 'A', name: '앞', slideIds: ['256', '257'] }, { id: 'B', name: '뒤', slideIds: ['258', '259'] }];
   const old = deck('1A', '2A', '3B', '4B');
-  const pick = (names: string[]) => keepSections(old, names.map((name) => old.find(({ id }) => id === name) ?? deck(name)[0]), sections)?.sections.map(({ slideIds }) => slideIds.join());
+  const pick = (names: string[], at?: number) => keepSections(old, names.map((name) => old.find(({ id }) => id === name) ?? deck(name)[0]), sections, at)?.sections.map(({ slideIds }) => slideIds.join());
   assert.deepEqual(pick(['1A', '2A', '새', '3B', '4B']), ['1A,2A,새', '3B,4B']);
   assert.deepEqual(pick(['새', '1A', '2A', '3B', '4B']), ['새,1A,2A', '3B,4B']);
-  assert.deepEqual(pick(['1A', '4B', '2A', '3B']), ['1A,4B,2A', '3B']);
-  assert.deepEqual(pick(['2A', '3B', '4B', '1A']), ['2A', '3B,4B,1A']);
-  assert.equal(pick(['1A', '2A', '4B', '3B']), undefined);
+  assert.deepEqual(pick(['1A', '4B', '2A', '3B'], 1), ['1A,4B,2A', '3B']);
+  assert.deepEqual(pick(['2A', '3B', '4B', '1A'], 3), ['2A', '3B,4B,1A']);
+  assert.deepEqual(pick(['1A', '3B', '2A', '4B'], 2), ['1A', '3B,2A,4B']);
+  assert.deepEqual(pick(['1A', '3B', '2A', '4B'], 1), ['1A,3B,2A', '4B']);
+  assert.equal(pick(['1A', '2A', '4B', '3B'], 2), undefined);
   assert.equal(pick(['1A', '3B', '4B']), undefined);
   assert.equal(keepSections(old, [...old, ...deck('새')], []), undefined);
 });
