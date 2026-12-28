@@ -1,7 +1,6 @@
 import JSZip from 'jszip';
 import { DocumentError } from '../errors.ts';
 
-
 function parse(xml: string): Document {
   const parsed = new DOMParser().parseFromString(xml, 'application/xml');
   if (parsed.querySelector('parsererror')) throw new Error('XML 이 깨짐');

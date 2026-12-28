@@ -4,7 +4,7 @@ import { Schema } from 'prosemirror-model';
 import { EditorState, TextSelection } from 'prosemirror-state';
 import { nextParagraph } from '../src/edit/enter.ts';
 import { isKorean, withHangul } from '../src/edit/fonts.ts';
-import { tally } from '../src/edit/guard.ts';
+import { errorsIn, tally, tallySheets } from '../src/edit/guard.ts';
 
 // 편집 부품이 쓰는 표시와 같은 이름
 const schema = new Schema({
@@ -73,4 +73,18 @@ test('문단 끝에서 Enter 를 누르면 목록과 맞춤, 글자 모양을 �
   assert.equal(nextParagraph(at({ style: 'Body', align: 'right' }), next)!.doc.child(1).attrs.align, 'right');
   assert.equal(nextParagraph(at({ style: 'Heading1' }), next), undefined);
   assert.equal(nextParagraph(at({ numId: 3 }, ''), next), undefined);
+});
+
+test('엑셀에 든 값과 수식, 오류 칸을 센다', () => {
+  const none = { merges: [], hyperlinks: [], comments: [], conditionalFormats: [], dataValidations: [], tables: [], drawings: [] };
+  const book = {
+    sheets: [
+      { ...none, name: '실적', drawings: [{}], rows: new Map([[4, new Map([[27, { value: { error: '#DIV/0!' }, formula: 'A1/0' }], [0, { value: '매출' }], [1, { value: null }]])], [0, new Map([[0, { value: 3 }]])]]) },
+    ],
+  };
+  const [counts, ...cells] = tallySheets(book);
+  assert.ok(counts.includes('그림과 차트 1'));
+  // 빈 칸은 서식만 있는 것이라 세지 않는다.
+  assert.deepEqual(cells, ['실적!A1 3', '실적!A5 "매출"', '실적!AB5 "#DIV/0!" =A1/0']);
+  assert.deepEqual([...errorsIn(book)], ['실적!AB5 #DIV/0!']);
 });
