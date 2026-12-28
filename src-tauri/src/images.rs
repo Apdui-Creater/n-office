@@ -397,10 +397,22 @@ pub fn add_to_bench(app: &AppHandle, label: &str, paths: &[PathBuf]) {
 }
 
 /// `same` 이면 화면에 보여 준 뒤로 내용이 바뀐 파일은 넘기지 않고 "changed" 라고 알린다.
+/// 읽지 못한 까닭. 화면 쪽이 이 말로 가려 알려 준다.
+fn unread(error: io::Error) -> String {
+    const SHARING_VIOLATION: i32 = 32;
+    const LOCK_VIOLATION: i32 = 33;
+    match (error.kind(), error.raw_os_error()) {
+        (io::ErrorKind::NotFound, _) => "missing".into(),
+        (_, Some(SHARING_VIOLATION | LOCK_VIOLATION)) if cfg!(windows) => "busy".into(),
+        (io::ErrorKind::PermissionDenied, _) => "denied".into(),
+        _ => error.to_string(),
+    }
+}
+
 #[tauri::command(async)]
 pub fn read_image(window: Webview, benches: State<Benches>, id: usize, same: bool) -> Result<Response, String> {
     let path = benches.file(window.label(), id).ok_or(NO_DOCUMENT)?;
-    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    let data = std::fs::read(path).map_err(unread)?;
     if !benches.see(window.label(), id, &data, same) {
         return Err("changed".into());
     }
@@ -563,6 +575,9 @@ pub fn save_image(window: Webview, benches: State<Benches>, request: Request) ->
     let source = benches.file(window.label(), id).ok_or(NO_DOCUMENT)?;
     let output = benches.0.lock().unwrap().get(window.label()).and_then(|bench| bench.batch.as_ref().map(|Batch(folder)| folder.clone()).or(bench.output.clone()));
     let folder = output.as_deref().or(source.parent()).ok_or("저장할 폴더가 없음")?;
+    if !folder.is_dir() {
+        return Err("저장할 폴더가 없어졌습니다. 다른 폴더를 골라 주세요".into());
+    }
     let saved = write_new(folder, &stem(&source, &suffix), kind, data).map_err(|e| e.to_string())?;
     let made = name(&saved);
     if let Some(bench) = benches.0.lock().unwrap().get_mut(window.label()) {

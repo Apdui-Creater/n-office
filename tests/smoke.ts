@@ -343,6 +343,15 @@ async function pdfTools(): Promise<void> {
   await evaluate(target, `document.querySelector('#pdf-tools .tool-back').click()`);
   await sleep(500);
   check((await evaluate<string>(target, `document.getElementById('page').value`)) === '3', 'PDF 도구를 닫으면 보던 페이지로 돌아옴');
+  // 열어 둔 사이에 원본의 이름이 바뀌어도 도구를 쓸 수 있다.
+  const away = join(folder, '다른 이름.pdf');
+  renameSync(file, away);
+  await openTool(target, '페이지 번호');
+  await until('열어 둔 내용으로 작업', async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-files').textContent`)).includes('6페이지 · 원본을 읽지 못해') || undefined);
+  await save(['페이지 시험_페이지번호 (2).pdf']);
+  check((await textOf(join(folder, '페이지 시험_페이지번호 (2).pdf'))).length === 6, '원본의 이름이 바뀌어도 열어 둔 내용으로 저장');
+  await evaluate(target, `document.querySelector('#pdf-tools .tool-back').click()`);
+  renameSync(away, file);
   await openTool(target, '다른 문서와 비교');
   await until('비교에 담기', async () => (await evaluate<string>(target, `document.getElementById('versus').innerText`)).includes('페이지 시험.pdf') || undefined);
   await evaluate(target, `document.querySelector('#versus .tool-back').click()`);

@@ -347,7 +347,7 @@ function lendScreen(to: 'pdf-tools' | 'hwp-tools' | 'deck-tools' | 'versus'): { 
 function openPdfTools(tool: PdfTool, task?: Task, seen?: { turns: Turns; strokes?: Stroke[]; lost?: number }): void {
   const { own, back } = lendScreen('pdf-tools');
   organizer.onClose = back;
-  void organizer.show(tool, { own, password: own ? password : '', task, seen }).catch(console.error);
+  void organizer.show(tool, { own, shown: own && source && 'file' in source.content ? source.content.file : undefined, password: own ? password : '', task, seen }).catch(console.error);
 }
 
 const turnMenu = $('turn-menu');
