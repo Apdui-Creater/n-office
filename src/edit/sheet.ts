@@ -1,0 +1,153 @@
+import type { EditorContext } from 'ooxml-core/xlsx/ui';
+import { createSpreadsheetEditorState, loadWorkbook, mountEditor, type EditorBinding } from 'xlsx-vanilla-viewer';
+import type { Editor, EditState } from './editor.ts';
+import { checkPackage, errorsIn, tallySheets } from './guard.ts';
+import { SheetBar } from './sheet-bar.ts';
+
+/** 부품의 제목 줄과 도구 줄, 상태 줄은 쓰지 않는다. 수식 줄과 시트 탭은 그대로 쓴다. */
+const HIDE = `
+  .xve-titlebar, .xve-ribbon, office-ui-status-bar { display: none !important; }
+`;
+
+/** 부품으로 넘기는 Ctrl 단축키 */
+const PASSED = new Set([...'ZYXCVABIUDRFHG'].map((letter) => `Key${letter}`));
+
+/** 엑셀 편집 부품을 감싼 틀. 인터넷을 쓰는 기능(공유, 글꼴 내려받기, 클라우드)은 켜지 않은 채로 띄운다. */
+export class SheetEditor implements Editor {
+  onChange?: (state: EditState) => void;
+  onEdit?: () => void;
+  private binding: EditorBinding;
+  private stop: () => void;
+  private known: Set<string>;
+  private sums: HTMLElement | null;
+
+  private constructor(binding: EditorBinding, known: Set<string>) {
+    this.binding = binding;
+    this.known = known;
+    const root = binding.element.shadowRoot!;
+    const style = document.createElement('style');
+    style.textContent = HIDE;
+    root.append(style);
+    const tell = () => this.onChange?.(this.state);
+    // 고른 칸의 합계는 부품이 잠시 뒤에 셈해 상태 줄에 적는다.
+    this.sums = root.querySelector('.xve-status-stats');
+    const watcher = new MutationObserver(tell);
+    if (this.sums) watcher.observe(this.sums, { childList: true, characterData: true, subtree: true });
+    const state = createSpreadsheetEditorState(binding);
+    const stop = state.subscribe(tell);
+    this.stop = () => (watcher.disconnect(), stop(), state.dispose());
+    binding.element.addEventListener('workbook-change', () => {
+      this.onEdit?.();
+      tell();
+    });
+  }
+
+  static async open(host: HTMLElement, data: ArrayBuffer | Uint8Array, name: string): Promise<SheetEditor> {
+    // 처음부터 있던 오류는 저장할 때 알리지 않는다.
+    const known = errorsIn((await loadWorkbook(new Uint8Array(data.slice(0)))) as never);
+    const binding = mountEditor(host, {
+      fileName: name,
+      locale: 'ko',
+      theme: 'light',
+      authorName: 'N-Vkit 사용자',
+      themeColors: { primary: '#00836d' },
+      collaboration: null,
+      fileProviders: null,
+      googleFonts: false,
+      // 단축키로 부품이 스스로 저장하거나 인쇄하지 않게 한다.
+      onFileCommand: (event) => event.preventDefault(),
+    });
+    const editor = new SheetEditor(binding, known);
+    try {
+      await binding.load(new Uint8Array(data.slice(0)), name);
+      return editor;
+    } catch (error) {
+      editor.close();
+      throw error;
+    }
+  }
+
+  private get context(): EditorContext {
+    return (this.binding.element as unknown as { core: { ctx: EditorContext } }).core.ctx;
+  }
+
+  tools(host: HTMLElement): () => void {
+    const bar = new SheetBar(host, this.context, () => this.focus());
+    return () => bar.refresh();
+  }
+
+  get state(): EditState {
+    const sums = this.sums?.textContent?.trim();
+    return {
+      dirty: this.binding.dirty,
+      place: [this.binding.getSelection(), sums].filter(Boolean).join('   '),
+      zoom: this.binding.getZoom(),
+      canUndo: this.binding.canUndo(),
+      canRedo: this.binding.canRedo(),
+    };
+  }
+
+  get dirty(): boolean {
+    return this.binding.dirty || !!this.context.grid()?.isEditing();
+  }
+
+  async bytes(): Promise<Uint8Array | undefined> {
+    // 저장하면 쓰던 칸이 닫힌다.
+    return this.context.grid()?.isEditing() ? undefined : this.binding.saveBytes('xlsx');
+  }
+
+  async checked(): Promise<Uint8Array> {
+    const data = await this.binding.saveBytes('xlsx');
+    await checkPackage(data, 'xl/workbook.xml');
+    const shown = tallySheets(this.binding.element.workbook as never);
+    const saved = tallySheets((await loadWorkbook(data)) as never);
+    const lost = shown.findIndex((line, index) => line !== saved[index]);
+    if (lost >= 0 || shown.length !== saved.length) throw new Error(`저장한 것이 다름: ${shown[lost]} → ${saved[lost]}`);
+    return data;
+  }
+
+  concern(): string | undefined {
+    const found = [...errorsIn(this.binding.element.workbook as never)].filter((each) => !this.known.has(each));
+    if (!found.length) return undefined;
+    for (const each of found) this.known.add(each);
+    return `${found.slice(0, 5).join(', ')}${found.length > 5 ? ` 외 ${found.length - 5}칸` : ''}`;
+  }
+
+  async settle(): Promise<boolean> {
+    const at = this.binding.element.shadowRoot!.activeElement;
+    // 조합하던 한글을 먼저 칸에 넣는다.
+    if (at instanceof HTMLElement && this.context.grid()?.isEditing()) {
+      at.blur();
+      await new Promise((done) => setTimeout(done, 30));
+    }
+    const done = this.binding.element.commitEdit();
+    this.focus();
+    return done;
+  }
+
+  saved(): void {
+    this.binding.markClean();
+  }
+
+  rename(name: string): void {
+    this.binding.element.fileName = name;
+  }
+
+  undo = () => this.binding.undo();
+  redo = () => this.binding.redo();
+  zoom = (percent: number) => this.binding.setZoom(percent);
+  focus = () => this.binding.element.focusGrid();
+
+  close(): void {
+    this.stop();
+    this.binding.destroy();
+  }
+
+  unwanted({ ctrlKey, altKey, shiftKey, code, key }: KeyboardEvent): boolean {
+    // F2 칸 고치기, F4 고정 참조와 되풀이, F9 다시 계산
+    if (/^F\d+$/.test(key)) return !['F2', 'F4', 'F9'].includes(key) || shiftKey || ctrlKey || altKey;
+    if (altKey) return key.length === 1 && key !== '=';
+    if (!ctrlKey || !code.startsWith('Key')) return false;
+    return shiftKey ? !['KeyZ', 'KeyV', 'KeyL'].includes(code) : !PASSED.has(code);
+  }
+}

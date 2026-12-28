@@ -1,20 +1,14 @@
 import type { EditorView } from 'prosemirror-view';
 import { createWordEditorState, loadDocument, mountEditor, type EditorBinding } from 'docx-vanilla-viewer';
+import { WordBar } from './bar.ts';
 import { Controls } from './controls.ts';
+import type { Editor, EditState } from './editor.ts';
 import { keepLookOnEnter } from './enter.ts';
 import { followKoreanFonts } from './fonts.ts';
 import { checkPackage, tally } from './guard.ts';
 
-export interface EditState {
-  dirty: boolean;
-  /** 1부터 */
-  page: number;
-  pageCount: number;
-  /** 퍼센트 */
-  zoom: number;
-  canUndo: boolean;
-  canRedo: boolean;
-}
+/** 부품으로 넘기는 Ctrl 단축키. W 는 탭을 닫는다. */
+const PASSED = new Set([...'ZYXCVABIULERJFHKW'].map((letter) => `Key${letter}`));
 
 /** 부품의 제목 줄과 도구 줄, 상태 줄은 보이지 않게 둔다. 명령은 Controls 가 대신 누르므로 지우지는 않는다. */
 const HIDE = `
@@ -28,12 +22,10 @@ const HIDE = `
  * Word 편집 부품을 감싼 틀. 화면 쪽은 이것만 쓴다. 부품을 바꾸더라도 여기까지만 고치면 되게 한다.
  * 부품은 인터넷을 쓰는 기능(공유, 글꼴 내려받기, 클라우드, 메일)을 켜지 않은 채로 띄운다.
  */
-export class WordEditor {
-  readonly controls: Controls;
-  /** 글을 고르거나 고칠 때마다 불린다. */
+export class WordEditor implements Editor {
   onChange?: (state: EditState) => void;
-  /** 문서가 바뀔 때마다 불린다. */
   onEdit?: () => void;
+  private controls: Controls;
   private binding: EditorBinding;
   private stop: () => void;
   /** 마지막으로 글을 쓰던 자리. 본문과 머리말, 표가 저마다 다른 칸일 수 있다. */
@@ -50,7 +42,7 @@ export class WordEditor {
     });
     this.controls = new Controls(root);
     const state = createWordEditorState(binding.element);
-    const stop = state.subscribe((now) => now && this.onChange?.(now));
+    const stop = state.subscribe(() => this.onChange?.(this.state));
     this.stop = () => (stop(), state.dispose());
     binding.element.addEventListener('document-change', () => this.onEdit?.());
   }
@@ -86,11 +78,15 @@ export class WordEditor {
     }
   }
 
+  tools(host: HTMLElement): () => void {
+    const bar = new WordBar(host, this.controls, () => this.focus());
+    return () => bar.refresh();
+  }
+
   get state(): EditState {
     return {
       dirty: this.binding.dirty,
-      page: this.binding.getPage(),
-      pageCount: this.binding.getPageCount(),
+      place: `${this.binding.getPage()} / ${this.binding.getPageCount()}페이지`,
       zoom: this.binding.getZoom(),
       canUndo: this.binding.canUndo(),
       canRedo: this.binding.canRedo(),
@@ -101,16 +97,14 @@ export class WordEditor {
     return this.binding.dirty;
   }
 
-  /** 초안으로 적을 내용. 확인은 하지 않는다. */
   async bytes(): Promise<Uint8Array> {
     return new Uint8Array(await (await this.binding.save()).arrayBuffer());
   }
 
-  /** 저장할 내용. 다시 열어 화면의 문서와 견주어, 빠진 것이 있으면 내놓지 않는다. */
   async checked(): Promise<Uint8Array> {
     const data = await this.bytes();
     const shown = tally(this.binding.element.documentModel);
-    await checkPackage(data);
+    await checkPackage(data, 'word/document.xml');
     const saved = tally((await loadDocument(data)).model);
     if (saved.text !== shown.text) throw new Error(`글이 달라짐: ${shown.text.length} → ${saved.text.length}`);
     if (saved.tables !== shown.tables || saved.drawings !== shown.drawings) {
@@ -118,6 +112,8 @@ export class WordEditor {
     }
     return data;
   }
+
+  concern(): undefined {}
 
   saved(): void {
     this.binding.markClean();
@@ -130,15 +126,14 @@ export class WordEditor {
   undo = () => this.binding.undo();
   redo = () => this.binding.redo();
   zoom = (percent: number) => this.binding.setZoom(percent);
-  goTo = (page: number) => this.binding.goToPage(page);
 
-  /** 조합하던 한글을 문서에 넣는다. */
-  async settle(): Promise<void> {
+  async settle(): Promise<boolean> {
     const at = this.binding.element.shadowRoot!.activeElement;
-    if (!(at instanceof HTMLElement)) return;
+    if (!(at instanceof HTMLElement)) return true;
     at.blur();
     await new Promise((done) => setTimeout(done, 30));
     at.focus({ preventScroll: true });
+    return true;
   }
 
   focus(): void {
@@ -149,5 +144,13 @@ export class WordEditor {
   close(): void {
     this.stop();
     this.binding.destroy();
+  }
+
+  /** 부품이 스스로 저장하거나 인쇄하거나 도움말을 띄우는 것도 막는다. */
+  unwanted({ ctrlKey, altKey, shiftKey, code, key }: KeyboardEvent): boolean {
+    if (/^F\d+$/.test(key)) return true;
+    if (altKey) return key.length === 1;
+    if (!ctrlKey || !code.startsWith('Key')) return false;
+    return shiftKey ? !['KeyZ', 'KeyV'].includes(code) : !PASSED.has(code);
   }
 }

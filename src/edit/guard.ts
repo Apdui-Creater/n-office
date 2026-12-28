@@ -23,7 +23,11 @@ export async function checkEditable(data: ArrayBuffer | Uint8Array): Promise<voi
     throw new DocumentError('디지털 서명이 있는 문서입니다', '고치면 서명이 효력을 잃습니다. 보기만 할 수 있습니다.');
   }
   if (names.some((name) => /vbaProject\.bin$/i.test(name))) {
-    throw new DocumentError('매크로가 든 문서입니다', '매크로가 든 Word 문서는 아직 고칠 수 없습니다. 보기만 할 수 있습니다.');
+    throw new DocumentError('매크로가 든 문서입니다', '매크로가 든 문서는 아직 고칠 수 없습니다. 보기만 할 수 있습니다.');
+  }
+  const book = await zip.file('xl/workbook.xml')?.async('string');
+  if (book && first(parse(book), 'fileSharing')) {
+    throw new DocumentError('읽기 전용으로 저장한 문서입니다', '만든 사람이 읽기 전용으로 열도록 해 두었습니다. 보기만 할 수 있습니다.');
   }
   const settings = await zip.file('word/settings.xml')?.async('string');
   if (!settings) return;
@@ -69,10 +73,43 @@ export function tally(model: unknown): Tally {
   return { text: parts.join('').replace(/\s+/g, ''), tables, drawings };
 }
 
+type Counted = unknown[] | undefined;
+interface Sheet extends Record<'merges' | 'hyperlinks' | 'comments' | 'conditionalFormats' | 'dataValidations' | 'tables' | 'drawings' | 'pivotTables', Counted> {
+  name: string;
+  rows: Map<number, Map<number, { value: unknown; formula?: string }>>;
+}
+interface Book {
+  worksheets: Sheet[];
+}
+
+const column = (index: number): string => (index < 26 ? '' : column(Math.floor(index / 26) - 1)) + String.fromCharCode(65 + (index % 26));
+const errorOf = (value: unknown): string | undefined => (value && typeof value === 'object' && 'error' in value ? String(value.error) : undefined);
+
+function* cellsOf({ rows }: Sheet) {
+  for (const [row, cells] of [...rows].sort(([a], [b]) => a - b)) {
+    for (const [col, cell] of [...cells].sort(([a], [b]) => a - b)) yield { at: `${column(col)}${row + 1}`, ...cell };
+  }
+}
+
+/** 시트마다 든 것을 한 줄씩 적는다. 저장한 파일을 다시 열어 화면의 것과 견준다. */
+export function tallySheets({ worksheets }: Book): string[] {
+  return worksheets.flatMap((sheet) => [
+    `${sheet.name} 합친 칸 ${sheet.merges.length}, 링크 ${sheet.hyperlinks.length}, 메모 ${sheet.comments.length}, 조건부 서식 ${sheet.conditionalFormats.length}, 입력 제한 ${sheet.dataValidations.length}, 표 ${sheet.tables.length}, 그림과 차트 ${sheet.drawings.length}, 피벗 ${sheet.pivotTables?.length ?? 0}`,
+    ...[...cellsOf(sheet)]
+      .filter(({ value, formula }) => value !== null || formula)
+      .map(({ at, value, formula }) => `${sheet.name}!${at} ${JSON.stringify(errorOf(value) ?? value)}${formula ? ` =${formula}` : ''}`),
+  ]);
+}
+
+/** 오류가 난 칸의 자리와 오류 */
+export function errorsIn({ worksheets }: Book): Set<string> {
+  return new Set(worksheets.flatMap((sheet) => [...cellsOf(sheet)].flatMap(({ at, value }) => (errorOf(value) ? [`${sheet.name}!${at} ${errorOf(value)}`] : []))));
+}
+
 /** 저장할 파일이 온전한가. 관계가 가리키는 것이 모두 들어 있고 XML 이 깨지지 않았는지 본다. */
-export async function checkPackage(data: Uint8Array): Promise<void> {
+export async function checkPackage(data: Uint8Array, main: string): Promise<void> {
   const zip = await JSZip.loadAsync(data);
-  if (!zip.file('word/document.xml')) throw new Error('본문이 없음');
+  if (!zip.file(main)) throw new Error('본문이 없음');
   for (const [name, entry] of Object.entries(zip.files)) {
     if (entry.dir || !/\.(xml|rels)$/.test(name)) continue;
     const parsed = parse(await entry.async('string'));

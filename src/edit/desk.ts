@@ -4,27 +4,19 @@ import { DocumentError } from '../errors.ts';
 import { drawIcons } from '../icons.ts';
 import { backups, beginEdit, dropDraft, keepDraft, markEdited, readDraft, restoreBackup, saveDocument, saveDocumentAs } from '../platform.ts';
 import { when } from '../when.ts';
-import { FormatBar } from './bar.ts';
+import type { Editor, EditState } from './editor.ts';
 import { checkEditable } from './guard.ts';
-import type { EditState, WordEditor } from './word.ts';
 
 /** 손을 멈추고 이만큼 지나면 초안을 적는다. 쉬지 않고 쓰면 DRAFT_MOST 마다 적는다. */
 const DRAFT_REST = 5_000;
 const DRAFT_MOST = 60_000;
 
-/** 문서로 넘기는 Ctrl 단축키. W 는 탭을 닫는다. */
-const PASSED = new Set([...'ZYXCVABIULERJFHKW'].map((letter) => `Key${letter}`));
-
-/**
- * 부품에는 변경 내용 추적처럼 도구 줄에 없는 기능의 단축키도 있다. 모르고 켜면 끌 방법이 없어 막는다.
- * 부품이 스스로 저장하거나 인쇄하거나 도움말을 띄우는 것도 막는다.
- */
-function unwanted({ ctrlKey, altKey, shiftKey, code, key }: KeyboardEvent): boolean {
-  if (/^F\d+$/.test(key)) return true;
-  if (altKey) return key.length === 1;
-  if (!ctrlKey || !code.startsWith('Key')) return false;
-  return shiftKey ? !['KeyZ', 'KeyV'].includes(code) : !PASSED.has(code);
-}
+/** 부품은 크므로 고치기 시작할 때 받는다. */
+const EDITORS: Record<string, (host: HTMLElement, data: ArrayBuffer, name: string) => Promise<Editor>> = {
+  docx: async (...given) => (await import('./word.ts')).WordEditor.open(...given),
+  xlsx: async (...given) => (await import('./sheet.ts')).SheetEditor.open(...given),
+};
+export const canEdit = (format: string): boolean => format in EDITORS;
 
 /** 원본에 저장하지 못한 까닭. src-tauri/src/edit.rs 와 같아야 한다. */
 const REASONS: Record<string, string> = {
@@ -42,8 +34,8 @@ export class Desk {
   onRename?: (name: string) => void;
 
   private host: HTMLElement;
-  private editor: WordEditor | undefined;
-  private bar: FormatBar | undefined;
+  private editor: Editor | undefined;
+  private refresh: (() => void) | undefined;
   private name = '';
   /** 고친 횟수. 저장하는 동안 더 고쳤는지 안다. */
   private edits = 0;
@@ -73,7 +65,7 @@ export class Desk {
   }
 
   /** 고칠 수 없는 문서면 까닭을 던진다. */
-  async show(data: ArrayBuffer, name: string): Promise<void> {
+  async show(data: ArrayBuffer, name: string, format: string): Promise<void> {
     await checkEditable(data);
     const { draft, read_only } = await beginEdit();
     let content: ArrayBuffer = data;
@@ -95,9 +87,8 @@ export class Desk {
     this.host.replaceChildren(this.top(), bar, paper);
     drawIcons(this.host);
     this.say(read_only ? '이 파일에는 저장할 수 없습니다. [다른 이름으로]를 쓰세요' : '문서를 여는 중입니다…');
-    const { WordEditor } = await import('./word.ts');
-    const editor = (this.editor = await WordEditor.open(paper, content, name));
-    this.bar = new FormatBar(bar, { controls: editor.controls, focus: () => editor.focus() });
+    const editor = (this.editor = await EDITORS[format](paper, content, name));
+    this.refresh = editor.tools(bar);
     editor.onChange = (state) => this.follow(state);
     editor.onEdit = () => {
       this.edits++;
@@ -145,12 +136,12 @@ export class Desk {
     return this.restored || !!this.editor?.dirty;
   }
 
-  private follow({ page, pageCount, zoom, canUndo, canRedo }: EditState): void {
-    this.bar?.refresh();
+  private follow({ place, zoom, canUndo, canRedo }: EditState): void {
+    this.refresh?.();
     this.undoButton.disabled = !canUndo;
     this.redoButton.disabled = !canRedo;
     this.saveButton.disabled = this.readOnly || !this.dirty;
-    this.place.textContent = `${page} / ${pageCount}페이지`;
+    this.place.textContent = place;
     this.zoom.textContent = `${Math.round(zoom)}%`;
     if (this.dirty === this.marked) return;
     this.marked = this.dirty;
@@ -169,6 +160,7 @@ export class Desk {
     this.draftedAt = performance.now();
     const data = await this.editor.bytes();
     if (this.saving) return;
+    if (!data) return this.planDraft();
     this.drafting = keepDraft(data).finally(() => (this.drafting = undefined));
     await this.drafting;
   }
@@ -196,7 +188,15 @@ export class Desk {
     const before = this.status.textContent!;
     this.say('저장하는 중입니다…');
     // 조합하던 한글을 문서에 넣은 뒤에 저장한다.
-    await editor.settle();
+    if (!(await editor.settle())) {
+      this.say('쓰던 칸에 넣을 수 없는 값이 있어 저장하지 않았습니다');
+      return false;
+    }
+    const concern = editor.concern();
+    if (concern && (await ask('새로 오류가 난 칸이 있습니다', `${concern}. 그대로 저장할까요?`, '계속 고치기', '저장')) !== 1) {
+      this.say(before);
+      return false;
+    }
     await this.drafting?.catch(() => {});
     const edits = this.edits;
     let data: Uint8Array;
@@ -323,7 +323,7 @@ export class Desk {
     const act =
       control && event.code === 'KeyS' ? () => void (event.shiftKey ? this.saveAs() : this.save())
       : event.key === 'F12' ? () => void this.saveAs()
-      : unwanted(event) ? () => {}
+      : this.editor?.unwanted(event) ? () => {}
       : undefined;
     if (!act) return;
     event.preventDefault();
