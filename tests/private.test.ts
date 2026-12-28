@@ -90,7 +90,7 @@ test('직함이나 말이 앞뒤에 붙은 이름과 다르게 적은 번호도 
     ['휴대폰 1012345678', [['phone', '1012345678']]],
   ];
   for (const [text, want] of cases) assert.deepEqual(found(text), want, text);
-  for (const text of ['감사 보고서', '이사 회의록', '담당 부서', '감사 의견', '이사 선임의 건', '보증인 확인', '감사 드립니다', '사외이사 후보', '대표자 변경']) assert.deepEqual(found(text), [], text);
+  for (const text of ['감사 보고서', '이사 회의록', '담당 부서', '감사 의견', '이사 선임의 건', '보증인 확인', '감사 드립니다', '사외이사 후보', '대표자 변경', '이사 정원은', '대표 이미지', '담당 심사역', '이사 지명권', '담당 공무원']) assert.deepEqual(found(text), [], text);
 });
 
 test('표의 제목을 보고 그 아래의 번호를 찾는다', () => {
@@ -99,6 +99,7 @@ test('표의 제목을 보고 그 아래의 번호를 찾는다', () => {
     row(['홍길동', 0], ['12345678901234', 60], ['900101', 240], ['M 12345678', 400], ['123-4567', 520], ['12345678', 640]),
     row(['김하나', 0], ['123-456789', 80], ['910203', 240], ['-', 400], ['234-5678', 520], ['87654321', 640]),
   ];
+  assert.deepEqual(findPrivate([row(['계좌번호', 0]), row(['2026-12-28', 0])]), []);
   assert.deepEqual(
     findPrivate(rows).map(({ text }) => text).sort(),
     ['123-4567', '123-456789', '12345678901234', '234-5678', '900101', '910203', 'M 12345678', '김하나', '홍길동'],
@@ -109,11 +110,14 @@ test('줄이 바뀐 주소는 다음 줄까지 가린다', () => {
   const spans = (...lines: string[]) => findPrivate(lines.map((line) => row([line, 0]))).map(({ kind, spans }) => [kind, ...spans.map(({ row, from, to }) => lines[row].slice(from, to))]);
   assert.deepEqual(spans('주소: 서울특별시 강남구 가나로 123,', '101동 1001호 (우편)'), [['address', '서울특별시 강남구 가나로 123,', '101동 1001호']]);
   assert.deepEqual(spans('본점은 서울특별시 강남구 테헤란로', '123, 101동에 둔다'), [['address', '서울특별시 강남구 테헤란로', '123, 101동']]);
+  assert.deepEqual(spans('서울특별시 강남구', '테헤란로 123,', '101동 1001호', '전화 없음'), [['address', '서울특별시 강남구', '테헤란로 123,', '101동 1001호']]);
+  assert.deepEqual(spans('서울특별시', '강남구', '테헤란로 123'), [['address', '서울특별시', '강남구', '테헤란로 123']]);
   assert.deepEqual(spans('서울특별시 강남구 가나로 123', '제3조 2항에 따른다'), [['address', '서울특별시 강남구 가나로 123']]);
 });
 
 test('아주 긴 글도 금방 본다', () => {
   const start = Date.now();
   for (const each of ['a', '1', '1 ', '가', '1-', 'a.', '@a', '동', '1동', '서울 ', '가1호 ']) inLine(each.repeat(20_000 / each.length));
+  inLine(`서울특별시 강남구 가나로 123${' '.repeat(32_000)}가`);
   assert.ok(Date.now() - start < 2_000);
 });
