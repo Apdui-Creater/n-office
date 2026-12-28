@@ -176,11 +176,17 @@ export class Desk {
   /** 저장했으면 true. 누른 채로 여러 번 불려도 한 번만 저장한다. */
   save(): Promise<boolean> {
     if (!this.dirty) return Promise.resolve(true);
-    return (this.saving ??= this.store((data) => this.toOriginal(data)).finally(() => (this.saving = undefined)));
+    return (this.saving ??= this.store((data) => this.toOriginal(data)).finally(() => this.stored()));
   }
 
   private saveAs(): Promise<boolean> {
-    return (this.saving ??= this.store((data) => this.toNew(data)).finally(() => (this.saving = undefined)));
+    return (this.saving ??= this.store((data) => this.toNew(data)).finally(() => this.stored()));
+  }
+
+  private stored(): void {
+    this.saving = undefined;
+    // 저장하지 못했으면 멈춰 둔 초안을 다시 적는다.
+    if (this.editor && this.dirty) this.planDraft();
   }
 
   private async store(write: (data: Uint8Array) => Promise<boolean>): Promise<boolean> {
@@ -238,7 +244,6 @@ export class Desk {
     if (edits === this.edits) editor.saved();
     this.marked = !this.dirty;
     this.follow(editor.state);
-    if (this.dirty) this.planDraft();
   }
 
   private async toOriginal(data: Uint8Array): Promise<boolean> {

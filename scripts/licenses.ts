@@ -48,7 +48,7 @@ const LICENSE_FILE = /^(?:licen[cs]e|copying|notice|copyright|unlicense|third[-_
 
 /**
  * 받은 꾸러미에 사용 조건 전문이 없는 것. 같은 저장소에서 나온 다른 꾸러미의 전문이나, scripts/licenses 에 둔 것을 싣는다.
- * onnxruntime 은 같은 이름의 파이썬 꾸러미에 든 것이고, 나머지는 꾸러미에 적힌 만든 이와 조건으로 적었다.
+ * onnxruntime, webview2-com, nodable 은 만든 이의 저장소에 있는 것과 같고, 나머지는 꾸러미에 적힌 만든 이와 조건으로 적었다.
  */
 const text = (name: string) => `scripts/licenses/${name}.txt`;
 const BORROWED: Record<string, string[] | { from: string }> = {
@@ -57,7 +57,7 @@ const BORROWED: Record<string, string[] | { from: string }> = {
   'tauri-plugin': { from: 'tauri' },
   selectors: { from: 'cssparser' }, // 둘 다 MPL-2.0 이고 전문이 같다
   isarray: ['node_modules/isarray/README.md'],
-  '@nodable/entities': [text('nodable-entities')],
+  '@nodable/entities': [text('nodable')],
   brotli: [text('devongovett')],
   dfa: [text('devongovett')],
   'guid-typescript': [text('guid-typescript')],
