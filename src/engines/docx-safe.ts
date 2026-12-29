@@ -65,7 +65,7 @@ export async function isHuge(data: ArrayBuffer | Uint8Array): Promise<boolean> {
   let size = 0;
   let tags = 0;
   for (const part of (await JSZip.loadAsync(data)).filter((_, file) => !file.dir)) {
-    await new Promise<void>((done, fail) => {
+    await new Promise<void>((done) => {
       let first = true;
       let over = false;
       const stream = (part as unknown as Streamed).internalStream('uint8array');
@@ -84,7 +84,8 @@ export async function isHuge(data: ArrayBuffer | Uint8Array): Promise<boolean> {
           for (const byte of bytes) if (byte === 60) tags++;
           if (size >= HUGE || tags >= TAGS) stop();
         })
-        .on('error', fail)
+        // 쓰이지 않는 부품만 깨졌을 수 있다. 꼭 필요한 것이면 뒤에 그리면서 알린다.
+        .on('error', () => done())
         .on('end', () => done())
         .resume();
     });

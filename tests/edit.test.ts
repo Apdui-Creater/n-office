@@ -219,6 +219,18 @@ test('풀면 지나치게 큰 Word 문서를 어디에 숨겨도, 크기를 속�
   assert.equal(view.getUint32(at, true), 0x02014b50);
   view.setUint32(at + 24, 7, true);
   assert.equal(await isHuge(bomb), true);
+  // 부품 하나가 깨져 있어도 나머지를 센다.
+  const broken = async (text: string) => {
+    const zip = new JSZip();
+    zip.file('customXml/item9.xml', `<a>${'가나다'.repeat(50)}</a>`).file('word/document.xml', text);
+    const data = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+    const from = Buffer.from(data).indexOf('customXml/item9.xml') + 'customXml/item9.xml'.length;
+    data.fill(0xff, from, from + 8);
+    await assert.rejects((await JSZip.loadAsync(data)).file('customXml/item9.xml')!.async('string'));
+    return data;
+  };
+  assert.equal(await isHuge(await broken('<a/>')), false);
+  assert.equal(await isHuge(await broken(many)), true);
   // 그림은 아무리 커도 세지 않는다.
   assert.equal(await isHuge(await pack('word/media/big.png', `\x89PNG${'<'.repeat(4e6)}`)), false);
 });
