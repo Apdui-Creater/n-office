@@ -445,12 +445,12 @@ async function hideSecrets(): Promise<void> {
 
   // 그림뿐인 스캔은 JPG 로 저장된다. 가린 자리의 점이 모두 검은지 본다.
   const scan = await evaluate<{ data: string; boxes: Box[] }>(second, DRAW_SCAN);
-  writeFileSync(join(folder, '스캔.pdf'), await scannedPdf(Buffer.from(scan.data, 'base64')));
-  const third = await ready('스캔.pdf');
+  writeFileSync(join(folder, '번호 스캔.pdf'), await scannedPdf(Buffer.from(scan.data, 'base64')));
+  const third = await ready('번호 스캔.pdf');
   await seek(third);
   await press(third, '고른');
   await shoot(third, 'pdf-hide-scan');
-  const jpgs = await jpgsIn(new Uint8Array(readFileSync(await save(third, '가리기', '스캔_가림.pdf'))));
+  const jpgs = await jpgsIn(new Uint8Array(readFileSync(await save(third, '가리기', '번호 스캔_가림.pdf'))));
   check(jpgs.length === 1, '스캔을 가리면 처음 그림은 없고 가린 그림만 JPG 로 남음', jpgs.length);
   const [number, account, shown] = await evaluate<{ most: number; least: number }[]>(third, lightIn(jpgs[0], scan.boxes));
   check(number.most < 60 && account.most < 60, 'JPG 로 저장해도 가린 자리는 모두 검음', { number, account });
