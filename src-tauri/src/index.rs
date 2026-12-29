@@ -36,7 +36,7 @@ impl Stamp {
     }
 
     /// 크기와 수정 시각만 본 답
-    fn looks_like(&self, other: &Self) -> bool {
+    pub fn looks_like(&self, other: &Self) -> bool {
         (self.size, self.modified) == (other.size, other.modified)
     }
 }

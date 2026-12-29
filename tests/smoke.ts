@@ -8,7 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PDFDocument, degrees } from '@cantoo/pdf-lib';
 import JSZip from 'jszip';
-import { SECRETS, sensitivePdf, traces } from './secrets.ts';
+import { DRAW_SCAN, jpgsIn, lightIn, scannedPdf, SECRETS, sensitivePdf, traces, type Box } from './secrets.ts';
 
 const PORT = 9222;
 const EXPECTED: Record<string, number> = {
@@ -419,11 +419,14 @@ async function hideSecrets(): Promise<void> {
     await until(`${name} 열기`, async () => (await evaluate<string>(target, 'document.body.dataset.state')) === 'complete' || undefined);
     return target;
   };
+  const seek = async (target: Target) => {
+    await openTool(target, '가리기');
+    await until('크게 펼친 페이지', async () => (await evaluate<boolean>(target, `!!document.querySelector('.leaf canvas')`)) || undefined);
+    await evaluate(target, `document.querySelector('.tool-options button.primary').click()`);
+    await until('민감정보 찾기', async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-result').textContent`)).includes('찾았습니다') || undefined);
+  };
   const target = await ready('번호.pdf');
-  await openTool(target, '가리기');
-  await until('크게 펼친 페이지', async () => (await evaluate<boolean>(target, `!!document.querySelector('.leaf canvas')`)) || undefined);
-  await evaluate(target, `document.querySelector('.tool-options button.primary').click()`);
-  await until('민감정보 찾기', async () => (await evaluate<string>(target, `document.querySelector('#pdf-tools .tool-result').textContent`)).includes('찾았습니다') || undefined);
+  await seek(target);
   const found = await evaluate<string>(target, `document.querySelector('.finds').textContent`);
   check(['본문', '본문의 계좌번호', '양식 칸', '메모'].every((name) => found.includes(SECRETS[name as keyof typeof SECRETS])), '가릴 번호를 찾아 목록으로 보여 줌', found);
   check(await evaluate<boolean>(target, `document.querySelector('#pdf-tools .tool-save').disabled`), '고른 것을 가리기 전에는 저장하지 못함');
@@ -439,6 +442,19 @@ async function hideSecrets(): Promise<void> {
   await shoot(second, 'pdf-hide-read');
   const digits = read.join('').replace(/\D/g, '');
   check(digits.includes('2468') && !/9001|1234567|567890/.test(digits), '가린 자리를 글자 인식으로도 읽지 못함', read);
+
+  // 그림뿐인 스캔은 JPG 로 저장된다. 가린 자리의 점이 모두 검은지 본다.
+  const scan = await evaluate<{ data: string; boxes: Box[] }>(second, DRAW_SCAN);
+  writeFileSync(join(folder, '스캔.pdf'), await scannedPdf(Buffer.from(scan.data, 'base64')));
+  const third = await ready('스캔.pdf');
+  await seek(third);
+  await press(third, '고른');
+  await shoot(third, 'pdf-hide-scan');
+  const jpgs = await jpgsIn(new Uint8Array(readFileSync(await save(third, '가리기', '스캔_가림.pdf'))));
+  check(jpgs.length === 1, '스캔을 가리면 처음 그림은 없고 가린 그림만 JPG 로 남음', jpgs.length);
+  const [number, account, shown] = await evaluate<{ most: number; least: number }[]>(third, lightIn(jpgs[0], scan.boxes));
+  check(number.most < 60 && account.most < 60, 'JPG 로 저장해도 가린 자리는 모두 검음', { number, account });
+  check(shown.most > 180 && shown.least < 90, '가리지 않은 글은 그대로 보임', shown);
 }
 
 /** 1,000페이지 PDF 를 열고, 도구에 담고, 그만두고, 저장하는 동안 화면이 멈추지 않는지 */

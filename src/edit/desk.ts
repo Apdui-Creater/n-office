@@ -21,6 +21,7 @@ export const canEdit = (format = ''): boolean => format in EDITORS;
 
 /** 원본에 저장하지 못한 까닭. src-tauri/src/edit.rs 와 같아야 한다. */
 const REASONS: Record<string, string> = {
+  changed: '저장하는 동안 다른 프로그램이 이 파일을 거듭 바꾸고 있습니다. 잠시 뒤에 다시 저장해 주세요.',
   'read-only': '읽기 전용 파일이거나 이 폴더에 쓸 권한이 없습니다.',
   busy: '다른 프로그램이 이 파일을 열어 두고 있습니다. 그 프로그램에서 닫은 뒤 다시 저장해 주세요.',
   open: '그 파일은 N-Vkit의 다른 탭에 열려 있습니다. 그 탭을 닫거나 다른 이름을 골라 주세요.',
@@ -250,16 +251,18 @@ export class Desk {
   }
 
   private async toOriginal(data: Uint8Array): Promise<boolean> {
-    try {
-      await saveDocument(data);
-    } catch (error) {
-      if (error !== 'changed') throw error;
+    // 덮어쓰기로 한 뒤에 또 바뀌면 다시 묻는다.
+    for (let force = false; ; force = true) {
+      try {
+        await saveDocument(data, force);
+        return true;
+      } catch (error) {
+        if (error !== 'changed') throw error;
+      }
       const answer = await ask('그사이 파일이 바뀌었습니다', '이 문서를 연 뒤에 다른 프로그램이 같은 파일을 고쳤거나 옮겼습니다. 덮어쓰면 그 내용은 백업으로만 남습니다.', '취소', '다른 이름으로 저장', '덮어쓰기');
       if (answer === 1) return this.toNew(data);
       if (answer !== 2) return false;
-      await saveDocument(data, true);
     }
-    return true;
   }
 
   /** 저장하지 않은 것이 있으면 묻는다. 그만두면 false */

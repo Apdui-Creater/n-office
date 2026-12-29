@@ -36,6 +36,8 @@ export interface Layer {
 
 /** 읽을 때의 선명도. 이보다 높여도 더 잘 읽지는 못한다. */
 const DPI = 200;
+/** 읽을 그림의 넓이. A1 까지는 그대로이고, 더 큰 도면이나 점 하나를 1pt 로 적은 스캔은 줄인다. 그대로 두면 한 페이지에 1GB 넘게 든다. */
+const AREA = 32e6;
 /** 이보다 글자가 많으면 이미 글이 있는 페이지다. */
 const FEW = 100;
 
@@ -110,6 +112,15 @@ export async function toRead(page: PDFPageProxy, again = false): Promise<'whole'
 /** 스캔한 자리의 글자를 읽는다. 읽을 자리가 없으면 비운다. keep 이면 읽지 못한 자리를 그림으로 떠 두고, again 이면 이미 글로 적힌 자리도 읽는다. */
 export async function readScan(doc: PDFDocumentProxy, index: number, turns: number, reader: Reader, signal: AbortSignal, { keep = false, again = false } = {}): Promise<Layer | undefined> {
   const page = await doc.getPage(index + 1);
+  try {
+    return await readFrom(page, doc, index, turns, reader, signal, keep, again);
+  } finally {
+    // 그림의 자리를 알아보느라 푼 그림이 남는다. 읽을 것이 없는 페이지는 그리지 않아 여기서 치워야 한다.
+    page.cleanup();
+  }
+}
+
+async function readFrom(page: PDFPageProxy, doc: PDFDocumentProxy, index: number, turns: number, reader: Reader, signal: AbortSignal, keep: boolean, again: boolean): Promise<Layer | undefined> {
   const wanted = await toRead(page, again);
   if (!wanted.length) return undefined;
   const view = page.getViewport({ scale: 1, rotation: (page.rotate + turns * 90) % 360 });
@@ -120,7 +131,7 @@ export async function readScan(doc: PDFDocumentProxy, index: number, turns: numb
           const [a, b, c, d, e, f] = Util.transform(view.transform, [w, 0, 0, h, x, y]);
           return { x: e + Math.min(0, a) + Math.min(0, c), y: f + Math.min(0, b) + Math.min(0, d), w: Math.abs(a) + Math.abs(c), h: Math.abs(b) + Math.abs(d) };
         });
-  const canvas = await canvasOf(doc, index, turns, DPI, signal);
+  const canvas = await canvasOf(doc, index, turns, DPI, signal, AREA);
   try {
     if (areas) only(canvas, areas, canvas.width / view.width);
     const scale = canvas.width / view.width;

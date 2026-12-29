@@ -33,7 +33,7 @@ import { DECORS, decorPanel, decorProblem, decorSummary, markImage, numbersFor, 
 import { Easel, type Sheet } from './easel.ts';
 import type { Finish } from './finish.ts';
 import { Grid } from './grid.ts';
-import { pictureOf, type Picture } from './export.ts';
+import { canvasOf, encoded, pictureOf, type Picture } from './export.ts';
 import { every, ranges, type Group } from './order.ts';
 import { Original } from './original.ts';
 import { countMissed, missedNote, poorNote } from '../ocr/scan.ts';
@@ -1591,8 +1591,10 @@ async function placed({ kind, rect, text, color, size, image, turns }: Mark, now
 async function covered({ entry, index, turns }: Page, marks: Mark[], signal: AbortSignal): Promise<PhotoPage> {
   const page = await entry.doc!.getPage(index + 1);
   const { width, height } = page.getViewport({ scale: 1, rotation: (page.rotate + turns * 90) % 360 });
-  const over = (pen: CanvasRenderingContext2D) => {
-    const { width: w, height: h } = pen.canvas;
+  const canvas = await canvasOf(entry.doc!, index, turns, COVER_DPI, signal);
+  try {
+    const pen = canvas.getContext('2d')!;
+    const { width: w, height: h } = canvas;
     pen.setTransform(1, 0, 0, 1, 0, 0);
     pen.fillStyle = '#000';
     for (const mark of marks) {
@@ -1600,10 +1602,13 @@ async function covered({ entry, index, turns }: Page, marks: Mark[], signal: Abo
       const [left, top] = [Math.floor(rect.x * w), Math.floor(rect.y * h)];
       pen.fillRect(left, top, Math.ceil((rect.x + rect.w) * w) - left, Math.ceil((rect.y + rect.h) * h) - top);
     }
-  };
-  const [png, jpg] = [await pictureOf(entry.doc!, index, turns, 'png', COVER_DPI, signal, over), await pictureOf(entry.doc!, index, turns, 'jpg', COVER_DPI, signal, over)];
-  const small = png.byteLength <= jpg.byteLength * 1.5; // 글이 많은 페이지는 PNG 가 또렷하다
-  return { data: small ? png : jpg, kind: small ? 'png' : 'jpg', size: { width, height }, sheet: { width, height } };
+    // 검게 칠한 뒤에 그림 파일로 만드므로, 어느 형식이든 가린 글자의 점은 들어가지 않는다.
+    const [png, jpg] = [await encoded(canvas, 'png'), await encoded(canvas, 'jpg')];
+    const small = png.byteLength <= jpg.byteLength * 1.5; // 글이 많은 페이지는 PNG 가 또렷하다
+    return { data: small ? png : jpg, kind: small ? 'png' : 'jpg', size: { width, height }, sheet: { width, height } };
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
 }
 
 const thumbOf = (card: HTMLElement) => card.querySelector<HTMLElement>('.card-thumb')!;

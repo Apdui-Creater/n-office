@@ -74,3 +74,70 @@ export async function traces(data: Uint8Array): Promise<string[]> {
   };
   return Object.entries(SECRETS).filter(([, text]) => [text, text.replaceAll('-', '')].some((each) => ways(each).some((way) => all.some((part) => part.includes(way))))).map(([place]) => place);
 }
+
+/** 스캔한 페이지에 적은 글. 앞의 둘은 가려야 하고, 마지막은 남아야 한다. */
+const SCANNED = ['900101-1234567', '110-234-567890', 'OPEN 2468'];
+const SCAN = { width: 1654, height: 2339 };
+
+/** 화면에서 돌릴 코드. 종이의 결이 있는 스캔을 JPG 로 그리고, 글마다 놓인 자리를 알려 준다. 결이 있어야 저장할 때도 JPG 가 된다. */
+export const DRAW_SCAN = `(() => {
+  const canvas = Object.assign(document.createElement('canvas'), ${JSON.stringify(SCAN)});
+  const pen = canvas.getContext('2d');
+  pen.fillStyle = '#eee';
+  pen.fillRect(0, 0, canvas.width, canvas.height);
+  pen.fillStyle = '#222';
+  pen.font = '46px Arial';
+  const boxes = ${JSON.stringify(SCANNED)}.map((text, i) => {
+    const [x, y] = [300, 500 + i * 300];
+    pen.fillText(text, x, y);
+    return { x, y: y - 33, w: pen.measureText(text).width, h: 33 };
+  });
+  const paper = pen.getImageData(0, 0, canvas.width, canvas.height);
+  let seed = 7;
+  for (let i = 0; i < paper.data.length; i += 4) {
+    seed = (seed * 16807) % 2147483647;
+    for (let k = 0; k < 3; k++) paper.data[i + k] += (seed % 25) - 12;
+  }
+  pen.putImageData(paper, 0, 0);
+  return { data: canvas.toDataURL('image/jpeg', 0.9).split(',')[1], boxes };
+})()`;
+
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** 스캔 한 장을 A4 한 페이지에 담은 PDF */
+export async function scannedPdf(jpg: Uint8Array): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([595.28, 841.89]);
+  page.drawImage(await doc.embedJpg(jpg), { x: 0, y: 0, width: 595.28, height: 841.89 });
+  return doc.save();
+}
+
+/** PDF 에 담긴 JPG. 다른 형식의 그림은 세지 않는다. */
+export async function jpgsIn(data: Uint8Array): Promise<Uint8Array[]> {
+  const doc = await PDFDocument.load(data, { updateMetadata: false });
+  const streams = doc.context.enumerateIndirectObjects().flatMap(([, object]) => (object instanceof PDFRawStream ? [object] : []));
+  return streams.filter((each) => String(each.dict.get(PDFName.of('Filter'))).includes('DCTDecode')).map((each) => each.getContents());
+}
+
+/** 화면에서 돌릴 코드. 자리마다 가장 밝은 점과 가장 어두운 점을 잰다. 가렸으면 둘 다 검다. */
+export const lightIn = (jpg: Uint8Array, boxes: Box[]): string => `(async () => {
+  const image = await createImageBitmap(new Blob([Uint8Array.from(atob('${Buffer.from(jpg).toString('base64')}'), (letter) => letter.charCodeAt(0))]));
+  const canvas = Object.assign(document.createElement('canvas'), { width: image.width, height: image.height });
+  const pen = canvas.getContext('2d');
+  pen.drawImage(image, 0, 0);
+  const [across, down] = [image.width / ${SCAN.width}, image.height / ${SCAN.height}];
+  return ${JSON.stringify(boxes)}.map(({ x, y, w, h }) => {
+    const { data } = pen.getImageData(Math.round(x * across), Math.round(y * down), Math.round(w * across), Math.round(h * down));
+    let [most, least] = [0, 255];
+    for (let i = 0; i < data.length; i += 4) {
+      most = Math.max(most, data[i], data[i + 1], data[i + 2]);
+      least = Math.min(least, data[i], data[i + 1], data[i + 2]);
+    }
+    return { most, least };
+  });
+})()`;
