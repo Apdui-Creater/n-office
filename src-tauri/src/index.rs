@@ -17,6 +17,8 @@ use sha2::{Digest, Sha256};
 const VERSION: i32 = 4;
 /// 색인을 이만큼 맡겼는데 끝을 보지 못한 문서는, 화면을 멈추게 하는 것일 수 있어 더 맡기지 않는다.
 const TRIES: i64 = 2;
+/// 화면이 이만큼 소식이 없으면 멈춘 것으로 본다. src/indexer.ts 가 1초마다 알린다.
+const ALIVE: Duration = Duration::from_secs(4);
 const MAX_DOCUMENTS: usize = 50;
 const MAX_PAGES: usize = 30;
 
@@ -207,6 +209,10 @@ struct Running {
     window: String,
     /// 그 창이 읽은 파일의 상태
     stamp: Option<Stamp>,
+    /// 그 창이 살아 있다고 마지막으로 알린 때
+    beat: Instant,
+    /// 맡긴 횟수를 적은 것
+    counted: bool,
 }
 
 struct Document {
@@ -487,7 +493,7 @@ impl Index {
     pub fn enable(&self, on: bool) -> Result<()> {
         self.set("enabled", if on { "1" } else { "0" })?;
         if !on {
-            self.running.lock().unwrap().clear();
+            self.let_go(|_| true);
         }
         Ok(())
     }
@@ -501,7 +507,28 @@ impl Index {
     pub fn pause(&self, on: bool) {
         self.paused.store(on, Ordering::Relaxed);
         if on {
-            self.running.lock().unwrap().clear();
+            self.let_go(|_| true);
+        }
+    }
+
+    pub fn beat(&self, window: &str) {
+        for job in self.running.lock().unwrap().values_mut().filter(|job| job.window == window) {
+            job.beat = Instant::now();
+        }
+    }
+
+    /// 하던 색인을 놓는다. 화면이 멈추지 않았는데 사용자가 멈추거나 닫은 것이면 맡긴 횟수에서 뺀다.
+    fn let_go(&self, which: impl Fn(&Running) -> bool) {
+        let mut running = self.running.lock().unwrap();
+        let ids: Vec<i64> = running.iter().filter(|(_, job)| which(job)).map(|(id, _)| *id).collect();
+        for id in ids {
+            let Some(job) = running.remove(&id) else { continue };
+            if job.counted && job.beat.elapsed() < ALIVE {
+                let undone = self.database.lock().unwrap().execute("UPDATE documents SET tries = MAX(tries - 1, 0) WHERE id = ?1", [id]);
+                if let Err(error) = undone {
+                    eprintln!("맡긴 횟수를 빼지 못함: {error}");
+                }
+            }
         }
     }
 
@@ -557,7 +584,7 @@ impl Index {
         if !self.active()? || running.contains_key(&document.id) {
             return Ok(Begin::Later);
         }
-        running.insert(document.id, Running { window: window.to_owned(), stamp });
+        running.insert(document.id, Running { window: window.to_owned(), stamp, beat: Instant::now(), counted: false });
         Ok(Begin::Job(document.id))
     }
 
@@ -576,7 +603,7 @@ impl Index {
             if !self.try_again(document.id)? {
                 continue;
             }
-            running.insert(document.id, Running { window: window.to_owned(), stamp: None });
+            running.insert(document.id, Running { window: window.to_owned(), stamp: None, beat: Instant::now(), counted: true });
             return Ok(Some(Job { id: document.id, name: name(&document.path) }));
         }
         Ok(None)
@@ -679,7 +706,7 @@ impl Index {
 
     /// 창이 닫히면 그 창이 맡은 색인을 놓는다.
     pub fn forget_window(&self, window: &str) {
-        self.running.lock().unwrap().retain(|_, job| job.window != window);
+        self.let_go(|job| job.window == window);
     }
 
     pub fn remove(&self, id: i64) -> Result<()> {
@@ -1078,8 +1105,22 @@ mod tests {
         // 멈춘 채 꺼졌다가 다시 켬
         let index = Index::open(file, false).unwrap();
         assert_eq!(index.next(WINDOW).unwrap().unwrap().id, first);
+        // 멈춘 화면을 닫음
+        let Some(silent) = Instant::now().checked_sub(ALIVE) else { return };
+        index.running.lock().unwrap().get_mut(&first).unwrap().beat = silent;
         index.forget_window(WINDOW);
-        assert_ne!(index.next(WINDOW).unwrap().unwrap().id, first);
+        let second = index.next(WINDOW).unwrap().unwrap().id;
+        assert_ne!(second, first);
+        // 멀쩡한 화면을 닫거나 잠시 멈춘 것은 세지 않는다.
+        for _ in 0..3 {
+            index.running.lock().unwrap().get_mut(&second).unwrap().beat = silent;
+            index.beat(WINDOW);
+            index.forget_window(WINDOW);
+            assert_eq!(index.next(WINDOW).unwrap().unwrap().id, second);
+            index.pause(true);
+            index.pause(false);
+            assert_eq!(index.next(WINDOW).unwrap().unwrap().id, second);
+        }
         index.forget_window(WINDOW);
         index.retry(first).unwrap();
         assert_eq!(index.next(WINDOW).unwrap().unwrap().id, first);

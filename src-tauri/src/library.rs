@@ -144,6 +144,11 @@ pub fn next_index_job(window: Webview, index: State<Index>) -> Answer<Option<Job
     plain(index.next(window.label()))
 }
 
+#[tauri::command]
+pub fn beat_index(window: Webview, index: State<Index>) {
+    index.beat(window.label());
+}
+
 #[tauri::command(async)]
 pub fn read_index_job(window: Webview, index: State<Index>, id: i64) -> Answer<Response> {
     index.read(id, window.label()).map(Response::new)

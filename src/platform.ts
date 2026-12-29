@@ -259,6 +259,9 @@ export const beginIndex = async (hash: string): Promise<{ job: number } | 'done'
 export const nextIndexJob = async (): Promise<{ id: number; name: string } | null> =>
   isTauri() ? invoke('next_index_job') : null;
 
+/** 색인하는 화면이 멈추지 않았음을 알린다. */
+export const beatIndex = (): Promise<void> => invoke('beat_index');
+
 export const readIndexJob = (id: number): Promise<ArrayBuffer> => invoke('read_index_job', { id });
 
 export const saveIndex = (

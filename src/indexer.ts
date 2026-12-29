@@ -3,7 +3,10 @@ import { openDocument } from './engines/index.ts';
 import type { Engine } from './engines/types.ts';
 import { DocumentError } from './errors.ts';
 import { fingerprint } from './fingerprint.ts';
-import { beginIndex, failIndex, nextIndexJob, onIndex, onIndexCleared, readIndexJob, saveIndex } from './platform.ts';
+import { beatIndex, beginIndex, failIndex, nextIndexJob, onIndex, onIndexCleared, readIndexJob, saveIndex } from './platform.ts';
+
+/** src-tauri/src/index.rs 의 ALIVE 보다 짧아야 한다. */
+const BEAT = 1000;
 
 const UNREADABLE = '글을 읽지 못했습니다';
 const UNSAVED = '모아 둔 글을 저장하지 못했습니다';
@@ -83,6 +86,7 @@ export class Indexer {
     const { signal } = this.stop;
     let engine: Engine | undefined;
     let locked = false;
+    const beat = setInterval(() => void beatIndex().catch(console.error), BEAT);
     try {
       const data = await readIndexJob(job.id);
       const hash = await fingerprint(data);
@@ -111,6 +115,7 @@ export class Indexer {
       console.error(error);
       await failIndex(job.id, locked ? LOCKED : error instanceof DocumentError ? error.title : '문서를 읽지 못했습니다');
     } finally {
+      clearInterval(beat);
       engine?.close();
     }
     return true;

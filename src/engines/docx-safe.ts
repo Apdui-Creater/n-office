@@ -40,7 +40,7 @@ export function disarmLinks(place: HTMLElement): void {
   for (const each of place.querySelectorAll<HTMLElement>('[style]')) if (/fixed|sticky/.test(each.style.position)) each.style.removeProperty('position');
 }
 
-/** 본문이 이보다 작으면 세어 보지 않는다. */
+/** 본문과 머리말, 각주를 더해 이보다 작으면 세어 보지 않는다. */
 const SMALL = 5e6;
 /** 풀어 보지 않고도 지나치게 큰 본문 */
 const HUGE = 1e8;
@@ -49,14 +49,14 @@ const TAGS = 3e6;
 
 /** 압축된 채로는 작아도 풀면 지나치게 큰 문서는 화면이 멈추므로 먼저 묻는다. 물을 수 없는 곳에서는 열지 않는다. */
 export async function checkSize(data: ArrayBuffer, askLarge: OpenOptions['askLarge']): Promise<void> {
-  const body = (await JSZip.loadAsync(data)).file('word/document.xml');
+  // 머리말과 각주처럼 본문 밖에 적은 것도 함께 그린다. 자리와 이름은 문서가 정할 수 있어 xml 을 모두 본다.
+  const parts = (await JSZip.loadAsync(data)).filter((path) => /\.(?:xml|rels)$/i.test(path));
   // 꾸러미의 차례에 적힌 크기. 다르게 적혀 있으면 푸는 쪽이 오류로 끝낸다.
-  const size = (body as unknown as { _data?: { uncompressedSize?: number } } | null)?._data?.uncompressedSize ?? 0;
-  if (!body || size < SMALL) return;
+  const size = parts.reduce((sum, part) => sum + ((part as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0), 0);
+  if (size < SMALL) return;
   if (size < HUGE) {
-    const bytes = await body.async('uint8array');
     let tags = 0;
-    for (const byte of bytes) if (byte === 60) tags++;
+    for (const part of parts) for (const byte of await part.async('uint8array')) if (byte === 60) tags++;
     if (tags < TAGS) return;
   }
   if (!(await askLarge?.())) throw new DocumentError('본문이 지나치게 큰 문서입니다', '여는 동안 화면이 멈출 수 있어 열지 않았습니다.');

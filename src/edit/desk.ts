@@ -103,11 +103,12 @@ export class Desk {
       this.edits++;
       this.planDraft();
     };
+    // 보던 자리를 찾지 못해도 처음부터 고칠 수 있다.
+    await Promise.resolve(spot).then((to) => editor.goTo(to)).catch(console.error);
     if (!read_only) this.say(this.restored ? '되살린 내용입니다. 아직 저장하지 않았습니다' : '');
     this.follow(editor.state);
     addEventListener('keydown', this.key, { capture: true });
     editor.focus();
-    await editor.goTo(spot);
   }
 
   private top(): HTMLElement {
@@ -291,8 +292,18 @@ export class Desk {
     return true;
   }
 
+  /** 자리를 알 수 없으면 첫 페이지로 돌아간다. */
+  private get spot(): Spot {
+    try {
+      return this.editor!.spot;
+    } catch (error) {
+      console.error(error);
+      return { page: 0 };
+    }
+  }
+
   private async leave(): Promise<void> {
-    if (await this.settle()) this.onLeave?.(this.editor!.spot);
+    if (await this.settle()) this.onLeave?.(this.spot);
   }
 
   /** 백업 목록을 보여 주고, 고르면 그 파일로 되돌린다. */
@@ -333,7 +344,7 @@ export class Desk {
     }
     clearTimeout(this.draftTimer);
     await markEdited(false).catch(console.error);
-    this.onLeave?.(this.editor!.spot);
+    this.onLeave?.(this.spot);
   }
 
   /** 부품이 스스로 파일을 열거나 저장하거나 도움말을 띄우는 단축키를 먼저 가로챈다. */

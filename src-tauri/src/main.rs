@@ -396,6 +396,7 @@ fn main() {
             library::begin_index,
             library::next_index_job,
             library::read_index_job,
+            library::beat_index,
             library::save_index,
             library::fail_index,
             library::search_index,
