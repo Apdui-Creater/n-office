@@ -1,0 +1,47 @@
+# 파일 하나를 탐색기처럼 끌어 프로그램 창 한가운데에 놓는다. 마우스를 실제로 움직이므로 CI 에서만 쓴다.
+param([Parameter(Mandatory)][string]$File, [Parameter(Mandatory)][string]$Process)
+$ErrorActionPreference = 'Stop'
+Add-Type -ReferencedAssemblies System.Windows.Forms, System.Windows.Forms.Primitives, System.Drawing, System.Drawing.Primitives, System.ComponentModel.Primitives, System.Threading.Thread, System.Collections.Specialized, System.Private.Windows.Core, System.Runtime, System.Runtime.InteropServices -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+public static class Dragger {
+  [StructLayout(LayoutKind.Sequential)] struct Box { public int L, T, R, B; }
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr w, out Box b);
+  [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr w, ref Point p);
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
+  public static string Run(string file, IntPtr window) {
+    SetProcessDPIAware();
+    Box box; GetClientRect(window, out box);
+    var to = new Point((box.R - box.L) / 2, (box.B - box.T) / 2);
+    ClientToScreen(window, ref to);
+    var result = DragDropEffects.None;
+    var form = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Location = new Point(0, 0), Size = new Size(60, 60), TopMost = true, ShowInTaskbar = false };
+    form.MouseDown += (s, e) => {
+      var data = new DataObject(DataFormats.FileDrop, new[] { file });
+      result = form.DoDragDrop(data, DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
+      form.Close();
+    };
+    form.Shown += (s, e) => new Thread(() => {
+      SetCursorPos(30, 30); Thread.Sleep(300);
+      mouse_event(2, 0, 0, 0, UIntPtr.Zero); Thread.Sleep(300);
+      for (var i = 1; i <= 30; i++) {
+        SetCursorPos(30 + (to.X - 30) * i / 30, 30 + (to.Y - 30) * i / 30);
+        mouse_event(1, 0, 0, 0, UIntPtr.Zero);
+        Thread.Sleep(25);
+      }
+      Thread.Sleep(500);
+      mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+    }) { IsBackground = true }.Start();
+    Application.Run(form);
+    return result.ToString();
+  }
+}
+'@
+$window = (Get-Process $Process | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1).MainWindowHandle
+if (-not $window) { throw "$Process 창이 없음" }
+[Dragger]::Run((Resolve-Path -LiteralPath $File), $window)

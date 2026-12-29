@@ -18,7 +18,7 @@ use crate::images::Benches;
 use crate::index::Index;
 use crate::notes::Writers;
 use crate::windows::{is_document, Tasks, HOME};
-use crate::{panels, show, Documents};
+use crate::{dropped, drops, panels, show, Documents};
 
 /// 탭을 담는 창과 그 창의 탭 줄. 뒤에 같은 번호가 붙는다.
 const FRAME: &str = "win-";
@@ -247,15 +247,25 @@ pub fn moved(app: &AppHandle, frame: &str) {
     let _ = (app, frame);
 }
 
+/// 보이는 화면이 끌어온 파일을 받게 한다.
+fn take_drops(app: &AppHandle, frame: &str) {
+    let active = app.state::<Tabs>().with(|layout| layout.at(frame).map(|strip| strip.active.clone()));
+    for webview in active.into_iter().chain([bar_of(frame)]).filter_map(|label| app.get_webview(&label)) {
+        drops::listen(&webview, dropped);
+    }
+}
+
 /// 창이 앞에 나왔다. 입력을 받는 화면이 없으면 지금 탭이 받게 한다. 이미 있으면 그대로 두어야 초점이 오가며 되풀이되지 않는다.
 pub fn focused(app: &AppHandle, frame: &str) {
     app.state::<Tabs>().with(|layout| layout.touch(frame));
+    take_drops(app, frame);
     give_focus(app, frame, false);
 }
 
 /// 지금 탭이 입력을 받게 한다. 창을 앞으로 가져온 뒤에 하도록 창 스레드에 차례로 맡긴다.
 fn focus_tab(app: &AppHandle, frame: &str) {
     app.state::<Tabs>().with(|layout| layout.touch(frame));
+    take_drops(app, frame);
     let (handle, frame) = (app.clone(), frame.to_owned());
     let _ = app.run_on_main_thread(move || give_focus(&handle, &frame, true));
 }

@@ -3,6 +3,7 @@
 mod assoc;
 mod bounds;
 mod bundles;
+mod drops;
 mod edit;
 mod images;
 mod index;
@@ -25,6 +26,7 @@ use std::sync::Mutex;
 use serde::Serialize;
 use serde_json::Value;
 use tauri::ipc::Response;
+use tauri::webview::PageLoadEvent;
 use tauri::{
     AppHandle, DragDropEvent, Emitter, Manager, State, Webview, WebviewEvent, WindowEvent,
 };
@@ -461,14 +463,13 @@ fn main() {
             }
         })
         .on_webview_event(|webview, event| {
-            let WebviewEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event else { return };
-            let (app, label) = (webview.app_handle().clone(), webview.label().to_owned());
-            if app.state::<Benches>().is_open(&label) {
-                let paths = paths.clone();
-                std::thread::spawn(move || images::add_to_bench(&app, &label, &paths));
-            } else if tabs::takes_files(&label) {
-                let files = paths.iter().filter(|p| p.is_file()).cloned().collect();
-                std::thread::spawn(move || open_paths(&app, files, Some(&label), false));
+            if let WebviewEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+                dropped(webview, paths.clone());
+            }
+        })
+        .on_page_load(|webview, load| {
+            if load.event() == PageLoadEvent::Finished && tabs::takes_files(webview.label()) {
+                drops::listen(webview, dropped);
             }
         })
         .setup(|app| {
@@ -495,6 +496,17 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("N-Vkit 를 시작하지 못함");
+}
+
+/// 끌어다 놓은 파일을 도구에 더하거나 연다.
+pub fn dropped(webview: &Webview, paths: Vec<PathBuf>) {
+    let (app, label) = (webview.app_handle().clone(), webview.label().to_owned());
+    if app.state::<Benches>().is_open(&label) {
+        std::thread::spawn(move || images::add_to_bench(&app, &label, &paths));
+    } else if tabs::takes_files(&label) {
+        let files = paths.into_iter().filter(|path| path.is_file()).collect();
+        std::thread::spawn(move || open_paths(&app, files, Some(&label), false));
+    }
 }
 
 #[cfg(test)]

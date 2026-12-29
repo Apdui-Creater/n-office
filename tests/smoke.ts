@@ -1732,6 +1732,11 @@ try {
   await press(empty, '색인 관리');
   const left = await until('색인 관리', async () => /문서 (\d+)개 ·/.exec(await evaluate<string>(empty, `document.querySelector('#library').textContent`))?.[1]);
   check(left === '0', `모두 지운 뒤 색인한 문서 ${left}개`);
+  // 처음 뜬 홈 화면은 감춰 둔 채 만들어, 끌어온 파일을 받지 못한 적이 있다.
+  const dropped = execFileSync('pwsh', ['-NoProfile', '-File', 'tests/drop.ps1', '-Process', 'n-vkit', '-File', files[0]]).toString().trim();
+  check(dropped === 'Copy', '홈에 끌어다 놓은 파일을 받음', dropped);
+  await windowOf('elements.hwp ');
+  await closeTab('elements.hwp');
   run([files[2]]);
   const reopened = await windowOf('elements.pptx ');
   await until('노트 칸', async () => (await evaluate<boolean>(reopened, `document.body.dataset.state === 'complete' && !document.querySelector('#notes textarea').disabled`)) || undefined);
