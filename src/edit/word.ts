@@ -111,6 +111,7 @@ export class WordEditor implements Editor {
     const { doc, selection, tr } = view.state;
     let left = Math.ceil(solid(doc.textContent) * before);
     let at: number | undefined;
+    let end: number | undefined;
     doc.descendants((node, pos) => {
       if (at !== undefined || !node.isText) return at === undefined;
       const size = solid(node.text!);
@@ -120,8 +121,11 @@ export class WordEditor implements Editor {
         at = pos + into;
       }
       left -= size;
+      if (size) end = pos + node.nodeSize;
       return true;
     });
+    // 그림만 있는 마지막 페이지를 보고 있었으면 뒤에 글이 없다. 마지막 글로 간다.
+    at ??= end;
     if (at === undefined) throw new Error('보던 자리의 글이 없음');
     // 부품과 같은 prosemirror 의 것을 써야 해서 지금 고른 것의 종류에서 얻는다.
     const kind = selection.constructor as unknown as { near(at: unknown): typeof selection };
