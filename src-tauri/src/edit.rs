@@ -136,9 +136,9 @@ impl Edits {
         }
     }
 
-    /// 고치기 시작한 뒤 처음 저장할 때만 백업을 남긴다.
-    fn keep_once(&self, label: &str, path: &Path) -> io::Result<()> {
-        if self.kept.lock().unwrap().get(label).is_some_and(|kept| kept == path) {
+    /// 고치기 시작한 뒤 처음 저장할 때만 백업을 남긴다. 그사이 다른 프로그램이 바꾼 것(`changed`)은 그때마다 남긴다.
+    fn keep_once(&self, label: &str, path: &Path, changed: bool) -> io::Result<()> {
+        if !changed && self.kept.lock().unwrap().get(label).is_some_and(|kept| kept == path) {
             return Ok(());
         }
         self.keep(path)?;
@@ -306,7 +306,7 @@ pub fn save_document(window: Webview, documents: State<Documents>, edits: State<
     }
     // 백업을 남기지 못하면 원본도 건드리지 않는다.
     if now.is_some() {
-        edits.keep_once(label, &path).map_err(|error| format!("백업을 남기지 못함: {error}"))?;
+        edits.keep_once(label, &path, changed).map_err(|error| format!("백업을 남기지 못함: {error}"))?;
     }
     replace(&path, data)?;
     edits.stale.lock().unwrap().remove(label);
@@ -463,9 +463,9 @@ mod tests {
     #[test]
     fn the_first_save_keeps_the_file_as_it_was() {
         let (edits, file) = place("first");
-        edits.keep_once("doc-1", &file).unwrap();
+        edits.keep_once("doc-1", &file, false).unwrap();
         replace(&file, "둘째".as_bytes()).unwrap();
-        edits.keep_once("doc-1", &file).unwrap();
+        edits.keep_once("doc-1", &file, false).unwrap();
         replace(&file, "셋째".as_bytes()).unwrap();
         let times = edits.list(&file);
         assert_eq!(times.len(), 1);
@@ -473,6 +473,18 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), "셋째");
         // 옆에 쓰던 파일이 남지 않는다.
         assert!(fs::read_dir(file.parent().unwrap()).unwrap().flatten().all(|entry| !entry.file_name().to_string_lossy().contains("nvkit")));
+    }
+
+    #[test]
+    fn what_another_program_wrote_is_kept_too() {
+        let (edits, file) = place("others");
+        edits.keep_once("doc-1", &file, false).unwrap();
+        replace(&file, "둘째".as_bytes()).unwrap();
+        fs::write(&file, "남이 고친 것").unwrap();
+        edits.keep_once("doc-1", &file, true).unwrap();
+        replace(&file, "셋째".as_bytes()).unwrap();
+        let kept: Vec<_> = edits.list(&file).into_iter().map(|at| fs::read_to_string(edits.backup(&file, at)).unwrap()).collect();
+        assert_eq!(kept, ["남이 고친 것", "처음"]);
     }
 
     #[test]
