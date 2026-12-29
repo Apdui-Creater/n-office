@@ -7,7 +7,7 @@ on:
   pull_request:
   workflow_dispatch:
 permissions:
-  contents: write # 시험판을 비공개 Releases 에 올린다
+  contents: write # 시험판을 Releases 에 올린다
 jobs:
   build:
     runs-on: windows-latest
