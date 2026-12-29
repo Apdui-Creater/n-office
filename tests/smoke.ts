@@ -197,6 +197,50 @@ async function drag(name: string, title: string, toX: number, toY: number): Prom
   ]);
 }
 
+/** 다른 프로그램에서 파일을 끌어 그 제목의 창에 놓고, 열린 탭을 기다린다. */
+async function dropOn(title: string, file: string): Promise<void> {
+  const answer = execFileSync('pwsh', ['-NoProfile', '-File', 'tests/drop.ps1', '-Process', 'n-vkit', '-Title', title, '-File', file]).toString().trim();
+  check(answer === 'Copy', `${title} 창에 끌어다 놓은 ${basename(file)}를 받음`, answer);
+  await windowOf(`${basename(file)} `);
+  await sleep(1000);
+}
+
+/** 감춰 둔 채 만든 화면이 끌어온 파일을 때때로 받지 못한 적이 있어, 프로그램을 여러 번 다시 띄워 본다. */
+async function dropFiles(home: Target): Promise<Target> {
+  const [hwp, , , docx, pdf, xlsx] = files;
+  for (let round = 1; ; round++) {
+    await dropOn('N-Vkit', hwp);
+    await closeTab('elements.hwp');
+    if (round === 5) break;
+    app.kill();
+    await until('프로그램 종료', async () => ((await targets()).length ? undefined : true));
+    await sleep(2000);
+    app = run([]);
+    home = await windowOf('N-Vkit');
+    await until('시작 화면', async () => (await evaluate<boolean>(home, `!!document.querySelector('.library-bar')`)) || undefined);
+  }
+  // 뒤에서 연 탭을 골라 놓는다.
+  run([pdf, docx]);
+  await windowOf('elements.pdf ');
+  await windowOf('elements.docx ');
+  run([pdf]);
+  await sleep(2000);
+  await dropOn('elements.pdf - N-Vkit', xlsx);
+  // 다른 창으로 옮긴 탭에 놓으면 그 창에 열린다.
+  run([pdf]);
+  await sleep(2000);
+  await drag('elements.pdf', 'elements.pdf - N-Vkit', 300, 400);
+  await until('빼낸 창', async () => (await strips()).length === 2 || undefined);
+  await sleep(1000);
+  await dropOn('elements.pdf - N-Vkit', hwp);
+  const { strip } = await tabOf('elements.hwp');
+  const together = await evaluate<string>(strip, `[...document.querySelectorAll('.tab-face')].map((face) => face.title).join()`);
+  check(together === 'elements.pdf,elements.hwp', '옮긴 창에 놓은 파일이 그 창에 열림', together);
+  for (const name of ['elements.hwp', 'elements.pdf', 'elements.docx', 'elements.xlsx']) await closeTab(name);
+  await until('홈만 남음', async () => ((await strips()).length === 1 && (await targets()).length === 1) || undefined);
+  return home;
+}
+
 /** 시험 기계에는 모니터가 하나뿐이라, 화면 쪽에는 두 대로 알리고 창은 모두 그 한 대에 띄운다. */
 const pretendTwoScreens = (target: Target) =>
   evaluate(
@@ -1726,17 +1770,13 @@ try {
     JSON.stringify([{ id: 1, name: '회의', files: members }, { id: 2, name: '규정', files: rules }]),
   );
   app = run([]);
-  const empty = await windowOf('N-Vkit');
+  let empty = await windowOf('N-Vkit');
   await until('시작 화면', async () => (await evaluate<boolean>(empty, `!!document.querySelector('.library-bar')`)) || undefined);
   check((await evaluate<number>(empty, `document.querySelectorAll('#recent tbody tr').length`)) === 0, '모두 지운 뒤 최근 문서 없음');
   await press(empty, '색인 관리');
   const left = await until('색인 관리', async () => /문서 (\d+)개 ·/.exec(await evaluate<string>(empty, `document.querySelector('#library').textContent`))?.[1]);
   check(left === '0', `모두 지운 뒤 색인한 문서 ${left}개`);
-  // 처음 뜬 홈 화면은 감춰 둔 채 만들어, 끌어온 파일을 받지 못한 적이 있다.
-  const dropped = execFileSync('pwsh', ['-NoProfile', '-File', 'tests/drop.ps1', '-Process', 'n-vkit', '-File', files[0]]).toString().trim();
-  check(dropped === 'Copy', '홈에 끌어다 놓은 파일을 받음', dropped);
-  await windowOf('elements.hwp ');
-  await closeTab('elements.hwp');
+  empty = await dropFiles(empty);
   run([files[2]]);
   const reopened = await windowOf('elements.pptx ');
   await until('노트 칸', async () => (await evaluate<boolean>(reopened, `document.body.dataset.state === 'complete' && !document.querySelector('#notes textarea').disabled`)) || undefined);

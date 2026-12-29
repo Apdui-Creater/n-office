@@ -1,5 +1,5 @@
-# 파일 하나를 탐색기처럼 끌어 프로그램 창 한가운데에 놓는다. 마우스를 실제로 움직이므로 CI 에서만 쓴다.
-param([Parameter(Mandatory)][string]$File, [Parameter(Mandatory)][string]$Process)
+# 파일 하나를 끌어 프로그램 창(여럿이면 제목이 Title 인 창) 한가운데에 놓는다. 마우스를 실제로 움직이므로 CI 에서만 쓴다.
+param([Parameter(Mandatory)][string]$File, [Parameter(Mandatory)][string]$Process, [string]$Title)
 $ErrorActionPreference = 'Stop'
 Add-Type -ReferencedAssemblies System.Windows.Forms, System.Windows.Forms.Primitives, System.Drawing, System.Drawing.Primitives, System.ComponentModel.Primitives, System.Threading.Thread, System.Collections.Specialized, System.Private.Windows.Core, System.Runtime, System.Runtime.InteropServices -TypeDefinition @'
 using System;
@@ -9,6 +9,7 @@ using System.Threading;
 using System.Windows.Forms;
 public static class Dragger {
   [StructLayout(LayoutKind.Sequential)] struct Box { public int L, T, R, B; }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string kind, string title);
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr w, out Box b);
   [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr w, ref Point p);
@@ -43,5 +44,6 @@ public static class Dragger {
 }
 '@
 $window = (Get-Process $Process | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1).MainWindowHandle
-if (-not $window) { throw "$Process 창이 없음" }
+if ($Title) { $window = [Dragger]::FindWindow([NullString]::Value, $Title) }
+if (-not $window -or $window -eq [IntPtr]::Zero) { throw "창이 없음: $Process $Title" }
 [Dragger]::Run((Resolve-Path -LiteralPath $File), $window)

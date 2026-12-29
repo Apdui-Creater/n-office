@@ -4,6 +4,8 @@
 
 use std::path::PathBuf;
 
+#[cfg(windows)]
+use tauri::Manager;
 use tauri::Webview;
 
 /// 놓은 파일로 할 일. 창 스레드에서 부르므로 오래 걸리는 일은 다른 스레드에 맡겨야 한다.
@@ -14,12 +16,12 @@ pub fn listen(_: &Webview, _: Take) {}
 
 #[cfg(windows)]
 pub fn listen(webview: &Webview, take: Take) {
-    let owner = webview.clone();
+    let (app, label) = (webview.app_handle().clone(), webview.label().to_owned());
     let _ = webview.with_webview(move |platform| {
         use windows::Win32::Foundation::HWND;
         let mut root = HWND::default();
         if unsafe { platform.controller().ParentWindow(&mut root) }.is_ok() {
-            target::listen(root, &owner, take);
+            target::listen(root, &app, &label, take);
         }
     });
 }
@@ -31,7 +33,7 @@ mod target {
     use std::os::windows::ffi::OsStringExt;
     use std::path::PathBuf;
 
-    use tauri::Webview;
+    use tauri::{AppHandle, Manager};
     use windows::core::{implement, Ref, Result, BOOL};
     use windows::Win32::Foundation::{HWND, LPARAM, POINTL};
     use windows::Win32::System::Com::{CoTaskMemFree, IDataObject, DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
@@ -44,13 +46,15 @@ mod target {
 
     #[implement(IDropTarget)]
     struct Target {
-        webview: Webview,
+        /// 등록을 풀지 못하면 이것이 끝까지 남을 수 있어, 화면을 붙잡지 않고 이름만 둔다.
+        app: AppHandle,
+        label: String,
         take: super::Take,
         /// 지금 끌고 있는 것에 대한 답
         answer: Cell<DROPEFFECT>,
     }
 
-    pub fn listen(root: HWND, webview: &Webview, take: super::Take) {
+    pub fn listen(root: HWND, app: &AppHandle, label: &str, take: super::Take) {
         unsafe extern "system" fn push(hwnd: HWND, list: LPARAM) -> BOOL {
             unsafe { (*(list.0 as *mut Vec<HWND>)).push(hwnd) };
             true.into()
@@ -58,7 +62,7 @@ mod target {
         let mut inside: Vec<HWND> = Vec::new();
         let _ = unsafe { EnumChildWindows(Some(root), Some(push), LPARAM(&raw mut inside as isize)) };
         for hwnd in inside {
-            let target: IDropTarget = Target { webview: webview.clone(), take, answer: Cell::new(DROPEFFECT_NONE) }.into();
+            let target: IDropTarget = Target { app: app.clone(), label: label.to_owned(), take, answer: Cell::new(DROPEFFECT_NONE) }.into();
             // 걸려 있지 않으면 푸는 것이 실패하는데, 그때도 새로 걸면 된다.
             let _ = unsafe { RevokeDragDrop(hwnd) };
             if let Err(error) = unsafe { RegisterDragDrop(hwnd, &target) } {
@@ -131,7 +135,9 @@ mod target {
         fn Drop(&self, data: Ref<'_, IDataObject>, _: MODIFIERKEYS_FLAGS, _: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
             unsafe { *effect = self.answer.get() };
             if self.answer.get() != DROPEFFECT_NONE {
-                (self.take)(&self.webview, paths(data.as_ref()));
+                if let Some(webview) = self.app.get_webview(&self.label) {
+                    (self.take)(&webview, paths(data.as_ref()));
+                }
             }
             Ok(())
         }
