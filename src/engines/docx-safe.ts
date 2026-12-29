@@ -3,7 +3,7 @@ import { DocumentError } from '../errors.ts';
 import type { OpenOptions } from './types.ts';
 
 /** docx-preview 가 만드는 선택자. 문서의 글자에서 시작해, 그 안쪽만 가리킨다. */
-const OWN = /^[a-z]*\.docx[^\s,~+:]*(?::before|:after)?(?:[\s>][^~+:&]*)?$/i;
+const OWN = /^[a-z]*\.docx[^\s,~+:]*(?:::?(?:before|after))?(?:[\s>][^~+:&]*)?$/i;
 
 /** 이 선택자가 문서 안의 것만 꾸미는가 */
 export const isOwn = (selector: string): boolean => selector.split(',').every((each) => OWN.test(each.trim()));

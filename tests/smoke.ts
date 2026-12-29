@@ -849,6 +849,7 @@ async function hostileWord(): Promise<void> {
   await until('바깥 링크', async () => (await evaluate<boolean>(target, `document.getElementById('pages').textContent.includes('바깥 링크')`)) || undefined);
   const seen = await evaluate<{ shown: boolean; links: number }>(target, `({ shown: document.getElementById('open').checkVisibility() && document.getElementById('open').getBoundingClientRect().height > 0, links: document.querySelectorAll('a[href^="http"]').length })`);
   check(seen.shown && !seen.links, '문서에 끼운 모양이 단추를 감추지 못하고, 링크로 창이 넘어가지 않음', seen);
+  check(await evaluate<boolean>(target, `[...document.querySelectorAll('#pages p')].some((each) => /counter|•|"/.test(getComputedStyle(each, '::before').content))`), 'Word 문서의 자동 번호와 글머리표가 남음');
   // 다른 길로 넘어가려 해도 프로그램이 막는다.
   await evaluate(target, `void (location.href = 'https://example.com/')`);
   await sleep(1500);
