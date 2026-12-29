@@ -258,6 +258,8 @@ pub struct Index {
     managed: bool,
     paused: AtomicBool,
     running: Mutex<HashMap<i64, Running>>,
+    /// 맡긴 횟수에서 아직 빼지 못한 문서
+    owed: Mutex<Vec<i64>>,
     database: Mutex<Connection>,
     /// 내용까지 읽어 보려 한 문서: 그때의 파일 상태와 결과
     checked: Mutex<HashMap<i64, (Option<Stamp>, Seen)>>,
@@ -313,6 +315,7 @@ impl Index {
             managed,
             paused: AtomicBool::new(false),
             running: Mutex::default(),
+            owed: Mutex::default(),
             checked: Mutex::default(),
             doubtful: Mutex::default(),
             checking: AtomicBool::new(false),
@@ -524,12 +527,22 @@ impl Index {
         for id in ids {
             let Some(job) = running.remove(&id) else { continue };
             if job.counted && job.beat.elapsed() < ALIVE {
-                let undone = self.database.lock().unwrap().execute("UPDATE documents SET tries = MAX(tries - 1, 0) WHERE id = ?1", [id]);
-                if let Err(error) = undone {
-                    eprintln!("맡긴 횟수를 빼지 못함: {error}");
-                }
+                self.owed.lock().unwrap().push(id);
             }
         }
+        if let Err(error) = self.give_back() {
+            eprintln!("맡긴 횟수를 빼지 못함, 다음 문서를 맡기기 전에 다시 함: {error}");
+        }
+    }
+
+    /// 맡긴 횟수를 뺀다. 적지 못한 것은 남겨 두었다가 다시 뺀다.
+    fn give_back(&self) -> Result<()> {
+        let mut owed = self.owed.lock().unwrap();
+        while let Some(id) = owed.last() {
+            self.database.lock().unwrap().execute("UPDATE documents SET tries = MAX(tries - 1, 0) WHERE id = ?1", [id])?;
+            owed.pop();
+        }
+        Ok(())
     }
 
     pub fn exclude(&self, folder: PathBuf) -> Result<()> {
@@ -599,6 +612,8 @@ impl Index {
         if !self.active()? || !running.is_empty() {
             return Ok(None);
         }
+        // 빼지 못한 채 맡기면 멀쩡한 문서를 멈춘 것으로 볼 수 있다.
+        self.give_back()?;
         for document in waiting.into_iter().filter(|document| document.path.is_file()) {
             if !self.try_again(document.id)? {
                 continue;
@@ -1119,6 +1134,15 @@ mod tests {
             assert_eq!(index.next(WINDOW).unwrap().unwrap().id, second);
             index.pause(true);
             index.pause(false);
+            assert_eq!(index.next(WINDOW).unwrap().unwrap().id, second);
+        }
+        // 횟수를 빼지 못하는 동안에는 맡기지 않고, 적을 수 있게 되면 뺀 다음 맡긴다.
+        let read_only = |on: bool| index.database.lock().unwrap().pragma_update(None, "query_only", on).unwrap();
+        for _ in 0..3 {
+            read_only(true);
+            index.forget_window(WINDOW);
+            assert!(index.next(WINDOW).is_err());
+            read_only(false);
             assert_eq!(index.next(WINDOW).unwrap().unwrap().id, second);
         }
         index.forget_window(WINDOW);

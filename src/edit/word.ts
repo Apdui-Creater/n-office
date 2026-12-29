@@ -122,7 +122,7 @@ export class WordEditor implements Editor {
       left -= size;
       return true;
     });
-    if (at === undefined) return;
+    if (at === undefined) throw new Error('보던 자리의 글이 없음');
     // 부품과 같은 prosemirror 의 것을 써야 해서 지금 고른 것의 종류에서 얻는다.
     const kind = selection.constructor as unknown as { near(at: unknown): typeof selection };
     view.dispatch(tr.setSelection(kind.near(doc.resolve(at))));

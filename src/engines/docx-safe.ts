@@ -40,24 +40,61 @@ export function disarmLinks(place: HTMLElement): void {
   for (const each of place.querySelectorAll<HTMLElement>('[style]')) if (/fixed|sticky/.test(each.style.position)) each.style.removeProperty('position');
 }
 
-/** 본문과 머리말, 각주를 더해 이보다 작으면 세어 보지 않는다. */
-const SMALL = 5e6;
-/** 풀어 보지 않고도 지나치게 큰 본문 */
+/** 조금씩 푸는 길. JSZip 설명서에는 있고 형 정의에는 빠져 있다. */
+interface Streamed {
+  internalStream(type: 'uint8array'): Stream;
+}
+interface Stream {
+  on(event: 'data', act: (bytes: Uint8Array) => void): Stream;
+  on(event: 'error', act: (error: Error) => void): Stream;
+  on(event: 'end', act: () => void): Stream;
+  resume(): Stream;
+  pause(): Stream;
+}
+
+/** 다 풀면 지나치게 큰 글 */
 const HUGE = 1e8;
-/** 본문의 표시(`<w:p>` 등)가 이보다 많으면 여는 데 1분 넘게 걸릴 수 있다. 553페이지 문서가 20만 개다. */
+/** 표시(`<w:p>` 등)가 이보다 많으면 여는 데 1분 넘게 걸릴 수 있다. 553페이지 문서가 20만 개다. */
 const TAGS = 3e6;
+
+/**
+ * 지나치게 큰 문서인가. 꾸러미에 적힌 크기는 없거나 거짓일 수 있어, 조금씩 풀며 직접 세고 한도를 넘으면 바로 멈춘다.
+ * 머리말과 각주처럼 본문 밖에 적은 것도 함께 그린다. 이름과 확장자는 문서가 정할 수 있어, 그림이 아니라 글로 시작하는 것을 모두 센다.
+ */
+export async function isHuge(data: ArrayBuffer | Uint8Array): Promise<boolean> {
+  let size = 0;
+  let tags = 0;
+  for (const part of (await JSZip.loadAsync(data)).filter((_, file) => !file.dir)) {
+    await new Promise<void>((done, fail) => {
+      let first = true;
+      let over = false;
+      const stream = (part as unknown as Streamed).internalStream('uint8array');
+      const stop = () => {
+        over = true;
+        stream.pause();
+        done();
+      };
+      stream
+        .on('data', (bytes) => {
+          if (over || !bytes.length) return;
+          // 빈칸, `<`, UTF-8 표시로 시작하지 않으면 XML 이 아니다.
+          if (first && ![9, 10, 13, 32, 60, 0xef].includes(bytes[0])) return stop();
+          first = false;
+          size += bytes.length;
+          for (const byte of bytes) if (byte === 60) tags++;
+          if (size >= HUGE || tags >= TAGS) stop();
+        })
+        .on('error', fail)
+        .on('end', () => done())
+        .resume();
+    });
+    if (size >= HUGE || tags >= TAGS) return true;
+  }
+  return false;
+}
 
 /** 압축된 채로는 작아도 풀면 지나치게 큰 문서는 화면이 멈추므로 먼저 묻는다. 물을 수 없는 곳에서는 열지 않는다. */
 export async function checkSize(data: ArrayBuffer, askLarge: OpenOptions['askLarge']): Promise<void> {
-  // 머리말과 각주처럼 본문 밖에 적은 것도 함께 그린다. 자리와 이름은 문서가 정할 수 있어 xml 을 모두 본다.
-  const parts = (await JSZip.loadAsync(data)).filter((path) => /\.(?:xml|rels)$/i.test(path));
-  // 꾸러미의 차례에 적힌 크기. 다르게 적혀 있으면 푸는 쪽이 오류로 끝낸다.
-  const size = parts.reduce((sum, part) => sum + ((part as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0), 0);
-  if (size < SMALL) return;
-  if (size < HUGE) {
-    let tags = 0;
-    for (const part of parts) for (const byte of await part.async('uint8array')) if (byte === 60) tags++;
-    if (tags < TAGS) return;
-  }
-  if (!(await askLarge?.())) throw new DocumentError('본문이 지나치게 큰 문서입니다', '여는 동안 화면이 멈출 수 있어 열지 않았습니다.');
+  if (!(await isHuge(data)) || (await askLarge?.())) return;
+  throw new DocumentError('본문이 지나치게 큰 문서입니다', '여는 동안 화면이 멈출 수 있어 열지 않았습니다.');
 }

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import JSZip from 'jszip';
 import { Schema } from 'prosemirror-model';
 import { EditorState, TextSelection } from 'prosemirror-state';
 import { nextParagraph } from '../src/edit/enter.ts';
@@ -9,7 +11,7 @@ import { emptyHeaders, errorsIn, lockedCells, tally, tallySheets, tallySlides } 
 import { blankTable, easeText, followLayout, isBullet, promptOf, withBullets } from '../src/edit/slide-fix.ts';
 import { keepSections } from '../src/edit/slide-store.ts';
 import { pageOf, spotOf } from '../src/edit/spot.ts';
-import { isOwn } from '../src/engines/docx-safe.ts';
+import { isHuge, isOwn } from '../src/engines/docx-safe.ts';
 
 // 편집 부품이 쓰는 표시와 같은 이름
 const schema = new Schema({
@@ -196,4 +198,27 @@ test('새 글 상자만 18pt 로 아래쪽에 놓는다', () => {
 test('Word 문서에 끼운 모양은 문서 안의 것만 남긴다', () => {
   for (const own of ['.docx', 'section.docx>article', '.docx table', 'p.docx_heading1', '.docx-num-1-0:before', 'p.docx-num-5-0::before', '.docx span, .docx p']) assert.ok(isOwn(own), own);
   for (const other of ['header', '.docx, header', 'body:has(.docx) button', '.docx ~ header', '.docx + *', '*', ':root', '.zz']) assert.ok(!isOwn(other), other);
+});
+
+test('풀면 지나치게 큰 Word 문서를 어디에 숨겨도, 크기를 속여도 알아본다', async () => {
+  const pack = async (name: string, text: string) => {
+    const zip = await JSZip.loadAsync(readFileSync('tests/fixtures/elements.docx'));
+    zip.file(name, text);
+    return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+  };
+  assert.equal(await isHuge(readFileSync('tests/fixtures/elements.docx')), false);
+  const many = '<w:p/>'.repeat(3e6);
+  const long = `<a>${' '.repeat(1e8)}</a>`;
+  for (const name of ['word/document.xml', 'word/header1.xml', 'word/footnotes.xml', 'word/본문.png']) assert.equal(await isHuge(await pack(name, many)), true, name);
+  const bomb = await pack('word/document.xml', long);
+  assert.ok(bomb.length < 1e6);
+  assert.equal(await isHuge(bomb), true);
+  // 차례에 적힌 본문의 크기를 7바이트로 바꾼다. 다 풀고 나서야 오류를 내는 읽기에 맡기면 그동안 메모리가 찬다.
+  const at = Buffer.from(bomb).lastIndexOf('word/document.xml') - 46;
+  const view = new DataView(bomb.buffer, bomb.byteOffset, bomb.length);
+  assert.equal(view.getUint32(at, true), 0x02014b50);
+  view.setUint32(at + 24, 7, true);
+  assert.equal(await isHuge(bomb), true);
+  // 그림은 아무리 커도 세지 않는다.
+  assert.equal(await isHuge(await pack('word/media/big.png', `\x89PNG${'<'.repeat(4e6)}`)), false);
 });

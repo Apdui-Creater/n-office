@@ -104,8 +104,14 @@ export class Desk {
       this.planDraft();
     };
     // 보던 자리를 찾지 못해도 처음부터 고칠 수 있다.
-    await Promise.resolve(spot).then((to) => editor.goTo(to)).catch(console.error);
-    if (!read_only) this.say(this.restored ? '되살린 내용입니다. 아직 저장하지 않았습니다' : '');
+    let lost = '';
+    await Promise.resolve(spot)
+      .then((to) => editor.goTo(to))
+      .catch((error) => {
+        console.error(error);
+        lost = '보던 자리를 찾지 못해 처음부터 보여 줍니다';
+      });
+    if (!read_only) this.say(this.restored ? '되살린 내용입니다. 아직 저장하지 않았습니다' : lost);
     this.follow(editor.state);
     addEventListener('keydown', this.key, { capture: true });
     editor.focus();
