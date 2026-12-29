@@ -46,6 +46,9 @@
 - `src/summary.ts` 문서에서 핵심 문장과 핵심어를 고릅니다. 새 문장을 만들지 않습니다.
 - `src/library.ts`, `indexer.ts` 전체 문서 검색과 뒤에서 하는 색인. 저장과 검색은 `src-tauri/src/index.rs` 가 SQLite 로 합니다. 색인한 뒤 파일이 바뀌었는지는 크기, 수정 시각, 파일 시스템의 변경 시각으로 보고, 애매하면 뒤에서 내용을 읽어 확인합니다.
 - `src/images/photo.ts` 사진 한 장을 보여 주는 화면. 넘겨 보기와 저장은 `src-tauri/src/images.rs` 가 합니다.
+- `src/pdf/private.ts`, `seek.ts` 가릴 민감정보를 찾습니다. `private.ts` 가 글에서 찾는 규칙이고, `seek.ts` 가 페이지를 읽어(그림이면 글자를 인식해) 가릴 자리로 바꿉니다.
+- `src/pdf/original.ts` PDF 도구가 쓸 원본을 읽습니다. 화면에 보인 것과 다른 내용이 저장되지 않게 하고, 원본을 읽지 못하면 열어 둔 내용을 씁니다.
+- `src-tauri/src/drops.rs` 다른 프로그램에서 끌어온 파일을 받습니다. 시험은 `tests/drop.ps1` 로 실제로 끌어 봅니다.
 - `src/marker.ts` 글을 끌어 고르고 복사하고, 형광펜과 메모를 다룹니다. 마우스가 가리킨 글자는 `caret.ts` 가 찾고(글자를 가르는 일은 `letters.ts`), 표시의 모양과 자리는 `lights.ts` 가 셈하고, 왼쪽 칸의 목록은 `lights-pane.ts` 입니다. 표시는 발표노트와 같은 파일에 저장합니다. 암호 문서에서는 칠한 글을 남기지 않습니다.
 - `src/edit/` Word, 엑셀, PPT 문서 고치기. `desk.ts` 가 저장과 초안, 되돌리기를 맡는 화면이고, 편집 부품은 `word.ts`, `sheet.ts`, `slide.ts` 안에서만 씁니다. 부품의 화면은 감추고 N-Vkit 의 도구 줄(`bar.ts`, `sheet-bar.ts`, `slide-bar.ts`, 함께 쓰는 것은 `tools.ts`)이 그 명령을 대신 부릅니다. PPT 부품이 PowerPoint 와 다르게 적는 것은 `slide-fix.ts` 가 바로잡고, 쓰지 않는 인터넷 부품은 `absent.ts` 로 갈아 끼워 빼 둡니다. 한글 글꼴(`fonts.ts`)과 Enter(`enter.ts`)는 Word 와 다르게 도는 것을 바로잡습니다. 고칠 수 있는 문서인지와 저장한 파일이 온전한지는 `guard.ts` 가 봅니다. 파일에 쓰고 백업하는 일은 `src-tauri/src/edit.rs` 가 합니다. 새 문서의 바탕은 `scripts/blank.ts` 로 만듭니다.
 - `src/fonts.css` 함께 넣은 공개 글꼴.
@@ -92,5 +95,7 @@ npx tauri build         # 설치 파일
 | PDF | [pdfjs-dist](https://www.npmjs.com/package/pdfjs-dist) | Apache-2.0 |
 | DOCX | [docx-preview](https://www.npmjs.com/package/docx-preview) | Apache-2.0 |
 | DOCX 고치기 | [docx-vanilla-viewer](https://www.npmjs.com/package/docx-vanilla-viewer) | Apache-2.0 |
+| XLSX 고치기 | [xlsx-vanilla-viewer](https://www.npmjs.com/package/xlsx-vanilla-viewer) | Apache-2.0 |
+| PPTX 고치기 | [pptx-vanilla-viewer](https://www.npmjs.com/package/pptx-vanilla-viewer) | Apache-2.0 |
 | PDF 글꼴 | [@cantoo/fontkit](https://www.npmjs.com/package/@cantoo/fontkit), [Noto Sans KR](https://www.npmjs.com/package/@expo-google-fonts/noto-sans-kr) | MIT, OFL-1.1 |
 | PDF 만들기 | [@cantoo/pdf-lib](https://www.npmjs.com/package/@cantoo/pdf-lib) | MIT |
