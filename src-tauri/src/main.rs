@@ -476,6 +476,7 @@ fn main() {
                 dropped(webview, paths.clone());
             }
         })
+        .plugin(tauri::plugin::Builder::<_, ()>::new("stay").on_navigation(|_, url| is_ours(url)).build())
         .on_page_load(|webview, load| {
             if load.event() == PageLoadEvent::Finished && tabs::takes_files(webview.label()) {
                 drops::listen(webview, dropped);
@@ -507,6 +508,16 @@ fn main() {
         .expect("N-Vkit 를 시작하지 못함");
 }
 
+/// 문서에 든 링크를 눌러도 창이 다른 사이트로 바뀌지 않게, 프로그램의 화면으로만 옮긴다. 주소 표시줄이 없어 가짜 화면을 알아볼 수 없다.
+fn is_ours(url: &tauri::Url) -> bool {
+    let host = url.host_str().unwrap_or_default();
+    match url.scheme() {
+        "tauri" => true,
+        "http" | "https" => host == "tauri.localhost" || (cfg!(dev) && host == "localhost"),
+        _ => url.as_str() == "about:blank",
+    }
+}
+
 /// 끌어다 놓은 파일을 도구에 더하거나 연다.
 pub fn dropped(webview: &Webview, paths: Vec<PathBuf>) {
     let (app, label) = (webview.app_handle().clone(), webview.label().to_owned());
@@ -521,6 +532,15 @@ pub fn dropped(webview: &Webview, paths: Vec<PathBuf>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_stay_in_the_program() {
+        let ours = |url: &str| is_ours(&url.parse().unwrap());
+        assert!(ours("http://tauri.localhost/") && ours("http://tauri.localhost/index.html?x#y") && ours("tauri://localhost/"));
+        for url in ["https://example.com/", "http://tauri.localhost.example.com/", "http://example.com/tauri.localhost", "file:///C:/a.html", "javascript:alert(1)", "data:text/html,x", "mailto:a@example.com"] {
+            assert!(!ours(url), "{url}");
+        }
+    }
 
     #[test]
     fn startup_files_skip_program_and_missing_paths() {

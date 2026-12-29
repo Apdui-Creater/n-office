@@ -161,7 +161,7 @@ export class Organizer {
   /** 주민등록번호는 앞의 생년월일을 남기고 뒷자리만 가릴 수도 있다. */
   private backOnly = false;
   private finds = element('div', { className: 'finds', role: 'group', ariaLabel: '찾은 민감정보' });
-  private covering = button('', () => this.coverHits(), { className: 'primary' });
+  private covering = button('', () => this.coverHits(), { className: 'primary tool-cover' });
   /** 저장하지 않은 표시나 적은 값이 있는 도구 */
   private unsaved = new Set<PdfTool>();
   private stampFile: Blob | undefined;
@@ -240,6 +240,7 @@ export class Organizer {
           element(
             'div',
             { className: 'tool-finish' },
+            this.covering,
             this.notice,
             this.folder,
             element('div', { className: 'buttons' }, button('저장할 폴더 바꾸기', () => void this.pickOutput())),
@@ -876,6 +877,17 @@ export class Organizer {
     return this.hits.map((hit) => ({ hit, done: isCovered({ turns: hit.turns, rects: this.rectsOf(hit) }, covers.get(hit.page) ?? []) }));
   }
 
+  private get coveredCount(): number {
+    const found = new Set(this.hits.flatMap(({ rects, back = [] }) => [...rects, ...back]));
+    const byHand = this.easel.marks.filter(({ kind, rect }) => kind === 'cover' && !found.has(rect)).length;
+    return byHand + this.standing().filter(({ done }) => done).length;
+  }
+
+  /** 목록에서 가린 것을 걷는다. 손으로 그어 덮은 것은 그대로 둔다. */
+  private uncover(hits: Hit[]): void {
+    this.easel.cover([], new Set(hits.flatMap(({ rects, back = [] }) => [...rects, ...back])));
+  }
+
   private coverHits(): void {
     this.easel.cover(this.standing().flatMap(({ hit, done }) => (done || !this.wanted(hit) ? [] : this.rectsOf(hit).map((rect) => ({ on: hit.page, turns: hit.turns, rect })))));
   }
@@ -884,7 +896,7 @@ export class Organizer {
   private drawFinds(): void {
     const all = this.standing();
     const { finds, easel } = this;
-    const top = finds.scrollTop;
+    const top = this.panel.scrollTop;
     const focus = finds.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.key : undefined;
     const titles = new Map(this.laid.map(({ on, title }) => [on, title]));
     const tick = (key: string, label: string, checked: boolean, disabled: boolean, set: (value: boolean) => void) => {
@@ -896,33 +908,37 @@ export class Organizer {
     const flip = (hits: Hit[], value: boolean) => {
       for (const hit of hits) if (this.wanted(hit) !== value) this.flipped.has(hit.id) ? this.flipped.delete(hit.id) : this.flipped.add(hit.id);
     };
+    const turn = (hits: Hit[], value: boolean) => {
+      flip(hits, value);
+      if (!value) this.uncover(hits);
+    };
+    const laid = new Set(easel.marks.map(({ rect }) => rect));
+    const laidOut = (hit: Hit) => this.rectsOf(hit).some((rect) => laid.has(rect));
     finds.replaceChildren(
       ...KINDS.flatMap(({ kind, name }: { kind: PrivateKind; name: string }) => {
         const own = all.filter(({ hit }) => hit.kind === kind);
         if (!own.length) return [];
-        const open = own.filter(({ done }) => !done).map(({ hit }) => hit);
-        const whole = tick(kind, `${name} 모두`, !open.length || open.every((hit) => this.wanted(hit)), !open.length, (value) => flip(open, value));
-        whole.indeterminate = !whole.checked && open.some((hit) => this.wanted(hit));
+        const whole = tick(kind, `${name} 모두`, own.every(({ hit, done }) => done || this.wanted(hit)), false, (value) => turn(own.map(({ hit }) => hit), value));
+        whole.indeterminate = !whole.checked && own.some(({ hit, done }) => done || this.wanted(hit));
         return [
           element('label', { className: 'find-kind' }, whole, `${name} ${own.length}곳`),
           ...own.map(({ hit, done }) => {
             const go = button('', () => easel.reveal({ on: hit.page, turns: hit.turns, rects: hit.rects }), { title: `${hit.text}\n누르면 그 자리를 보여 줍니다` });
             go.dataset.key = `go ${hit.id}`;
             go.append(element('span', {}, hit.text), element('small', {}, done ? '가림' : (titles.get(hit.page) ?? '')));
-            const line = element('div', { className: 'find' }, tick(hit.id, hit.text, done || this.wanted(hit), done, (value) => flip([hit], value)), go);
+            const line = element('div', { className: 'find' }, tick(hit.id, hit.text, done || this.wanted(hit), done && !laidOut(hit), (value) => turn([hit], value)), go);
             line.classList.toggle('done', done);
             return line;
           }),
         ];
       }),
     );
-    finds.scrollTop = top;
+    this.panel.scrollTop = top;
     if (focus) [...finds.querySelectorAll<HTMLElement>('[data-key]')].find(({ dataset }) => dataset.key === focus)?.focus({ preventScroll: true });
     const open = all.filter(({ done }) => !done);
     const chosen = open.filter(({ hit }) => this.wanted(hit)).length;
-    this.covering.textContent = chosen ? `고른 ${chosen}곳 모두 가리기` : '고른 것 모두 가리기';
-    this.covering.disabled = !chosen;
-    this.covering.hidden = !this.hits.length;
+    this.covering.textContent = `고른 ${chosen}곳 모두 가리기`;
+    this.covering.hidden = !chosen;
     easel.hints = open.map(({ hit }) => ({ id: hit.id, on: hit.page, turns: hit.turns, rects: this.rectsOf(hit), chosen: this.wanted(hit) }));
     easel.showHints();
   }
@@ -1011,6 +1027,7 @@ export class Organizer {
     const locked = this.tool !== 'secret' && this.pages.some(({ entry }) => entry.password);
     this.notice.textContent = locked ? '암호가 걸린 파일이 있습니다. 새 파일은 암호 없이 저장됩니다.' : '';
     if (this.tool === 'hide') this.drawFinds();
+    else this.covering.hidden = true;
     const problem = this.problem();
     const made = problem ? [] : this.groups();
     const groups = typeof made === 'string' ? [] : made;
@@ -1019,9 +1036,10 @@ export class Organizer {
     else if (this.tool === 'split' || this.each) this.save.textContent = groups.length > 1 ? `파일 ${groups.length}개로 저장` : '저장';
     else this.save.textContent = '한 PDF로 저장';
     this.save.disabled = !this.job && !groups.length;
+    const hidden = this.tool === 'hide' && this.unsaved.has('hide') && !problem && groups.length ? this.coveredCount : 0;
     const pages = this.tool === 'split' || this.tool === 'image' || this.each ? groups.reduce((sum, { at }) => sum + at.length, 0) : this.pages.length;
     const folder = groups.length > MANY && !this.each ? ' 새 폴더에' : '';
-    this.caption.textContent = problem || (groups.length ? `${pages}페이지를${groups.length > 1 ? `${folder} 파일 ${groups.length}개로` : ''} 저장합니다.` : '');
+    this.caption.textContent = problem || (hidden ? `${hidden}곳을 가렸습니다. [${this.save.textContent}]을 눌러야 새 파일이 만들어집니다.` : groups.length ? `${pages}페이지를${groups.length > 1 ? `${folder} 파일 ${groups.length}개로` : ''} 저장합니다.` : '');
     // 나눌 때는 어느 페이지가 어느 파일로 가는지 색 띠로 보여 준다.
     for (const page of this.pages) delete this.sheets.card(page)!.dataset.group;
     if (this.tool === 'split' && this.by !== 'chosen') {
@@ -1434,7 +1452,7 @@ export class Organizer {
       const left = this.unread.length;
       const blind = this.blind();
       return [
-        note('이름, 번호, 주소처럼 가려야 할 듯한 것을 찾아 목록으로 보여 줍니다. 그림으로 된 PDF도 글자를 읽어 찾습니다. 문서는 이 PC 밖으로 나가지 않습니다.'),
+        ...(this.leaves.size ? [] : [note('이름, 번호, 주소처럼 가려야 할 듯한 것을 찾아 목록으로 보여 줍니다. 그림으로 된 PDF도 글자를 읽어 찾습니다. 문서는 이 PC 밖으로 나가지 않습니다.')]),
         row(...(left ? [button(this.leaves.size ? `나머지 ${left}페이지에서 찾기` : '민감정보 찾기', () => void this.seek(), { className: this.leaves.size ? '' : 'primary' })] : [])),
         ...(blind ? [note(blind)] : []),
         ...(this.hits.some(({ back }) => back)
@@ -1445,7 +1463,6 @@ export class Organizer {
             ]
           : []),
         this.finds,
-        row(this.covering),
         ...(this.hits.length ? [note('빠뜨리거나 잘못 찾은 것이 있을 수 있으니 저장하기 전에 꼭 살펴보세요. 사업자·법인등록번호는 체크하면 함께 가립니다.')] : []),
         heading('직접 가리기'),
         note('형광펜처럼 누른 채 그으면 지나간 자리가 가려집니다. 글줄을 따라 곧게 그어집니다.'),

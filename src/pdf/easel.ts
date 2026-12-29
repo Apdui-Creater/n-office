@@ -185,7 +185,7 @@ export class Easel {
 
   /** 여러 자리를 한꺼번에 가린다. 되돌리기도 한 번에 된다. */
   cover(spots: readonly Pick<Mark, 'on' | 'turns' | 'rect'>[], instead?: ReadonlySet<Mark['rect']>): void {
-    if (this.locked || !spots.length) return;
+    if (this.locked || (!spots.length && !this.marks.some(({ rect }) => instead?.has(rect)))) return;
     const { color, size } = this.pen;
     const kept = instead ? this.marks.filter(({ rect }) => !instead.has(rect)) : this.marks;
     this.change([...kept, ...spots.map((spot): Mark => ({ ...spot, id: ++this.last, kind: 'cover', color, size, text: '' }))]);

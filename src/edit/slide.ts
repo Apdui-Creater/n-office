@@ -2,7 +2,7 @@ import { PptxHandler } from 'ooxml-core/pptx';
 import { createPptxViewer, loadPresentation, revokeBlobUrls, type PptxViewerInstance } from 'pptx-vanilla-viewer';
 import { translationsKo } from 'pptx-vanilla-viewer/i18n/ko';
 import look from 'pptx-vanilla-viewer/styles.css?inline';
-import type { Editor, EditState } from './editor.ts';
+import type { Editor, EditState, Spot } from './editor.ts';
 import { checkPackage, tallySlides } from './guard.ts';
 import { SlideBar } from './slide-bar.ts';
 import { followLayout, fontPairs, isBullet, tidyDeck, withBullets } from './slide-fix.ts';
@@ -117,6 +117,12 @@ export class SlideEditor implements Editor {
     this.unfollow = followStyles(root);
     root.addEventListener('keydown', removeSlides);
     for (const kind of ['click', 'change']) root.addEventListener(kind, showQuestion);
+    let pressed = { x: 0, y: 0 };
+    root.addEventListener('pointerdown', (event) => (pressed = event as PointerEvent), { capture: true });
+    root.addEventListener('click', (event) => {
+      const { clientX, clientY } = event as MouseEvent;
+      if (Math.hypot(clientX - pressed.x, clientY - pressed.y) < 4) this.writeAt(clientX, clientY, true);
+    });
     root.addEventListener('input', () => {
       const { writing } = this;
       if (!writing || writing === this.typed) return;
@@ -189,6 +195,16 @@ export class SlideEditor implements Editor {
     }
   }
 
+  /** 부품은 두 번 눌러야 글을 쓰게 한다. `blank` 면 비어 있는 자리("제목을 입력하세요")일 때만 쓰게 한다. */
+  private writeAt(clientX: number, clientY: number, blank = false): void {
+    if (this.writing) return;
+    const node = this.root.elementFromPoint(clientX, clientY);
+    const id = node?.closest<HTMLElement>('.pptxv-element')?.dataset.elementId;
+    const element = this.viewer.getElements().find((each) => each.id === id);
+    if (!element || (blank && !(('promptText' in element) && element.promptText && !element.text?.trim()))) return;
+    node!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true, composed: true, clientX, clientY, detail: 2 }));
+  }
+
   /** 새 자리에 처음 글을 쓴 뒤에 한 번만 붙인다. 사용자가 점을 지우면 그대로 둔다. */
   private showBullets(): void {
     for (const element of this.viewer.getElements()) {
@@ -198,6 +214,14 @@ export class SlideEditor implements Editor {
       this.pointed.add(element.id);
       queueMicrotask(() => this.viewer.updateElement(element.id, change));
     }
+  }
+
+  get spot(): Spot {
+    return { page: this.viewer.getCurrentSlide() };
+  }
+
+  goTo({ page }: Spot): void {
+    if (page) this.viewer.goToSlide(Math.min(page, this.viewer.getSlideCount() - 1));
   }
 
   tools(host: HTMLElement): () => void {

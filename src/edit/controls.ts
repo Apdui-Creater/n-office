@@ -60,6 +60,14 @@ export class Controls {
     made.click();
   }
 
+  startSearch(): void {
+    setTimeout(() => {
+      const find = this.named<HTMLInputElement>('input', 'Find text');
+      find?.focus();
+      find?.select();
+    });
+  }
+
   get paragraphStyles(): HTMLSelectElement | null {
     return this.root.querySelector('select[data-paragraph-styles]');
   }

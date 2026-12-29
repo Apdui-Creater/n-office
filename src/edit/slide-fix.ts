@@ -50,6 +50,14 @@ export function followLayout(element: PptxElement): void {
   element.textStyle = { ...run, ...body, resolvedBodyProperties: body, resolvedParagraphGeometry: { ...run }, inheritedRunStyle: run, authoredRunStyle: {} };
 }
 
+/** 부품은 빈 글 상자를 13.5pt 로 한가운데에 넣는다. 18pt 로, 가운데의 안내 글과 겹치지 않게 아래쪽에 넣는다. */
+export function easeText(before: readonly PptxElement[], after: readonly PptxElement[], height: number): PptxElement[] | undefined {
+  const old = new Set(before.map(({ id }) => id));
+  const fresh = (element: PptxElement) => element.type === 'text' && element.id.startsWith('txt_') && !old.has(element.id) && !element.text;
+  if (after.length !== before.length + 1 || !after.some(fresh)) return undefined;
+  return after.map((element) => (fresh(element) && 'textStyle' in element ? { ...element, y: Math.round(height * 0.78), height: 48, textStyle: { ...element.textStyle, fontSize: 24 } } : element) as PptxElement);
+}
+
 /** 첫 줄이 제목인 빈 표. 색은 문서의 색을 따르는 표 모양에 맡긴다. */
 export function blankTable(columns: number, rows: number, width: number, height: number): PptxElement {
   const [w, line] = [Math.round(width * 0.7), 40];

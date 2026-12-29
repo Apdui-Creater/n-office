@@ -2,9 +2,11 @@ import type { EditorView } from 'prosemirror-view';
 import { createWordEditorState, loadDocument, mountEditor, type EditorBinding } from 'docx-vanilla-viewer';
 import { WordBar } from './bar.ts';
 import { Controls } from './controls.ts';
-import type { Editor, EditState } from './editor.ts';
+import { nameDialogs } from './dialogs.ts';
+import type { Editor, EditState, Spot } from './editor.ts';
 import { keepLookOnEnter } from './enter.ts';
 import { followKoreanFonts } from './fonts.ts';
+import { solid } from './spot.ts';
 import { checkPackage, tally } from './guard.ts';
 
 /** 부품으로 넘기는 Ctrl 단축키. W 는 탭을 닫는다. */
@@ -37,13 +39,18 @@ export class WordEditor implements Editor {
     const style = document.createElement('style');
     style.textContent = HIDE;
     root.append(style);
+    const unname = nameDialogs(root, { 'dve-font-dialog': '글자', 'dve-paragraph-dialog': '문단' });
     root.addEventListener('focusin', ({ target }) => {
       if (target instanceof HTMLElement && target.isContentEditable) this.writing = target;
     });
     this.controls = new Controls(root);
+    root.addEventListener('keydown', (event) => {
+      const { ctrlKey, code } = event as KeyboardEvent;
+      if (ctrlKey && code === 'KeyH') this.controls.startSearch();
+    }, { capture: true });
     const state = createWordEditorState(binding.element);
     const stop = state.subscribe(() => this.onChange?.(this.state));
-    this.stop = () => (stop(), state.dispose());
+    this.stop = () => (unname(), stop(), state.dispose());
     binding.element.addEventListener('document-change', () => this.onEdit?.());
   }
 
@@ -75,6 +82,57 @@ export class WordEditor implements Editor {
     } catch (error) {
       editor.close();
       throw error;
+    }
+  }
+
+  private get view(): EditorView {
+    return (this.binding.element as unknown as { view: EditorView }).view;
+  }
+
+  private get canvas(): HTMLElement {
+    return this.binding.element.shadowRoot!.querySelector('.dve-canvas')!;
+  }
+
+  /** 커서가 보이면 그 자리, 다른 곳으로 넘겨 보고 있으면 화면 가운데의 글 */
+  get spot(): Spot {
+    const { view } = this;
+    const { left, right, top, bottom } = this.canvas.getBoundingClientRect();
+    const { doc, selection } = view.state;
+    const caret = view.coordsAtPos(selection.from);
+    const seen = caret.bottom > top && caret.top < bottom;
+    const at = (seen ? undefined : view.posAtCoords({ left: (left + right) / 2, top: (top + bottom) / 2 })?.pos) ?? selection.from;
+    return { page: this.binding.getPage() - 1, before: solid(doc.textBetween(0, at)) / (solid(doc.textContent) || 1) };
+  }
+
+  /** 그 자리의 글에 커서를 둔다. 그대로 쓰면 보던 곳에 들어간다. */
+  async goTo({ page, before }: Spot): Promise<void> {
+    if (!page || before === undefined) return;
+    const { view } = this;
+    const { doc, selection, tr } = view.state;
+    let left = Math.ceil(solid(doc.textContent) * before);
+    let at: number | undefined;
+    doc.descendants((node, pos) => {
+      if (at !== undefined || !node.isText) return at === undefined;
+      const size = solid(node.text!);
+      if (size > left) {
+        let into = 0;
+        for (let rest = left; rest > 0 || /\s/.test(node.text![into]); into++) if (!/\s/.test(node.text![into])) rest--;
+        at = pos + into;
+      }
+      left -= size;
+      return true;
+    });
+    if (at === undefined) return;
+    // 부품과 같은 prosemirror 의 것을 써야 해서 지금 고른 것의 종류에서 얻는다.
+    const kind = selection.constructor as unknown as { near(at: unknown): typeof selection };
+    view.dispatch(tr.setSelection(kind.near(doc.resolve(at))));
+    const { canvas } = this;
+    // 부품이 페이지를 나누는 동안에는 자리가 밀리므로, 멈출 때까지 맞춘다.
+    for (let still = 0, tries = 0; still < 2 && tries < 20; tries++) {
+      await new Promise((done) => setTimeout(done, 50));
+      const before = canvas.scrollTop;
+      canvas.scrollTop += view.coordsAtPos(at).top - canvas.getBoundingClientRect().top - canvas.clientHeight / 4;
+      still = Math.abs(canvas.scrollTop - before) < 2 ? still + 1 : 0;
     }
   }
 

@@ -119,12 +119,16 @@ export class Toolbar {
   /** 누르면 아래로 펼쳐지는 칸. 안에서 고르면 닫힌다. */
   private opens(icon: string, title: string, label: string, panel: HTMLElement, enabled?: () => boolean): HTMLElement {
     panel.popover = 'auto';
-    const opener = button('', () => {
-      panel.togglePopover();
+    const opener = button('', () => undefined, { title, ariaLabel: label || title, ariaHasPopup: 'true' });
+    // 이어 두지 않으면, 펼친 채로 다시 누를 때 닫혔다가 바로 다시 열린다.
+    opener.popoverTargetElement = panel;
+    opener.onclick = (event) => {
+      event.preventDefault();
+      if (!panel.togglePopover()) return;
       const { left, bottom } = opener.getBoundingClientRect();
       panel.style.left = `${Math.min(left, innerWidth - panel.offsetWidth - 8)}px`;
       panel.style.top = `${bottom + 4}px`;
-    }, { title, ariaLabel: label || title, ariaHasPopup: 'true' });
+    };
     opener.dataset.icon = icon;
     if (label) opener.append(element('span', {}, label));
     opener.onmousedown = (event) => event.preventDefault();
@@ -132,7 +136,7 @@ export class Toolbar {
     return element('span', {}, opener, panel);
   }
 
-  protected palette(icon: string, title: string, colors: Swatch[], paint: (value: string) => void): HTMLElement {
+  protected palette(icon: string, title: string, colors: Swatch[], paint: (value: string) => void, label = '', enabled?: () => boolean): HTMLElement {
     const panel = element('span', { className: 'edit-palette' });
     panel.append(
       ...colors.map(([name, value, shown]) => {
@@ -146,7 +150,7 @@ export class Toolbar {
         return made;
       }),
     );
-    return this.opens(icon, title, '', panel);
+    return this.opens(icon, title, label, panel, enabled);
   }
 
   /** 이름으로 고르는 목록. `stays` 인 것은 창을 띄운다. */

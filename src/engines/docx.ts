@@ -1,7 +1,8 @@
 import { renderAsync } from 'docx-preview';
 import type { Heading } from '../outline.ts';
+import { checkSize, disarmLinks, keepOwnStyles } from './docx-safe.ts';
 import { DomText, createStage, stagedText } from './dom-text.ts';
-import type { Engine, PageSize } from './types.ts';
+import type { Engine, OpenOptions, PageSize } from './types.ts';
 
 /** 한 페이지에 들어갈 조각. 문단이 두 페이지에 걸치면 같은 문단이 두 페이지에 모두 들어간다. */
 type Block = { element: HTMLElement; rows?: HTMLTableRowElement[] };
@@ -178,7 +179,8 @@ function outlineOf(pages: readonly Page[], styles: readonly Style[]): Heading[] 
   return headings.map((h) => ({ ...h, level: h.level - top }));
 }
 
-export async function openDocx(data: ArrayBuffer, changes = false): Promise<Engine> {
+export async function openDocx(data: ArrayBuffer, { changes = false, askLarge }: Pick<OpenOptions, 'changes' | 'askLarge'> = {}): Promise<Engine> {
+  await checkSize(data, askLarge);
   // 크기를 재려면 화면에 붙어 있어야 하므로 보이지 않는 자리에 전체를 한 번 그린다.
   const styles = document.createElement('div');
   document.body.append(styles);
@@ -193,6 +195,8 @@ export async function openDocx(data: ArrayBuffer, changes = false): Promise<Engi
   try {
     // 문서에 든 HTML 조각(altChunk)은 외부 내용을 불러올 수 있어 그리지 않는다.
     const doc = await renderAsync(data, stage, styles, { inWrapper: false, renderAltChunks: false, renderChanges: true });
+    keepOwnStyles(styles);
+    disarmLinks(stage);
     const tracked = stage.querySelector('ins, del') !== null;
     if (!changes) {
       for (const gone of stage.querySelectorAll('del')) gone.remove();

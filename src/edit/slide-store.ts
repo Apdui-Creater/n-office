@@ -1,4 +1,5 @@
 import type { PptxSection, PptxSlide } from 'ooxml-core/pptx';
+import { easeText } from './slide-fix.ts';
 
 interface Size {
   slideSize?: object;
@@ -62,6 +63,9 @@ export function mendStore(viewer: object): () => Size['canvasSize'] {
     const now = store.get();
     // 크기를 직접 고칠 때는 부품이 되돌릴 자리를 남기지 않는다.
     if (!change.slides && (change.slideSize || change.canvasSize || (change.firstSlideNumber !== undefined && change.firstSlideNumber !== (now.firstSlideNumber ?? 1)))) editor.updateSections(now.sections);
+    const at = change.slides ? (change.currentSlide ?? now.currentSlide) : 0;
+    const eased = change.slides && now.slides[at]?.id === change.slides[at]?.id && easeText(now.slides[at].elements, change.slides[at].elements, now.canvasSize.height);
+    if (eased) change = { ...change, slides: change.slides!.with(at, { ...change.slides![at], elements: eased }) };
     set(change.slides && !change.sections ? { ...change, ...keepSections(now.slides, change.slides, now.sections, change.currentSlide) } : change);
   };
   history.record = (past, label) => record(Object.assign(past, sizeOf(store.get())), label);

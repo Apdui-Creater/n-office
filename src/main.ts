@@ -11,6 +11,8 @@ import { detectFormat, detectImage, type Format, type ImageKind } from './detect
 import { openDocument } from './engines/index.ts';
 import type { Engine, Limit } from './engines/types.ts';
 import { canEdit, Desk } from './edit/desk.ts';
+import type { Spot } from './edit/editor.ts';
+import { pageOf, spotOf } from './edit/spot.ts';
 import { DocumentError } from './errors.ts';
 import { toolsFor, type Group } from './file-tools.ts';
 import { DECK_EXITS, DECK_TOOLS, DeckBench, type DeckTool } from './deck/bench.ts';
@@ -438,8 +440,21 @@ function showTasks(): void {
 
 const desk = new Desk($('edit'));
 // 고친 문서는 처음부터 다시 연다. 페이지 나눔과 찾기, 노트가 모두 새 내용을 따라야 한다.
-desk.onLeave = () => location.reload();
+desk.onLeave = (spot) => {
+  sessionStorage.setItem(EDITED, JSON.stringify(spot));
+  location.reload();
+};
 desk.onRename = (name) => (document.title = `${name} - N-Vkit`);
+
+/** 고치기를 끝내고 화면을 새로 불러올 때 보던 자리를 넘기는 자리 */
+const EDITED = 'edited';
+
+/** 고치기를 끝낸 자리의 페이지 */
+async function pageAfterEdit(engine: Engine, words: Content): Promise<number | undefined> {
+  const kept = sessionStorage.getItem(EDITED);
+  sessionStorage.removeItem(EDITED);
+  return kept === null ? undefined : pageOf(JSON.parse(kept) as Spot, engine, words);
+}
 
 /** 이 문서를 고치는 화면을 연다. 보던 화면은 다 고치면 새로 연다. */
 let opening = false;
@@ -468,7 +483,7 @@ async function startEditing(data: ArrayBuffer, name: string): Promise<void> {
   showPart('edit');
   document.body.dataset.state = 'opening';
   try {
-    await desk.show(data, name, fileKind!);
+    await desk.show(data, name, fileKind!, view && source && content ? await spotOf(view.current, fileKind!, source.engine, content) : { page: 0 });
     document.body.dataset.state = 'editing';
   } catch (error) {
     const known = error instanceof DocumentError;
@@ -899,6 +914,7 @@ async function load(): Promise<void> {
       await openDocument(data, {
         signal,
         changes: true,
+        askLarge: async () => (await ask('아주 큰 문서입니다', '본문이 보통 문서보다 훨씬 커서, 여는 동안 몇 분씩 화면이 멈출 수 있습니다. 그래도 열까요?', '열지 않기', '열기')) === 1,
         askPassword: async (retry) => (password = await askPassword(name, retry, () => void cancel())),
       }),
     );
@@ -906,14 +922,16 @@ async function load(): Promise<void> {
     // 기록을 읽지 못해도 문서는 보여 준다.
     const saved = await rememberDocument(prefs().keepRecent).catch((error) => (console.error(error), null));
     const to = await takeJump().catch((error) => (console.error(error), null));
-    if (signal.aborted) return engine.close();
-    if (to && saved) saved.page = 0;
     fileKind = format;
     const words = new Content(engine);
+    const edited = await pageAfterEdit(engine, words).catch((error) => (console.error(error), undefined));
+    if (signal.aborted) return engine.close();
+    if ((to || edited !== undefined) && saved) saved.page = 0;
     const notebook = new Notebook(engine, words, name, hash, password !== '');
     showDocument(engine, { name, words, saved, notes: notebook, books: [notebook], content: { file, password }, started, onLoaded: () => indexer.opened(words, hash, password !== '') });
     offerTurns(engine, file);
     if (to) jump(to);
+    else if (edited) view?.goTo(edited);
     if (canEdit(format)) {
       $('edit-open').onclick = () => void edit(name);
       if (await takeFresh()) void edit(name);

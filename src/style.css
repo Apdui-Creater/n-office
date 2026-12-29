@@ -160,7 +160,7 @@ input, select { border: 1px solid var(--line); border-radius: 8px; color: inheri
 .row-button .icon { width: 16px; height: 16px; }
 @media (max-width: 760px) { .listing .extra, .listing tr > :nth-child(3) { display: none; } .listing .narrow { width: 108px; } }
 #start .recent-clear { margin: 10px 0 0; text-align: right; }
-.stage { position: absolute; left: -100000px; top: 0; visibility: hidden; }
+.stage { position: absolute; left: -100000px; top: 0; visibility: hidden; contain: paint; }
 button[aria-pressed='true'] { background: var(--soft); border-color: var(--accent); }
 #side { flex: none; width: min(290px, 40vw); display: flex; flex-direction: column; background: #fff; border-right: 1px solid var(--line); }
 .side-tabs { flex: none; display: flex; flex-wrap: wrap; gap: 2px; padding: 10px 8px 8px; }
@@ -395,7 +395,8 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 .area .ne { right: -8px; top: -8px; cursor: nesw-resize; }
 .area .sw { left: -8px; bottom: -8px; cursor: nesw-resize; }
 .area .se { right: -8px; bottom: -8px; cursor: nwse-resize; }
-.tool-options { flex: 1; }
+.tool-options { flex: 1 0 0; min-height: 150px; margin: -3px; padding: 3px; overflow: auto; }
+.tool-cover { width: 100%; padding: 10px; }
 .tool-options h2 { margin: 0; font-size: 18px; font-weight: 800; }
 .tool-options h3 { margin: 18px 0 6px; font-size: 13px; }
 .tool-options .side-note, .tool-finish .side-note { padding: 6px 0; overflow-wrap: anywhere; }
@@ -519,7 +520,7 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 .leaf-layer > .hint { position: absolute; pointer-events: none; outline: 1.5px dashed #8a9794; outline-offset: 1px; }
 .hint[data-chosen='true'] { outline: 2px solid #d12828; background: rgb(209 40 40 / 14%); }
 .leaf-layer > .spot { position: absolute; z-index: 2; pointer-events: none; outline: 3px solid #f08a00; outline-offset: 4px; }
-.finds { max-height: 46vh; overflow: auto; margin: 10px 0; border: 1px solid var(--line); border-radius: 8px; }
+.finds { margin: 10px 0; border: 1px solid var(--line); border-radius: 8px; }
 .finds:empty { display: none; }
 .finds label { display: flex; align-items: center; gap: 8px; }
 .finds .find-kind { position: sticky; top: 0; padding: 7px 10px; background: var(--soft); font-weight: 600; font-size: 13px; }

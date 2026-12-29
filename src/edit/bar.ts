@@ -45,9 +45,15 @@ export class WordBar extends Toolbar {
       this.group(
         this.press('letters', '글자 모양 자세히', this.deed({ type: 'formatDialog', kind: 'font' }), '글자', true),
         this.press('paragraph', '문단 모양 자세히', this.deed({ type: 'formatDialog', kind: 'paragraph' }), '문단', true),
-        this.press('replace', '찾아 바꾸기 (Ctrl+H)', this.deed({ type: 'search', focus: 'replace' }), '찾아 바꾸기', true),
+        this.press('replace', '찾아 바꾸기 (Ctrl+H)', this.searching(), '찾아 바꾸기', true),
       ),
     );
+  }
+
+  /** 부품은 바꿀 내용부터 적게 한다. 찾을 내용부터 적게 한다. */
+  private searching(): Deed {
+    const deed = this.deed({ type: 'search', focus: 'replace' });
+    return { ...deed, run: () => (deed.run(), this.controls.startSearch()) };
   }
 
   private deed(action: Action, held = false): Deed {

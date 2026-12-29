@@ -96,14 +96,31 @@ function* cellsOf({ rows }: Sheet) {
   }
 }
 
+/** 표의 제목 줄에 든 칸. 그 줄에 적은 숫자는 엑셀의 규칙대로 글자로 저장된다. */
+function headers({ name, tables }: Sheet): Set<string> {
+  const own = (tables as { headerRow?: boolean; range: { start: { row: number; col: number }; end: { col: number } } }[]).filter(({ headerRow }) => headerRow);
+  return new Set(own.flatMap(({ range: { start, end } }) => Array.from({ length: end.col - start.col + 1 }, (_, i) => `${name}!${column(start.col + i)}${start.row + 1}`)));
+}
+
+/** 지워서 비어 있는 표의 제목. 표에는 제목이 있어야 하므로 저장하면 앞의 이름이 다시 적힌다. */
+export function emptyHeaders({ sheets }: Book): Set<string> {
+  return new Set(sheets.flatMap((sheet) => {
+    const full = new Set([...cellsOf(sheet)].filter(({ value }) => value !== null && value !== undefined && value !== '').map(({ at }) => `${sheet.name}!${at}`));
+    return [...headers(sheet)].filter((at) => !full.has(at));
+  }));
+}
+
 /** 시트마다 든 것을 한 줄씩 적는다. 저장한 파일을 다시 열어 화면의 것과 견준다. */
-export function tallySheets({ sheets }: Book): string[] {
-  return sheets.flatMap((sheet) => [
-    `${sheet.name} 합친 칸 ${sheet.merges.length}, 링크 ${sheet.hyperlinks.length}, 메모 ${sheet.comments.length}, 조건부 서식 ${sheet.conditionalFormats.length}, 입력 제한 ${sheet.dataValidations.length}, 표 ${sheet.tables.length}, 그림과 차트 ${sheet.drawings.length}, 피벗 ${sheet.pivotTables?.length ?? 0}`,
-    ...[...cellsOf(sheet)]
-      .filter(({ value, formula }) => value !== null || formula)
-      .map(({ at, value, formula }) => `${sheet.name}!${at} ${JSON.stringify(errorOf(value) ?? value)}${formula ? ` =${formula}` : ''}`),
-  ]);
+export function tallySheets({ sheets }: Book, but: ReadonlySet<string> = new Set()): string[] {
+  return sheets.flatMap((sheet) => {
+    const titles = headers(sheet);
+    return [
+      `${sheet.name} 합친 칸 ${sheet.merges.length}, 링크 ${sheet.hyperlinks.length}, 메모 ${sheet.comments.length}, 조건부 서식 ${sheet.conditionalFormats.length}, 입력 제한 ${sheet.dataValidations.length}, 표 ${sheet.tables.length}, 그림과 차트 ${sheet.drawings.length}, 피벗 ${sheet.pivotTables?.length ?? 0}`,
+      ...[...cellsOf(sheet)]
+        .filter(({ at, value, formula }) => (value !== null || formula) && !but.has(`${sheet.name}!${at}`))
+        .map(({ at, value, formula }) => `${sheet.name}!${at} ${JSON.stringify(errorOf(value) ?? (typeof value === 'number' && titles.has(`${sheet.name}!${at}`) ? String(value) : value))}${formula ? ` =${formula}` : ''}`),
+    ];
+  });
 }
 
 type Style = { protection?: { locked?: boolean } };

@@ -8,7 +8,7 @@ export const FORMATS: { name: string; extensions: string[]; limits: string }[] =
   { name: '한쇼', extensions: ['show'], limits: '일부만 열립니다. 열리지 않으면 한쇼에서 PPTX나 PDF로 저장해 열어 주세요.' },
   { name: 'PowerPoint', extensions: ['pptx'], limits: '[수정]을 누르면 글과 표, 그림, 도형을 고쳐 저장합니다. 애니메이션과 동영상은 움직이지 않습니다. 서명이나 매크로가 있거나 편집을 막아 둔 파일은 보기만 할 수 있습니다.' },
   { name: 'Excel', extensions: ['xlsx', 'xlsm'], limits: '[수정]을 누르면 값과 수식, 모양을 고쳐 저장하고 다시 계산합니다. 볼 때는 마지막으로 저장한 값을 그대로 보여 줍니다. 잠근 시트에서는 잠기지 않은 칸만 고칠 수 있습니다. 서명이나 매크로가 있거나 편집을 막아 둔 파일은 보기만 할 수 있습니다.' },
-  { name: 'Word', extensions: ['docx'], limits: '[수정]을 누르면 글과 모양을 고쳐 저장합니다. 페이지 나눔이 Word와 조금 다를 수 있습니다. 서명이나 매크로가 있거나 편집을 막아 둔 문서는 보기만 할 수 있습니다.' },
+  { name: 'Word', extensions: ['docx'], limits: '[수정]을 누르면 글과 모양을 고쳐 저장합니다. 표와 그림은 있던 것을 두거나 지울 수만 있고 새로 넣지는 못합니다. 페이지 나눔이 Word와 조금 다를 수 있습니다. 서명이나 매크로가 있거나 편집을 막아 둔 문서는 보기만 할 수 있습니다.' },
   {
     name: 'PDF',
     extensions: ['pdf'],

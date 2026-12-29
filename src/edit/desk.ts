@@ -1,10 +1,10 @@
-import { ask, dialogOpen } from '../dialog.ts';
+import { ask, askAt, dialogOpen } from '../dialog.ts';
 import { button, element } from '../dom.ts';
 import { DocumentError } from '../errors.ts';
 import { drawIcons } from '../icons.ts';
 import { backups, beginEdit, dropDraft, keepDraft, markEdited, readDraft, restoreBackup, saveDocument, saveDocumentAs } from '../platform.ts';
 import { when } from '../when.ts';
-import type { Editor, EditState } from './editor.ts';
+import type { Editor, EditState, Spot } from './editor.ts';
 import { checkEditable } from './guard.ts';
 
 /** 손을 멈추고 이만큼 지나면 초안을 적는다. 쉬지 않고 쓰면 DRAFT_MOST 마다 적는다. */
@@ -31,7 +31,7 @@ const reason = (error: unknown): string => REASONS[String(error)] ?? '저장할 
 /** 문서를 고치는 화면. 저장하면 원본이 바뀌고, 고치기 전의 파일은 백업으로 남는다. */
 export class Desk {
   /** 다 고치고 보기로 돌아갈 때 불린다. */
-  onLeave?: () => void;
+  onLeave?: (spot: Spot) => void;
   /** 다른 이름으로 저장해 문서의 이름이 바뀌었다. */
   onRename?: (name: string) => void;
 
@@ -44,6 +44,10 @@ export class Desk {
   /** 초안에서 되살려, 부품은 모르지만 아직 저장하지 않은 것 */
   private restored = false;
   private readOnly = false;
+  /** 원본에 처음 저장했을 때 한 번만, 고치기 전 파일이 어디 있는지 알린다. */
+  private hint = '. 고치기 전 파일은 [이전 파일]에 있습니다';
+  /** 이번 저장이 새 파일로 갔는가. 새 파일에는 고치기 전의 것이 없다. */
+  private renamed = false;
   private saving: Promise<boolean> | undefined;
   private marked = false;
   private draftTimer: number | undefined;
@@ -66,19 +70,20 @@ export class Desk {
     return !this.host.hidden;
   }
 
-  /** 고칠 수 없는 문서면 까닭을 던진다. */
-  async show(data: ArrayBuffer, name: string, format: string): Promise<void> {
+  /** 보던 자리에서 고치기 시작한다. 고칠 수 없는 문서면 까닭을 던진다. */
+  async show(data: ArrayBuffer, name: string, format: string, spot: Spot): Promise<void> {
     await checkEditable(data);
     const { draft, read_only } = await beginEdit();
     let content: ArrayBuffer = data;
     this.restored = false;
     if (draft !== null) {
       const later = draft.changed ? ' 그 뒤에 이 파일이 바뀌었습니다. 이어서 고치면 바뀌기 전의 내용이 열립니다.' : '';
-      const answer = await ask('저장하지 못한 내용이 있습니다', `${when(draft.at)}에 고치다가 저장하지 못하고 꺼졌습니다. 그 내용부터 이어서 고칠까요?${later}`, '버리기', '이어서 고치기');
-      if (answer === 1) {
+      // 지운 초안은 되살릴 수 없으므로 Enter 로는 지워지지 않게 한다.
+      const answer = await askAt(draft.changed ? 0 : 2, '저장하지 못한 내용이 있습니다', `${when(draft.at)}에 고치다가 저장하지 못하고 꺼졌습니다. 그 내용부터 이어서 고칠까요?${later}`, '나중에', '초안 지우기', '이어서 고치기');
+      if (answer === 2) {
         content = await readDraft();
         this.restored = true;
-      } else if (answer === 0) await dropDraft();
+      } else if (answer === 1) await dropDraft();
       else throw new DocumentError('', '');
     }
     this.name = name;
@@ -100,6 +105,7 @@ export class Desk {
     this.follow(editor.state);
     addEventListener('keydown', this.key, { capture: true });
     editor.focus();
+    await editor.goTo(spot);
   }
 
   private top(): HTMLElement {
@@ -202,6 +208,7 @@ export class Desk {
       return false;
     }
     await this.drafting?.catch(() => {});
+    this.renamed = false;
     const edits = this.edits;
     let data: Uint8Array;
     try {
@@ -225,7 +232,7 @@ export class Desk {
         write = (data) => this.toNew(data);
       }
     }
-    this.finish(edits);
+    this.finish(edits, !this.renamed);
     return true;
   }
 
@@ -235,15 +242,17 @@ export class Desk {
     if (name === null) return false;
     this.name = name;
     this.readOnly = false;
+    this.renamed = true;
     this.editor!.rename(name);
     this.onRename?.(name);
     return true;
   }
 
-  private finish(edits: number): void {
+  private finish(edits: number, original: boolean): void {
     const editor = this.editor!;
     this.restored = false;
-    this.say(`${when(Date.now())}에 저장했습니다`);
+    this.say(`${when(Date.now())}에 저장했습니다${original ? this.hint : ''}`);
+    if (original) this.hint = '';
     // 저장하는 사이에 더 고친 것은 저장하지 않은 것으로 남긴다.
     if (edits === this.edits) editor.saved();
     this.marked = !this.dirty;
@@ -281,7 +290,7 @@ export class Desk {
   }
 
   private async leave(): Promise<void> {
-    if (await this.settle()) this.onLeave?.();
+    if (await this.settle()) this.onLeave?.(this.editor!.spot);
   }
 
   /** 백업 목록을 보여 주고, 고르면 그 파일로 되돌린다. */
@@ -296,20 +305,23 @@ export class Desk {
         dialog.remove();
         resolve(at);
       };
-      const rows = times.map((at) => button(new Date(at).toLocaleString('ko-KR', { dateStyle: 'long', timeStyle: 'short' }), () => close(at)));
+      const rows = times.map((at) => button(`${new Date(at).toLocaleString('ko-KR', { dateStyle: 'long', timeStyle: 'short' })}에 저장하기 전의 파일`, () => close(at)));
+      const cancel = button('취소', () => close());
       const dialog = element(
         'dialog',
         { className: 'ask' },
         element('h2', {}, '어느 때의 파일로 되돌릴까요?'),
-        element('p', {}, '고치기 전에 남겨 둔 파일입니다. 지금 파일도 남겨 두므로 다시 되돌릴 수 있습니다. 저장하지 않은 내용은 사라집니다.'),
+        element('p', {}, '저장할 때마다 그 직전의 파일을 남겨 둔 것입니다. 되돌리면 지금 파일도 남겨 두므로 다시 돌아올 수 있습니다.'),
         element('div', { className: 'edit-history' }, ...rows),
-        element('div', { className: 'buttons' }, button('취소', () => close())),
+        element('div', { className: 'buttons' }, cancel),
       );
       dialog.oncancel = () => close();
       document.body.append(dialog);
       dialog.showModal();
+      cancel.focus();
     });
     if (picked === undefined) return;
+    if (this.dirty && (await ask('저장하지 않은 내용이 있습니다', '되돌리면 저장하지 않은 내용은 사라지고, 다시 살릴 수 없습니다.', '취소', '그래도 되돌리기')) !== 1) return;
     try {
       await restoreBackup(picked);
     } catch (error) {
@@ -319,16 +331,19 @@ export class Desk {
     }
     clearTimeout(this.draftTimer);
     await markEdited(false).catch(console.error);
-    this.onLeave?.();
+    this.onLeave?.(this.editor!.spot);
   }
 
   /** 부품이 스스로 파일을 열거나 저장하거나 도움말을 띄우는 단축키를 먼저 가로챈다. */
   private key = (event: KeyboardEvent): void => {
     if (!this.open || dialogOpen()) return;
     const control = event.ctrlKey && !event.altKey;
+    const menu = event.key === 'Escape' && this.host.querySelector<HTMLElement>('.edit-bar :popover-open');
     const act =
+      menu ? () => menu.hidePopover() :
       control && event.code === 'KeyS' ? () => void (event.shiftKey ? this.saveAs() : this.save())
       : event.key === 'F12' ? () => void this.saveAs()
+      : control && event.code === 'KeyP' ? () => void ask('여기서는 인쇄할 수 없습니다', '저장하고 [수정 끝내기]를 누른 뒤 [도구]의 [PDF로 바꾸기]로 PDF를 만들어 인쇄해 주세요.', '확인')
       : this.editor?.unwanted(event) ? () => {}
       : undefined;
     if (!act) return;

@@ -5,9 +5,11 @@ import { EditorState, TextSelection } from 'prosemirror-state';
 import { nextParagraph } from '../src/edit/enter.ts';
 import { withHangul } from '../src/edit/fonts.ts';
 import { isKorean } from '../src/edit/korean.ts';
-import { errorsIn, lockedCells, tally, tallySheets, tallySlides } from '../src/edit/guard.ts';
-import { blankTable, followLayout, isBullet, promptOf, withBullets } from '../src/edit/slide-fix.ts';
+import { emptyHeaders, errorsIn, lockedCells, tally, tallySheets, tallySlides } from '../src/edit/guard.ts';
+import { blankTable, easeText, followLayout, isBullet, promptOf, withBullets } from '../src/edit/slide-fix.ts';
 import { keepSections } from '../src/edit/slide-store.ts';
+import { pageOf, spotOf } from '../src/edit/spot.ts';
+import { isOwn } from '../src/engines/docx-safe.ts';
 
 // 편집 부품이 쓰는 표시와 같은 이름
 const schema = new Schema({
@@ -92,6 +94,16 @@ test('엑셀에 든 값과 수식, 오류 칸을 센다', () => {
   assert.deepEqual([...errorsIn(book)], ['실적!AB5 #DIV/0!']);
 });
 
+test('표의 제목 줄에 적은 숫자는 글자로 저장돼도 같게 본다', () => {
+  const none = { merges: [], hyperlinks: [], comments: [], conditionalFormats: [], dataValidations: [], drawings: [] };
+  const book = (title: unknown, body: unknown) => ({ sheets: [{ ...none, name: '표', tables: [{ headerRow: true, range: { start: { row: 0, col: 0 }, end: { row: 3, col: 1 } } }], rows: new Map([[0, new Map([[0, { value: title }]])], [1, new Map([[0, { value: body }]])]]) }] });
+  assert.deepEqual(tallySheets(book(2026, 1)), tallySheets(book('2026', 1)));
+  assert.notDeepEqual(tallySheets(book(2026, 1)), tallySheets(book(2026, '1')));
+  // 제목을 지우면 저장한 파일에는 앞의 이름이 남는다.
+  assert.deepEqual([...emptyHeaders(book(null, 1))], ['표!A1', '표!B1']);
+  assert.deepEqual(tallySheets(book(null, 1), emptyHeaders(book(null, 1))), tallySheets(book('번호', 1), emptyHeaders(book(null, 1))));
+});
+
 test('잠근 시트에서는 잠긴 칸이 바뀌었는지 안다', () => {
   const none = { merges: [], hyperlinks: [], comments: [], conditionalFormats: [], dataValidations: [], tables: [], drawings: [] };
   const sheet = (locked: unknown, open: unknown, sum: unknown, on = true) => ({ ...none, name: '표', protection: { sheet: on }, rows: new Map([[0, new Map<number, { value: unknown; formula?: string; styleId?: number }>([[0, { value: locked }], [1, { value: open, styleId: 1 }], [2, { value: sum, formula: 'A1+B1' }]])]]) });
@@ -158,4 +170,30 @@ test('빈 자리의 안내 글은 한국어로 짧게 하고, 모양은 서식�
   const element = { type: 'text', promptText: '제목', textStyle: { color: '#000000', autoFit: true } } as unknown as Parameters<typeof followLayout>[0];
   followLayout(element);
   assert.deepEqual((element as { textStyle: { inheritedRunStyle: object } }).textStyle.inheritedRunStyle, { color: '#000000' });
+});
+
+test('보기와 고치기를 오가도 보던 자리를 잇는다', async () => {
+  const pages = ['가나 다라', '마바사', '아자차카타파하'];
+  const engine = { pages, outline: async () => [{ title: '첫 시트', level: 0, page: 0 }, { title: '둘째', level: 0, page: 2 }] } as unknown as Parameters<typeof pageOf>[1];
+  const words = { textOf: async (page: number) => ({ text: pages[page] }) } as unknown as Parameters<typeof pageOf>[2];
+  for (const page of [1, 2]) assert.equal(await pageOf(await spotOf(page, 'docx', engine, words), engine, words), page);
+  assert.equal(await pageOf({ page: 0, before: 1 }, engine, words), 2);
+  // 엑셀은 같은 시트면 보던 페이지로, 다른 시트로 갔으면 그 시트의 첫 페이지로 간다.
+  assert.deepEqual(await spotOf(1, 'xlsx', engine, words), { page: 1, sheet: '첫 시트' });
+  assert.equal(await pageOf({ page: 1, sheet: '첫 시트' }, engine, words), 1);
+  assert.equal(await pageOf({ page: 1, sheet: '둘째' }, engine, words), 2);
+  assert.equal(await pageOf({ page: 1, sheet: '지운 시트' }, engine, words), 0);
+});
+
+test('새 글 상자만 18pt 로 아래쪽에 놓는다', () => {
+  const box = (id: string, text = '') => ({ type: 'text', id, x: 0, y: 320, width: 320, height: 80, text, textStyle: { fontSize: 18 } }) as unknown as Parameters<typeof easeText>[0][number];
+  const [old, made] = easeText([box('txt_a')], [box('txt_a'), box('txt_b')], 720)! as { y: number; textStyle: { fontSize: number } }[];
+  assert.deepEqual([old.y, old.textStyle.fontSize, made.y, made.textStyle.fontSize], [320, 18, 562, 24]);
+  assert.equal(easeText([box('txt_a')], [box('txt_a')], 720), undefined);
+  assert.equal(easeText([], [box('txt_c', '붙여 넣은 글')], 720), undefined);
+});
+
+test('Word 문서에 끼운 모양은 문서 안의 것만 남긴다', () => {
+  for (const own of ['.docx', 'section.docx>article', '.docx table', 'p.docx_heading1', '.docx-num-1-0:before', '.docx span, .docx p']) assert.ok(isOwn(own), own);
+  for (const other of ['header', '.docx, header', 'body:has(.docx) button', '.docx ~ header', '.docx + *', '*', ':root', '.zz']) assert.ok(!isOwn(other), other);
 });

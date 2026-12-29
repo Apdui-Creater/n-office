@@ -14,7 +14,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// 저장하는 모양이나 글을 뽑는 방식이 바뀌면 올린다. 이전 색인은 비우고 다시 만든다.
-const VERSION: i32 = 3;
+const VERSION: i32 = 4;
+/// 색인을 이만큼 맡겼는데 끝을 보지 못한 문서는, 화면을 멈추게 하는 것일 수 있어 더 맡기지 않는다.
+const TRIES: i64 = 2;
 const MAX_DOCUMENTS: usize = 50;
 const MAX_PAGES: usize = 30;
 
@@ -570,9 +572,24 @@ impl Index {
         if !self.active()? || !running.is_empty() {
             return Ok(None);
         }
-        let Some(document) = waiting.into_iter().find(|document| document.path.is_file()) else { return Ok(None) };
-        running.insert(document.id, Running { window: window.to_owned(), stamp: None });
-        Ok(Some(Job { id: document.id, name: name(&document.path) }))
+        for document in waiting.into_iter().filter(|document| document.path.is_file()) {
+            if !self.try_again(document.id)? {
+                continue;
+            }
+            running.insert(document.id, Running { window: window.to_owned(), stamp: None });
+            return Ok(Some(Job { id: document.id, name: name(&document.path) }));
+        }
+        Ok(None)
+    }
+
+    /// 맡긴 횟수를 미리 적는다. 색인하다 화면이 멈추거나 꺼지면 끝을 적을 수 없기 때문이다. 이미 다 썼으면 실패로 남긴다.
+    fn try_again(&self, id: i64) -> Result<bool> {
+        let database = self.database.lock().unwrap();
+        let counted = database.execute("UPDATE documents SET tries = tries + 1 WHERE id = ?1 AND tries < ?2", params![id, TRIES])?;
+        if counted == 0 {
+            database.execute("UPDATE documents SET state = 'failed', error = '읽다가 멈춰 그만두었습니다' WHERE id = ?1", [id])?;
+        }
+        Ok(counted > 0)
     }
 
     /// 맡은 문서의 내용. 맡지 않은 창에는 주지 않는다.
@@ -615,7 +632,7 @@ impl Index {
             }
         }
         change.execute(
-            "UPDATE documents SET hash = ?2, size = ?3, modified = ?4, state = 'done', error = NULL, empty = ?5, unread = ?6,
+            "UPDATE documents SET hash = ?2, size = ?3, modified = ?4, state = 'done', error = NULL, tries = 0, empty = ?5, unread = ?6,
                 changed = ?7
              WHERE id = ?1",
             params![
@@ -636,7 +653,7 @@ impl Index {
         // 까닭을 적지 못하더라도 놓아야 다른 문서가 기다리지 않는다.
         self.release(id, window);
         self.database.lock().unwrap().execute(
-            "UPDATE documents SET state = 'failed', error = ?2, size = ?3, modified = ?4, changed = ?5 WHERE id = ?1",
+            "UPDATE documents SET state = 'failed', error = ?2, tries = 0, size = ?3, modified = ?4, changed = ?5 WHERE id = ?1",
             params![id, reason, stamp.size, stamp.modified, stamp.changed],
         )?;
         Ok(())
@@ -644,7 +661,7 @@ impl Index {
 
     /// 실패했거나 일부 페이지를 읽지 못한 문서를 다시 줄에 세운다.
     pub fn retry(&self, id: i64) -> Result<()> {
-        self.database.lock().unwrap().execute("UPDATE documents SET state = 'waiting', error = NULL WHERE id = ?1", [id])?;
+        self.database.lock().unwrap().execute("UPDATE documents SET state = 'waiting', error = NULL, tries = 0 WHERE id = ?1", [id])?;
         Ok(())
     }
 
@@ -816,6 +833,9 @@ fn connect(file: &Path) -> Result<Connection> {
     }
     if version == 1 || version == 2 {
         database.execute_batch("ALTER TABLE documents ADD COLUMN changed INTEGER NOT NULL DEFAULT 0;")?;
+    }
+    if (1..=3).contains(&version) {
+        database.execute_batch("ALTER TABLE documents ADD COLUMN tries INTEGER NOT NULL DEFAULT 0;")?;
     } else if version != VERSION {
         database.execute_batch("DROP TABLE IF EXISTS pages; DROP TABLE IF EXISTS documents;")?;
     }
@@ -835,7 +855,8 @@ fn connect(file: &Path) -> Result<Connection> {
              error TEXT,
              empty INTEGER NOT NULL DEFAULT 0,
              unread TEXT NOT NULL DEFAULT '[]',
-             changed INTEGER NOT NULL DEFAULT 0
+             changed INTEGER NOT NULL DEFAULT 0,
+             tries INTEGER NOT NULL DEFAULT 0
          );
          CREATE TABLE IF NOT EXISTS pages (
              document INTEGER NOT NULL REFERENCES documents (id) ON DELETE CASCADE,
@@ -1045,12 +1066,32 @@ mod tests {
     }
 
     #[test]
+    fn a_document_that_never_finishes_is_given_up() {
+        let (index, folder) = index("stuck");
+        for name in ["a.docx", "b.docx"] {
+            fs::write(folder.join(name), b"1").unwrap();
+            index.add(&folder.join(name)).unwrap();
+        }
+        let first = index.next(WINDOW).unwrap().unwrap().id;
+        let file = index.file.clone();
+        drop(index);
+        // 멈춘 채 꺼졌다가 다시 켬
+        let index = Index::open(file, false).unwrap();
+        assert_eq!(index.next(WINDOW).unwrap().unwrap().id, first);
+        index.forget_window(WINDOW);
+        assert_ne!(index.next(WINDOW).unwrap().unwrap().id, first);
+        index.forget_window(WINDOW);
+        index.retry(first).unwrap();
+        assert_eq!(index.next(WINDOW).unwrap().unwrap().id, first);
+    }
+
+    #[test]
     fn index_of_the_previous_version_is_kept() {
         let (index, folder) = index("upgrade");
         let path = folder.join("a.hwp");
         fs::write(&path, b"1").unwrap();
         put(&index, &path, "1", &[page("예전 글")]);
-        index.database.lock().unwrap().execute_batch("ALTER TABLE documents DROP COLUMN unread; ALTER TABLE documents DROP COLUMN changed; PRAGMA user_version = 1;").unwrap();
+        index.database.lock().unwrap().execute_batch("ALTER TABLE documents DROP COLUMN unread; ALTER TABLE documents DROP COLUMN changed; ALTER TABLE documents DROP COLUMN tries; PRAGMA user_version = 1;").unwrap();
         let file = index.file.clone();
         drop(index);
         let index = Index::open(file, false).unwrap();

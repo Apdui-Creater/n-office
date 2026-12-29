@@ -10,6 +10,16 @@ export interface EditState {
   refused?: string | undefined;
 }
 
+/** 보기와 고치기를 오갈 때 이어 갈 자리 */
+export interface Spot {
+  /** 0부터 */
+  page: number;
+  /** 그 자리의 앞에 있는 글이 문서 전체에서 차지하는 비율. 보기와 고치기는 페이지를 다르게 나누므로 Word 는 이것으로 찾는다. */
+  before?: number;
+  /** 엑셀의 시트 이름 */
+  sheet?: string;
+}
+
 /** 문서를 고치는 부품이 갖출 것. Desk 는 이것만 쓰므로, 부품을 바꾸거나 형식을 더해도 Desk 는 그대로다. */
 export interface Editor {
   /** 자리를 옮기거나 고칠 때마다 불린다. */
@@ -18,6 +28,9 @@ export interface Editor {
   onEdit?: () => void;
   readonly state: EditState;
   readonly dirty: boolean;
+  /** 지금 보고 있는 자리 */
+  readonly spot: Spot;
+  goTo(spot: Spot): Promise<void> | void;
   /** 도구 줄을 채우고, 상태를 다시 보여 주는 함수를 돌려준다. */
   tools(host: HTMLElement): () => void;
   /** 초안으로 적을 내용. 확인은 하지 않는다. 지금 적으면 쓰던 것을 방해할 때는 없다. */

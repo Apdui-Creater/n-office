@@ -833,6 +833,29 @@ async function editSheet(home: Target): Promise<void> {
   await closeTab('새 문서.xlsx');
 }
 
+/** 단추를 감추려는 모양과 바깥으로 나가는 링크가 든 Word 문서를 열어도 화면이 그대로인지 본다. */
+async function hostileWord(): Promise<void> {
+  const own = '꾸민 문서.docx';
+  const file = join(mkdtempSync(join(tmpdir(), 'hostile-')), own);
+  const zip = await JSZip.loadAsync(readFileSync('tests/fixtures/elements.docx'));
+  const edit = async (name: string, change: (xml: string) => string) => zip.file(name, change(await zip.file(name)!.async('string')));
+  await edit('word/styles.xml', (xml) => xml.replace('</w:styles>', '<w:style w:type="paragraph" w:styleId="ZZ"><w:name w:val="ZZ"/><w:rPr><w:color w:val="red}header{display:none!important}.docx{position:fixed!important}.zz{color:red"/></w:rPr></w:style></w:styles>'));
+  await edit('word/document.xml', (xml) => xml.replace('<w:body>', '<w:body><w:p><w:hyperlink r:id="zz1" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:r><w:t>바깥 링크</w:t></w:r></w:hyperlink></w:p>'));
+  await edit('word/_rels/document.xml.rels', (xml) => xml.replace('</Relationships>', '<Relationship Id="zz1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.com/" TargetMode="External"/></Relationships>'));
+  writeFileSync(file, await zip.generateAsync({ type: 'uint8array' }));
+  run([file]);
+  const target = await windowOf(own);
+  await until(`${own} 열기`, async () => (await evaluate<string>(target, 'document.body.dataset.state')) === 'complete' || undefined);
+  await until('바깥 링크', async () => (await evaluate<boolean>(target, `document.getElementById('pages').textContent.includes('바깥 링크')`)) || undefined);
+  const seen = await evaluate<{ shown: boolean; links: number }>(target, `({ shown: document.getElementById('open').checkVisibility() && document.getElementById('open').getBoundingClientRect().height > 0, links: document.querySelectorAll('a[href^="http"]').length })`);
+  check(seen.shown && !seen.links, '문서에 끼운 모양이 단추를 감추지 못하고, 링크로 창이 넘어가지 않음', seen);
+  // 다른 길로 넘어가려 해도 프로그램이 막는다.
+  await evaluate(target, `void (location.href = 'https://example.com/')`);
+  await sleep(1500);
+  check((await evaluate<string>(target, 'location.host')) === 'tauri.localhost' && (await evaluate<string>(target, 'document.body.dataset.state')) === 'complete', '창이 바깥 주소로 넘어가지 않음');
+  await closeTab(own);
+}
+
 /** 발표 자료를 고쳐 원본에 저장하고, 새 발표 자료를 만드는지 본다. */
 async function editSlide(home: Target): Promise<void> {
   const folder = mkdtempSync(join(tmpdir(), 'slide-'));
@@ -845,8 +868,8 @@ async function editSlide(home: Target): Promise<void> {
   deck.file(main, (await deck.file(main)!.async('string')).replace('</p:presentation>', `<p:extLst><p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}"><p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">${part('앞', 256)}${part('뒤', 257)}</p14:sectionLst></p:ext></p:extLst></p:presentation>`));
   writeFileSync(file, await deck.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));
   const state = (target: Target, wanted: string) => until(`${target.title} ${wanted}`, async () => (await evaluate<string>(target, 'document.body.dataset.state')) === wanted || undefined);
-  /** 슬라이드에서 몇째 것을 두 번 눌러 그 끝에 쓴다. */
-  const write = async (target: Target, order: number, text: string) => {
+  /** 슬라이드에서 몇째 것을 두 번 눌러 그 끝에 쓴다. 비어 있는 자리는 한 번만 눌러도 된다. */
+  const write = async (target: Target, order: number, text: string, clicks = [1, 2]) => {
     const at = await until(`${order + 1}째 칸`, () =>
       evaluate<{ x: number; y: number } | undefined>(
         target,
@@ -854,7 +877,7 @@ async function editSlide(home: Target): Promise<void> {
           const box = boxes[${order}]; return box && { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()`,
       ),
     );
-    for (const clickCount of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) await command(target, 'Input.dispatchMouseEvent', { type, ...at, button: 'left', buttons: 1, clickCount });
+    for (const clickCount of clicks) for (const type of ['mousePressed', 'mouseReleased']) await command(target, 'Input.dispatchMouseEvent', { type, ...at, button: 'left', buttons: 1, clickCount });
     await until('글 쓰는 칸', async () => (await evaluate<boolean>(target, `!!document.querySelector('.edit-paper').shadowRoot.activeElement?.isContentEditable`)) || undefined);
     for (const type of ['keyDown', 'keyUp']) await command(target, 'Input.dispatchKeyEvent', { type, key: 'End', code: 'End', windowsVirtualKeyCode: 35 });
     await command(target, 'Input.insertText', { text });
@@ -913,15 +936,20 @@ async function editSlide(home: Target): Promise<void> {
   check(/<p:sldSz cx="6858000" cy="9144000"/.test(upright) && /<p:sldSz cx="9144000" cy="6858000"/.test(again), '슬라이드 크기를 바꾸고 되돌림', again.match(/<p:sldSz[^>]*>/)?.[0]);
   const groups = [...again.matchAll(/<p14:section .*?<\/p14:section>/gs)].map(([group]) => group.match(/<p14:sldId /g)?.length);
   check(groups.join() === '2,1', '새 슬라이드가 앞 슬라이드의 구역에 듦', groups);
+  const place = await evaluate<string>(target, `document.querySelector('.edit-place').textContent`);
   await press(target, '수정 끝내기');
   await sleep(1000);
+  const back = await windowOf(own);
+  await state(back, 'complete');
+  const page = await until('고치던 페이지', async () => (await evaluate<string>(back, `document.getElementById('page').value`)) || undefined);
+  check(Number(page) === parseInt(place), '고치기를 끝내면 고치던 페이지로 돌아옴', { place, page });
   await closeTab(own);
 
   await press(home, '새 PPT 문서');
   await acceptPlace('새 PPT 문서를 저장할 곳');
   const made = await windowOf('새 문서.pptx');
   await state(made, 'editing');
-  await write(made, 0, '새로 쓴 제목');
+  await write(made, 0, '새로 쓴 제목', [1]);
   await save(made);
   await press(made, '수정 끝내기');
   await sleep(1000);
@@ -1811,6 +1839,7 @@ try {
   await editWord(empty);
   await editSheet(empty);
   await editSlide(empty);
+  await hostileWord();
   await bundle(empty, bundled);
   await versus(empty, bundled);
   // 덮어 설치와 제거 시험에 쓸 노트를 남긴다.

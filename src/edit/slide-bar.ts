@@ -34,6 +34,7 @@ export class SlideBar extends Toolbar {
       viewer.addElement(made);
       viewer.selectElements([made.id]);
     };
+    const skipped = () => !!viewer.getSlides()[viewer.getCurrentSlide()]?.hidden;
     const some = () => viewer.getSelectedElementIds().length > 0;
     const arrange = (name: string, value: string, least = 1): [string, Deed] => [name, { ...this.deed('home.drawing.arrange', value), enabled: () => viewer.getSelectedElementIds().length >= least }];
     const slide = (name: string, run: (at: number) => void, enabled = () => true): [string, Deed] => [name, { run: () => run(viewer.getCurrentSlide()), enabled }];
@@ -45,7 +46,8 @@ export class SlideBar extends Toolbar {
           slide('똑같이 하나 더', (at) => viewer.duplicateSlides([at])),
           slide('위로 옮기기', (at) => (viewer.moveSlide(at, at - 1), viewer.goToSlide(at - 1)), () => viewer.getCurrentSlide() > 0),
           slide('아래로 옮기기', (at) => (viewer.moveSlide(at, at + 1), viewer.goToSlide(at + 1)), () => viewer.getCurrentSlide() < viewer.getSlideCount() - 1),
-          slide('발표할 때 건너뛰기와 보이기', (at) => viewer.toggleHideSlides([at])),
+          slide('발표할 때 건너뛰기', (at) => viewer.toggleHideSlides([at]), () => !skipped()),
+          slide('발표할 때 다시 보이기', (at) => viewer.toggleHideSlides([at]), skipped),
           slide('지우기', (at) => viewer.deleteSlides([at]), () => viewer.getSlideCount() > 1),
           ...this.layouts('home.slides.layout').map(([name, deed]): [string, Deed] => [`모양: ${name}`, deed]),
         ]),
@@ -63,7 +65,7 @@ export class SlideBar extends Toolbar {
         this.press('italic', '기울임 (Ctrl+I)', this.held('home.font.italic')),
         this.press('underline', '밑줄 (Ctrl+U)', this.held('home.font.underline')),
         this.press('strike', '취소선', this.held('home.font.strikethrough')),
-        this.palette('ink', '글자 색', COLORS.map(([name, value]) => [name, value, value]), (value) => this.ask('home.font.fontColor', value)),
+        this.palette('ink', '글자 색', COLORS.map(([name, value]) => [name, value, value]), (value) => this.ask('home.font.fontColor', value), '', some),
         this.press('erase-format', '글자 모양 지우기', this.deed('home.font.clearFormatting')),
       ),
       this.group(
@@ -76,8 +78,8 @@ export class SlideBar extends Toolbar {
         this.press('indent', '들여쓰기', this.deed('home.paragraph.increaseIndent')),
       ),
       this.group(
-        this.palette('fill', '도형 안의 색', FILLS, (value) => this.ask('home.drawing.shapeFill', value)),
-        this.palette('border', '도형 테두리 색', FILLS, (value) => this.ask('home.drawing.shapeOutline', value)),
+        this.palette('fill', '도형 안의 색', FILLS, (value) => this.ask('home.drawing.shapeFill', value), '채우기', some),
+        this.palette('outline', '도형 테두리 색', FILLS, (value) => this.ask('home.drawing.shapeOutline', value), '테두리', some),
         this.menu('arrange', '겹친 차례와 줄 맞추기', '배치', [
           arrange('맨 앞으로', 'front'), arrange('앞으로', 'forward'), arrange('뒤로', 'backward'), arrange('맨 뒤로', 'back'),
           arrange('왼쪽 끝 맞추기', 'left'), arrange('가로 가운데 맞추기', 'centerH'), arrange('오른쪽 끝 맞추기', 'right'), arrange('위쪽 끝 맞추기', 'top'), arrange('세로 가운데 맞추기', 'middle'), arrange('아래쪽 끝 맞추기', 'bottom'),
