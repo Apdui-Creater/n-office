@@ -950,12 +950,14 @@ async function editSlide(home: Target): Promise<void> {
   const made = await windowOf('새 문서.pptx');
   await state(made, 'editing');
   await write(made, 0, '새로 쓴 제목', [1]);
+  // 쓰던 채로 다른 빈 자리를 한 번 눌러 이어 쓴다.
+  await write(made, 1, '이어 쓴 부제목', [1]);
   await save(made);
   await press(made, '수정 끝내기');
   await sleep(1000);
   const read = await windowOf('새 문서.pptx');
   await state(read, 'complete');
-  check((await evaluate<string>(read, `document.getElementById('pages').textContent`)).includes('새로 쓴 제목'), '새 발표 자료를 만들어 쓰고 저장');
+  check((await evaluate<string>(read, `document.getElementById('pages').textContent`)).includes('새로 쓴 제목') && (await evaluate<string>(read, `document.getElementById('pages').textContent`)).includes('이어 쓴 부제목'), '새 발표 자료를 만들어 쓰고 저장');
   await closeTab('새 문서.pptx');
 }
 

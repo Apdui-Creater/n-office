@@ -119,9 +119,10 @@ export class SlideEditor implements Editor {
     for (const kind of ['click', 'change']) root.addEventListener(kind, showQuestion);
     let pressed = { x: 0, y: 0 };
     root.addEventListener('pointerdown', (event) => (pressed = event as PointerEvent), { capture: true });
-    root.addEventListener('click', (event) => {
-      const { clientX, clientY } = event as MouseEvent;
-      if (Math.hypot(clientX - pressed.x, clientY - pressed.y) < 4) this.writeAt(clientX, clientY, true);
+    // 쓰던 칸이 닫히며 화면을 다시 그리면 click 은 오지 않는다.
+    root.addEventListener('pointerup', (event) => {
+      const { clientX, clientY, button } = event as PointerEvent;
+      if (!button && Math.hypot(clientX - pressed.x, clientY - pressed.y) < 4) setTimeout(() => this.writeAt(clientX, clientY, true)); // 쓰던 칸이 닫힌 뒤에
     });
     root.addEventListener('input', () => {
       const { writing } = this;

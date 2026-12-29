@@ -39,6 +39,7 @@ export class Desk {
   private editor: Editor | undefined;
   private refresh: (() => void) | undefined;
   private name = '';
+  private format = '';
   /** 고친 횟수. 저장하는 동안 더 고쳤는지 안다. */
   private edits = 0;
   /** 초안에서 되살려, 부품은 모르지만 아직 저장하지 않은 것 */
@@ -87,6 +88,7 @@ export class Desk {
       else throw new DocumentError('', '');
     }
     this.name = name;
+    this.format = format;
     this.readOnly = read_only;
     this.edits = 0;
     const paper = element('div', { className: 'edit-paper' });
@@ -311,7 +313,7 @@ export class Desk {
         'dialog',
         { className: 'ask' },
         element('h2', {}, '어느 때의 파일로 되돌릴까요?'),
-        element('p', {}, '저장할 때마다 그 직전의 파일을 남겨 둔 것입니다. 되돌리면 지금 파일도 남겨 두므로 다시 돌아올 수 있습니다.'),
+        element('p', {}, '[수정]을 누르고 처음 저장할 때마다, 고치기 전의 파일을 남겨 둔 것입니다. 되돌리면 지금 파일도 남겨 두므로 다시 돌아올 수 있습니다.'),
         element('div', { className: 'edit-history' }, ...rows),
         element('div', { className: 'buttons' }, cancel),
       );
@@ -343,7 +345,7 @@ export class Desk {
       menu ? () => menu.hidePopover() :
       control && event.code === 'KeyS' ? () => void (event.shiftKey ? this.saveAs() : this.save())
       : event.key === 'F12' ? () => void this.saveAs()
-      : control && event.code === 'KeyP' ? () => void ask('여기서는 인쇄할 수 없습니다', '저장하고 [수정 끝내기]를 누른 뒤 [도구]의 [PDF로 바꾸기]로 PDF를 만들어 인쇄해 주세요.', '확인')
+      : control && event.code === 'KeyP' ? () => void ask('여기서는 인쇄할 수 없습니다', `저장하고 [수정 끝내기]를 누른 뒤 [도구]의 [${this.format === 'pptx' ? 'PDF로 바꾸기' : '문서를 PDF로'}]로 PDF를 만들어 인쇄해 주세요.`, '확인')
       : this.editor?.unwanted(event) ? () => {}
       : undefined;
     if (!act) return;
