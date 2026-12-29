@@ -34,7 +34,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use bounds::LastBounds;
 use bundles::Bundles;
-use edit::Edits;
+use edit::{Edits, Known};
 use images::Benches;
 use index::{Index, Stamp};
 use notes::{Loaded, Notes, Writers};
@@ -56,8 +56,8 @@ struct Documents(Mutex<HashMap<String, Opened>>);
 
 struct Opened {
     path: PathBuf,
-    /// 화면이 읽어 간 때의 파일 상태
-    stamp: Option<Stamp>,
+    /// 화면이 읽어 간 때의 파일
+    known: Known,
 }
 
 impl Documents {
@@ -71,17 +71,21 @@ impl Documents {
     }
 
     fn assign(&self, label: &str, path: PathBuf) {
-        self.0.lock().unwrap().insert(label.to_owned(), Opened { path, stamp: None });
+        self.0.lock().unwrap().insert(label.to_owned(), Opened { path, known: Known::default() });
     }
 
-    fn mark_read(&self, label: &str, stamp: Option<Stamp>) {
+    fn mark_read(&self, label: &str, known: Known) {
         if let Some(opened) = self.0.lock().unwrap().get_mut(label) {
-            opened.stamp = stamp;
+            opened.known = known;
         }
     }
 
     fn stamp(&self, label: &str) -> Option<Stamp> {
-        self.0.lock().unwrap().get(label)?.stamp
+        self.0.lock().unwrap().get(label)?.known.stamp
+    }
+
+    fn known(&self, label: &str) -> Known {
+        self.0.lock().unwrap().get(label).map(|opened| opened.known.clone()).unwrap_or_default()
     }
 
     fn forget(&self, label: &str) {
@@ -109,8 +113,13 @@ fn document_name(window: Webview, documents: State<Documents>) -> Option<String>
 #[tauri::command(async)]
 fn read_document(window: Webview, documents: State<Documents>) -> Result<Response, String> {
     let path = documents.of(window.label()).ok_or(NO_DOCUMENT)?;
-    documents.mark_read(window.label(), Stamp::of(&path));
-    std::fs::read(path).map(Response::new).map_err(|e| e.to_string())
+    let stamp = Stamp::of(&path);
+    documents.mark_read(window.label(), Known { stamp, hash: None });
+    let data = std::fs::read(&path).map_err(|e| e.to_string())?;
+    if edit::is_editable(&path) {
+        documents.mark_read(window.label(), Known::new(stamp, &data));
+    }
+    Ok(Response::new(data))
 }
 
 /// 창은 그대로 두고 문서만 뗀다. 다음 문서가 이 창에 열린다.

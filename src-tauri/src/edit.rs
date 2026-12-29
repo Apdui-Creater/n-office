@@ -44,7 +44,54 @@ pub struct Edits {
     /// 새로 만들고 아직 열지 않은 문서
     fresh: Mutex<HashSet<PathBuf>>,
     /// 파일이 바뀐 뒤에 옛 초안을 이어 고치는 탭과, 그 초안이 알던 원본. 저장하기 전에 물어야 한다.
-    stale: Mutex<HashMap<String, Option<Stamp>>>,
+    stale: Mutex<HashMap<String, Known>>,
+}
+
+/// 마지막으로 읽거나 쓴 파일. 동기화 프로그램은 내용은 두고 속성만 바꾸기도 하므로, 겉이 달라졌으면 내용을 견준다.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Known {
+    pub stamp: Option<Stamp>,
+    #[serde(default)]
+    pub hash: Option<[u8; 32]>,
+}
+
+impl Known {
+    /// `stamp` 은 `data` 를 읽기 전에 본 것이어야 한다. 그래야 읽는 사이에 바뀐 것을 놓치지 않는다.
+    pub fn new(stamp: Option<Stamp>, data: &[u8]) -> Self {
+        Self { stamp, hash: Some(Sha256::digest(data).into()) }
+    }
+
+    /// 지금 파일을 읽어 둔다. 없거나 읽지 못하면 겉만 안다.
+    fn read(path: &Path) -> Self {
+        let stamp = Stamp::of(path);
+        match fs::read(path) {
+            Ok(data) => Self::new(stamp, &data),
+            Err(_) => Self { stamp, hash: None },
+        }
+    }
+
+    fn matches(&self, other: &Self) -> bool {
+        self.stamp == other.stamp || (self.hash.is_some() && self.hash == other.hash)
+    }
+
+    /// 파일의 내용이 그대로면 지금의 겉으로 고쳐 돌려준다. 겉까지 그대로면 읽지 않는다.
+    fn still(&self, path: &Path) -> Option<Self> {
+        let now = Stamp::of(path);
+        if now == self.stamp {
+            return Some(self.clone());
+        }
+        if now.is_none() || self.hash.is_none() {
+            return None;
+        }
+        let read = Self::read(path);
+        // 읽는 사이에 바뀌었으면 읽은 것이 지금 파일이라고 할 수 없다.
+        (read.hash == self.hash && Stamp::of(path) == read.stamp).then_some(read)
+    }
+}
+
+/// 고칠 수 있는 형식인가. 아니면 내용의 값을 셈하지 않아도 된다.
+pub fn is_editable(path: &Path) -> bool {
+    BLANKS.iter().any(|(kind, ..)| extension(path) == *kind)
 }
 
 /// 저장하지 못한 채 꺼졌을 때 되살릴 내용
@@ -53,8 +100,8 @@ struct Draft {
     path: PathBuf,
     at: u64,
     /// 고치던 원본. 그 뒤에 다른 프로그램이 바꿨는지 안다.
-    #[serde(default)]
-    stamp: Option<Stamp>,
+    #[serde(flatten)]
+    known: Known,
 }
 
 /// 경로마다 폴더 하나. 이름에 경로를 그대로 쓰면 너무 길거나 쓸 수 없는 글자가 든다.
@@ -157,9 +204,9 @@ impl Edits {
         Ok(())
     }
 
-    /// 옆에 다 쓴 뒤 바꿔치기한다. 쓰다가 꺼지거나 디스크가 차도 원본이 남는다. 새 파일의 값을 돌려준다.
+    /// 옆에 다 쓴 뒤 바꿔치기한다. 쓰다가 꺼지거나 디스크가 차도 원본이 남는다. 쓴 것을 돌려준다.
     /// `seen` 은 백업하기 전에 본 원본이다. 백업하고 쓰는 사이에 원본이 바뀌었으면 건드리지 않고 `CHANGED` 로 끝낸다.
-    fn replace(&self, path: &Path, data: &[u8], seen: Option<Stamp>) -> Result<Option<Stamp>, String> {
+    fn replace(&self, path: &Path, data: &[u8], seen: &Known) -> Result<Known, String> {
         if fs::metadata(path).is_ok_and(|about| about.permissions().readonly()) {
             return Err(READ_ONLY.into());
         }
@@ -172,7 +219,7 @@ impl Edits {
             file.sync_all()?;
             drop(file);
             let made = Stamp::of(&beside);
-            if Stamp::of(path) != seen {
+            if seen.still(path).is_none() {
                 return Ok(None);
             }
             swap(path, &beside, &spare)?;
@@ -193,15 +240,15 @@ impl Edits {
         self.settle(path, &spare, seen);
         // 바꾸자마자 다른 프로그램이 또 썼으면, 그것을 우리가 쓴 것으로 알지 않게 한다.
         let after = Stamp::of(path);
-        Ok(if same(after, made) { after } else { made })
+        Ok(Known::new(if same(after, made) { after } else { made }, data))
     }
 
     /// 비켜 둔 원본을 치운다. 확인하고 바꾸는 눈 깜짝할 사이에 바뀐 것이었으면 백업에 없으므로 남긴다.
-    fn settle(&self, path: &Path, spare: &Path, seen: Option<Stamp>) {
+    fn settle(&self, path: &Path, spare: &Path, seen: &Known) {
         if !spare.exists() {
             return;
         }
-        if !same(Stamp::of(spare), seen) {
+        if !same(Stamp::of(spare), seen.stamp) && seen.still(spare).is_none() {
             if let Err(error) = self.keep_from(path, spare) {
                 // 지우면 되찾을 수 없으니 옆에 그대로 둔다.
                 eprintln!("비켜 둔 원본을 백업하지 못함: {error}");
@@ -212,15 +259,15 @@ impl Edits {
     }
 
     /// 있던 파일을 백업으로 남기고 바꾼다. 덮어쓰기로 이미 정했을 때 쓴다. 그사이 또 바뀌면 바뀐 것을 남기고 다시 한다.
-    fn overwrite(&self, path: &Path, data: &[u8]) -> Result<Option<Stamp>, String> {
+    fn overwrite(&self, path: &Path, data: &[u8]) -> Result<Known, String> {
         let mut tries = 0;
         loop {
             tries += 1;
-            let seen = Stamp::of(path);
-            if seen.is_some() {
+            let seen = Known::read(path);
+            if seen.stamp.is_some() {
                 self.keep(path).map_err(|error| format!("백업을 남기지 못함: {error}"))?;
             }
-            match self.replace(path, data, seen) {
+            match self.replace(path, data, &seen) {
                 Err(error) if error == CHANGED && tries < TRIES => {}
                 done => return done,
             }
@@ -232,10 +279,10 @@ impl Edits {
         (self.drafts.join(format!("{name}.data")), self.drafts.join(format!("{name}.json")))
     }
 
-    fn save_draft(&self, path: &Path, data: &[u8], stamp: Option<Stamp>) -> io::Result<()> {
+    fn save_draft(&self, path: &Path, data: &[u8], known: Known) -> io::Result<()> {
         let (body, about) = self.draft(path);
         store::write(&body, data)?;
-        store::write(&about, &serde_json::to_vec(&Draft { path: path.to_owned(), at: store::now(), stamp })?)
+        store::write(&about, &serde_json::to_vec(&Draft { path: path.to_owned(), at: store::now(), known })?)
     }
 
     fn drop_draft(&self, path: &Path) -> io::Result<()> {
@@ -343,7 +390,7 @@ pub fn begin_edit(window: Webview, documents: State<Documents>, edits: State<Edi
     edits.forget(window.label());
     // 쓰기로 열어 보면 권한이 없는지, 다른 프로그램이 잡고 있는지 미리 안다. 내용은 건드리지 않는다.
     let read_only = OpenOptions::new().write(true).open(&path).is_err_and(|error| reason(&error) == READ_ONLY);
-    let draft = edits.find_draft(&path).map(|draft| Unsaved { at: draft.at, changed: draft.stamp != documents.stamp(window.label()) });
+    let draft = edits.find_draft(&path).map(|draft| Unsaved { at: draft.at, changed: !draft.known.matches(&documents.known(window.label())) });
     Ok(Start { draft, read_only })
 }
 
@@ -364,16 +411,17 @@ pub fn save_document(window: Webview, documents: State<Documents>, edits: State<
     let data = raw(&request)?;
     let label = window.label();
     let path = documents.of(label).ok_or(NO_DOCUMENT)?;
-    let now = Stamp::of(&path);
-    let changed = now != documents.stamp(label) || edits.stale.lock().unwrap().contains_key(label);
+    let still = documents.known(label).still(&path);
+    let changed = still.is_none() || edits.stale.lock().unwrap().contains_key(label);
     if changed && !request.headers().contains_key("force") {
         return Err(CHANGED.into());
     }
+    let now = still.unwrap_or_else(|| Known::read(&path));
     // 백업을 남기지 못하면 원본도 건드리지 않는다.
-    if now.is_some() {
+    if now.stamp.is_some() {
         edits.keep_once(label, &path, changed).map_err(|error| format!("백업을 남기지 못함: {error}"))?;
     }
-    let written = edits.replace(&path, data, now)?;
+    let written = edits.replace(&path, data, &now)?;
     edits.stale.lock().unwrap().remove(label);
     documents.mark_read(label, written);
     if let Err(error) = edits.drop_draft(&path) {
@@ -432,16 +480,16 @@ pub fn keep_draft(window: Webview, documents: State<Documents>, edits: State<Edi
     if !edits.is_unsaved(window.label()) {
         return Ok(());
     }
-    let known = edits.stale.lock().unwrap().get(window.label()).copied();
-    edits.save_draft(&path, raw(&request)?, known.unwrap_or_else(|| documents.stamp(window.label()))).map_err(text)
+    let known = edits.stale.lock().unwrap().get(window.label()).cloned();
+    edits.save_draft(&path, raw(&request)?, known.unwrap_or_else(|| documents.known(window.label()))).map_err(text)
 }
 
 #[tauri::command(async)]
 pub fn read_draft(window: Webview, documents: State<Documents>, edits: State<Edits>) -> Result<Response, String> {
     let path = documents.of(window.label()).ok_or(NO_DOCUMENT)?;
-    let stamp = edits.find_draft(&path).ok_or("초안이 없음")?.stamp;
-    if stamp != documents.stamp(window.label()) {
-        edits.stale.lock().unwrap().insert(window.label().to_owned(), stamp);
+    let known = edits.find_draft(&path).ok_or("초안이 없음")?.known;
+    if !known.matches(&documents.known(window.label())) {
+        edits.stale.lock().unwrap().insert(window.label().to_owned(), known);
     }
     fs::read(edits.draft(&path).0).map(Response::new).map_err(text)
 }
@@ -520,9 +568,9 @@ mod tests {
     fn the_first_save_keeps_the_file_as_it_was() {
         let (edits, file) = place("first");
         edits.keep_once("doc-1", &file, false).unwrap();
-        edits.replace(&file, "둘째".as_bytes(), Stamp::of(&file)).unwrap();
+        edits.replace(&file, "둘째".as_bytes(), &Known::read(&file)).unwrap();
         edits.keep_once("doc-1", &file, false).unwrap();
-        edits.replace(&file, "셋째".as_bytes(), Stamp::of(&file)).unwrap();
+        edits.replace(&file, "셋째".as_bytes(), &Known::read(&file)).unwrap();
         let times = edits.list(&file);
         assert_eq!(times.len(), 1);
         assert_eq!(fs::read_to_string(edits.backup(&file, times[0])).unwrap(), "처음");
@@ -535,10 +583,10 @@ mod tests {
     fn what_another_program_wrote_is_kept_too() {
         let (edits, file) = place("others");
         edits.keep_once("doc-1", &file, false).unwrap();
-        edits.replace(&file, "둘째".as_bytes(), Stamp::of(&file)).unwrap();
+        edits.replace(&file, "둘째".as_bytes(), &Known::read(&file)).unwrap();
         fs::write(&file, "남이 고친 것").unwrap();
         edits.keep_once("doc-1", &file, true).unwrap();
-        edits.replace(&file, "셋째".as_bytes(), Stamp::of(&file)).unwrap();
+        edits.replace(&file, "셋째".as_bytes(), &Known::read(&file)).unwrap();
         let kept: Vec<_> = edits.list(&file).into_iter().map(|at| fs::read_to_string(edits.backup(&file, at)).unwrap()).collect();
         assert_eq!(kept, ["남이 고친 것", "처음"]);
     }
@@ -555,37 +603,83 @@ mod tests {
     #[test]
     fn a_file_changed_while_saving_is_left_alone() {
         let (edits, file) = place("race");
-        let seen = Stamp::of(&file);
+        let seen = Known::read(&file);
         edits.keep_once("doc-1", &file, false).unwrap();
         // 백업한 뒤, 바꾸기 전에 다른 프로그램이 저장함
         fs::write(&file, "남이 그사이 고친 것").unwrap();
-        assert_eq!(edits.replace(&file, b"x", seen).unwrap_err(), CHANGED);
+        assert_eq!(edits.replace(&file, b"x", &seen).unwrap_err(), CHANGED);
         assert_eq!(fs::read_to_string(&file).unwrap(), "남이 그사이 고친 것");
         // 그사이 지우거나 옮김
-        let seen = Stamp::of(&file);
+        let seen = Known::read(&file);
         fs::remove_file(&file).unwrap();
-        assert_eq!(edits.replace(&file, b"x", seen).unwrap_err(), CHANGED);
+        assert_eq!(edits.replace(&file, b"x", &seen).unwrap_err(), CHANGED);
         assert!(!file.exists());
         // 없던 자리에 그사이 새 파일이 생김
         fs::write(&file, "새로 생긴 것").unwrap();
-        assert_eq!(edits.replace(&file, b"x", None).unwrap_err(), CHANGED);
+        assert_eq!(edits.replace(&file, b"x", &Known::default()).unwrap_err(), CHANGED);
         assert_eq!(fs::read_to_string(&file).unwrap(), "새로 생긴 것");
         assert!(is_tidy(&file));
+    }
+
+    /// 내용은 두고 겉만 바꾼다. 동기화 프로그램이 하는 일이다.
+    fn touch(file: &Path) {
+        let before = Stamp::of(file);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        OpenOptions::new().write(true).open(file).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+        assert_ne!(Stamp::of(file), before);
+    }
+
+    #[test]
+    fn a_file_with_the_same_contents_has_not_changed() {
+        let (edits, file) = place("touched");
+        let mut known = Known::read(&file);
+        for text in ["둘째", "셋째"] {
+            touch(&file);
+            let now = known.still(&file).unwrap();
+            // 백업하는 사이에 또 겉만 바뀜
+            touch(&file);
+            known = edits.replace(&file, text.as_bytes(), &now).unwrap();
+            assert_eq!(fs::read_to_string(&file).unwrap(), text);
+        }
+        assert!(edits.list(&file).is_empty() && is_tidy(&file));
+        // 초안도 내용으로 견준다.
+        touch(&file);
+        assert!(known.matches(&Known::read(&file)));
+        fs::write(&file, "넷째").unwrap();
+        assert!(known.still(&file).is_none() && !known.matches(&Known::read(&file)));
+        fs::remove_file(&file).unwrap();
+        assert!(known.still(&file).is_none());
+    }
+
+    /// 인터넷에서 받은 파일에는 어디서 왔는지가 딸려 있고, 바꿔치기할 때 새 파일로 옮겨진다.
+    #[cfg(windows)]
+    #[test]
+    fn a_downloaded_file_is_saved_twice() {
+        let (edits, file) = place("downloaded");
+        let zone = PathBuf::from(format!("{}:Zone.Identifier", file.display()));
+        fs::write(&zone, "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+        let mut known = Known::read(&file);
+        for text in ["둘째", "셋째"] {
+            known = edits.replace(&file, text.as_bytes(), &known.still(&file).unwrap()).unwrap();
+        }
+        assert!(known.still(&file).is_some());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "셋째");
+        assert!(edits.list(&file).is_empty() && is_tidy(&file));
     }
 
     #[test]
     fn what_changed_at_the_last_moment_is_kept() {
         let (edits, file) = place("moment");
-        let seen = Stamp::of(&file);
+        let seen = Known::read(&file);
         edits.keep(&file).unwrap();
         // 확인한 뒤에 바뀐 것을 비켜 둔 셈
         let spare = file.with_file_name("~nvkit-1.old");
         fs::write(&spare, "마지막 순간에 고친 것").unwrap();
-        edits.settle(&file, &spare, seen);
+        edits.settle(&file, &spare, &seen);
         assert_eq!(contents(&edits, &file), ["마지막 순간에 고친 것", "처음"]);
         // 본 그대로면 백업을 더하지 않는다.
         fs::rename(&file, &spare).unwrap();
-        edits.settle(&file, &spare, seen);
+        edits.settle(&file, &spare, &seen);
         assert_eq!(edits.list(&file).len(), 2);
         assert!(is_tidy(&file));
     }
@@ -594,7 +688,7 @@ mod tests {
     fn overwriting_keeps_what_was_there() {
         let (edits, file) = place("overwrite");
         let written = edits.overwrite(&file, "둘째".as_bytes()).unwrap();
-        assert_eq!(written, Stamp::of(&file));
+        assert_eq!(written.stamp, Stamp::of(&file));
         assert_eq!(contents(&edits, &file), ["처음"]);
         let new = file.with_file_name("새것.docx");
         edits.overwrite(&new, b"x").unwrap();
@@ -663,8 +757,8 @@ mod tests {
     fn a_draft_belongs_to_one_document() {
         let (edits, file) = place("draft");
         assert!(edits.find_draft(&file).is_none());
-        edits.save_draft(&file, b"draft", Stamp::of(&file)).unwrap();
-        assert_eq!(edits.find_draft(&file).unwrap().stamp, Stamp::of(&file));
+        edits.save_draft(&file, b"draft", Known::read(&file)).unwrap();
+        assert!(edits.find_draft(&file).unwrap().known.matches(&Known::read(&file)));
         assert!(edits.find_draft(&file.with_file_name("다른.docx")).is_none());
         edits.drop_draft(&file).unwrap();
         assert!(edits.find_draft(&file).is_none());
@@ -677,7 +771,7 @@ mod tests {
         let mut permissions = fs::metadata(&file).unwrap().permissions();
         permissions.set_readonly(true);
         fs::set_permissions(&file, permissions.clone()).unwrap();
-        assert_eq!(edits.replace(&file, b"x", Stamp::of(&file)).unwrap_err(), READ_ONLY);
+        assert_eq!(edits.replace(&file, b"x", &Known::read(&file)).unwrap_err(), READ_ONLY);
         assert_eq!(fs::read_to_string(&file).unwrap(), "처음");
         #[allow(clippy::permissions_set_readonly_false)]
         permissions.set_readonly(false);
@@ -690,16 +784,16 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
         let (edits, file) = place("busy");
         let held = OpenOptions::new().read(true).share_mode(1).open(&file).unwrap();
-        assert_eq!(edits.replace(&file, b"x", Stamp::of(&file)).unwrap_err(), BUSY);
+        assert_eq!(edits.replace(&file, b"x", &Known::read(&file)).unwrap_err(), BUSY);
         drop(held);
-        edits.replace(&file, b"x", Stamp::of(&file)).unwrap();
+        edits.replace(&file, b"x", &Known::read(&file)).unwrap();
     }
 
     #[test]
     fn clearing_removes_backups_and_drafts() {
         let (edits, file) = place("clear");
         edits.keep(&file).unwrap();
-        edits.save_draft(&file, b"draft", Stamp::of(&file)).unwrap();
+        edits.save_draft(&file, b"draft", Known::read(&file)).unwrap();
         edits.clear().unwrap();
         assert!(edits.list(&file).is_empty());
         assert!(edits.find_draft(&file).is_none());
