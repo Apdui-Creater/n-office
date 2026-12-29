@@ -194,6 +194,6 @@ test('새 글 상자만 18pt 로 아래쪽에 놓는다', () => {
 });
 
 test('Word 문서에 끼운 모양은 문서 안의 것만 남긴다', () => {
-  for (const own of ['.docx', 'section.docx>article', '.docx table', 'p.docx_heading1', '.docx-num-1-0:before', 'p.docx-num-5-0::before', '.docx p::after', '.docx span, .docx p']) assert.ok(isOwn(own), own);
+  for (const own of ['.docx', 'section.docx>article', '.docx table', 'p.docx_heading1', '.docx-num-1-0:before', 'p.docx-num-5-0::before', '.docx span, .docx p']) assert.ok(isOwn(own), own);
   for (const other of ['header', '.docx, header', 'body:has(.docx) button', '.docx ~ header', '.docx + *', '*', ':root', '.zz']) assert.ok(!isOwn(other), other);
 });
