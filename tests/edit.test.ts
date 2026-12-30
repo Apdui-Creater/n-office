@@ -8,7 +8,8 @@ import { copyText } from '../src/copy.ts';
 import { nextParagraph } from '../src/edit/enter.ts';
 import { withHangul } from '../src/edit/fonts.ts';
 import { isKorean } from '../src/edit/korean.ts';
-import { decode, emptyHeaders, errorsIn, lockedCells, partName, tally, tallySheets, tallySlides } from '../src/edit/guard.ts';
+import { decode, emptyHeaders, errorsIn, lockedCells, partName, tally, tallySheets, tallySlides, whyNotOpened } from '../src/edit/guard.ts';
+import type { DocumentError } from '../src/errors.ts';
 import { blankTable, easeText, followLayout, isBullet, promptOf, withBullets } from '../src/edit/slide-fix.ts';
 import { keepSections } from '../src/edit/slide-store.ts';
 import { pageOf, spotOf } from '../src/edit/spot.ts';
@@ -246,12 +247,17 @@ test('압축이 깨진 부품이 꼭 필요한 것인지 이름이 아니라 관
   for (const [from, to] of [['word/document.xml', 'word/글.bin'], ['word/_rels/document.xml.rels', 'word/_rels/글.bin.rels']]) source.file(to, await source.file(from)!.async('uint8array')).remove(from);
   await swap('_rels/.rels', 'word/document.xml', 'word/글.bin');
   await swap('[Content_Types].xml', 'word/document.xml', 'word/글.bin');
+  // 각주와 메모, 그리고 각주에 딸린 관계도 하나씩 깨뜨려 본다.
+  const link = (id: string, kind: string, target: string) => `<Relationship Id="${id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${kind}" Target="${target}"/>`;
+  await swap('word/_rels/글.bin.rels', '</Relationships>', `${link('zz1', 'footnotes', 'footnotes.xml')}${link('zz2', 'comments', '/word/comments.xml')}${link('zz3', 'image', 'media/a.xml')}</Relationships>`);
+  source.file('word/_rels/footnotes.xml.rels', `<Relationships>${link('rId1', 'image', 'media/a.xml')}</Relationships>`);
+  for (const name of ['word/footnotes.xml', 'word/comments.xml', 'word/media/a.xml']) source.file(name, `<a>${'사아자'.repeat(50)}</a>`);
   source.file('word/document.xml', `<a>${'가나다'.repeat(50)}</a>`).file('customXml/item9.xml', `<a>${'라마바'.repeat(50)}</a>`);
   const whole = await source.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
   await checkDocx(whole);
 
   const needed = await neededParts(await JSZip.loadAsync(whole));
-  for (const name of ['[Content_Types].xml', '_rels/.rels', 'word/글.bin', 'word/_rels/글.bin.rels', 'word/styles.xml', 'word/numbering.xml', 'word/header1.xml', 'word/settings.xml']) assert.ok(needed.has(name), name);
+  for (const name of ['[Content_Types].xml', '_rels/.rels', 'word/글.bin', 'word/_rels/글.bin.rels', 'word/styles.xml', 'word/numbering.xml', 'word/header1.xml', 'word/settings.xml', 'word/footnotes.xml', 'word/_rels/footnotes.xml.rels', 'word/comments.xml']) assert.ok(needed.has(name), name);
   for (const name of Object.keys(source.files).filter((each) => !source.files[each].dir)) {
     const data = whole.slice();
     // 압축된 내용의 앞을 못 쓰게 만든다. 이름 뒤에 덧붙인 것이 있으면 그만큼 건너뛴다.
@@ -263,6 +269,16 @@ test('압축이 깨진 부품이 꼭 필요한 것인지 이름이 아니라 관
     if (needed.has(name)) await assert.rejects(checkDocx(data), /손상되어 열 수 없습니다/, name);
     else await checkDocx(data);
   }
+});
+
+test('편집 화면으로 열지 못한 까닭이 깨진 그림이면 그렇게 알린다', async () => {
+  const name = 'word/media/a.png';
+  const data = await new JSZip().file(name, 'PNG'.repeat(100)).generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+  const error = new Error('부품의 오류');
+  assert.equal(await whyNotOpened(data, error), error);
+  const from = Buffer.from(data).indexOf(name) + name.length;
+  data.fill(0xff, from, from + 8);
+  assert.equal(((await whyNotOpened(data, error)) as DocumentError).title, '일부가 손상된 문서입니다');
 });
 
 test('UTF-16 으로 적은 XML 도 읽는다', () => {

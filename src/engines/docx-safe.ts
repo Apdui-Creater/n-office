@@ -149,7 +149,7 @@ export async function neededParts(zip: JSZip): Promise<Set<string>> {
 const posix = (path: string): string => path.split('/').reduce<string[]>((made, each) => (each === '..' ? made.slice(0, -1) : each === '.' ? made : [...made, each]), []).join('/');
 
 /**
- * 그리기 전에 문서를 살핀다. 꼭 필요한 부품이 풀리지 않으면 손상된 문서이고, 쓰이지 않는 부품만 그렇다면 보여 준다([수정]은 guard.ts 가 막는다).
+ * 그리기 전에 문서를 살핀다. 꼭 필요한 부품이 풀리지 않으면 손상된 문서이고, 쓰이지 않는 부품만 그렇다면 보여 준다(그것이 XML 이면 [수정]은 guard.ts 가 막는다).
  * 압축된 채로는 작아도 풀면 지나치게 큰 문서는 화면이 멈추므로 먼저 묻는다. 물을 수 없는 곳에서는 열지 않는다.
  */
 export async function checkDocx(data: ArrayBuffer | Uint8Array, askLarge?: OpenOptions['askLarge']): Promise<void> {

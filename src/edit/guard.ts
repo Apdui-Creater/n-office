@@ -51,7 +51,20 @@ export async function checkEditable(data: ArrayBuffer | Uint8Array): Promise<Set
     return await missing(zip);
   } catch (error) {
     console.error(error);
-    throw new DocumentError('일부가 손상된 문서입니다', '고쳐도 온전하게 저장할 수 없어 보기만 할 수 있습니다. 원본을 다시 받아 고쳐 주세요.');
+    throw spoiled();
+  }
+}
+
+const spoiled = () => new DocumentError('일부가 손상된 문서입니다', '고쳐도 온전하게 저장할 수 없어 보기만 할 수 있습니다. 원본을 다시 받아 고쳐 주세요.');
+
+/** 편집 부품이 문서를 열지 못한 까닭. 그림처럼 XML 이 아닌 것이 깨졌으면 `checkEditable` 을 지나 여기서 드러난다. */
+export async function whyNotOpened(data: ArrayBuffer | Uint8Array, error: unknown): Promise<unknown> {
+  try {
+    for (const entry of Object.values((await JSZip.loadAsync(data)).files)) if (!entry.dir) await entry.async('uint8array');
+    return error;
+  } catch {
+    console.error(error);
+    return spoiled();
   }
 }
 

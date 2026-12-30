@@ -5,7 +5,7 @@ import { drawIcons } from '../icons.ts';
 import { backups, beginEdit, dropDraft, keepDraft, markEdited, readDraft, restoreBackup, saveDocument, saveDocumentAs } from '../platform.ts';
 import { when } from '../when.ts';
 import type { Editor, EditState, Spot } from './editor.ts';
-import { checkEditable } from './guard.ts';
+import { checkEditable, whyNotOpened } from './guard.ts';
 
 /** 손을 멈추고 이만큼 지나면 초안을 적는다. 쉬지 않고 쓰면 DRAFT_MOST 마다 적는다. */
 const DRAFT_REST = 5_000;
@@ -98,7 +98,9 @@ export class Desk {
     this.host.replaceChildren(this.top(), bar, paper);
     drawIcons(this.host);
     this.say('문서를 여는 중입니다…');
-    const editor = (this.editor = await EDITORS[format](paper, content, name));
+    const editor = (this.editor = await EDITORS[format](paper, content, name).catch(async (error) => {
+      throw await whyNotOpened(content, error);
+    }));
     this.refresh = editor.tools(bar);
     editor.onChange = (state) => this.follow(state);
     let lost = '';

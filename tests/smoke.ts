@@ -712,7 +712,7 @@ async function editWord(home: Target): Promise<void> {
   await until('덮어쓴 뒤', async () => (await said(target)).includes('저장했습니다') || undefined);
   await press(target, '이전 파일');
   await until('이전 파일 목록', async () => (await evaluate<boolean>(target, `!!document.querySelector('.edit-history button')`)) || undefined);
-  check((await evaluate<number>(target, `document.querySelectorAll('.edit-history button').length`)) >= 2, '덮어쓰기 전의 파일도 [이전 파일]에 남음');
+  check((await evaluate<number>(target, `document.querySelectorAll('.edit-history button').length`)) >= 2, '덮어쓰면 [이전 파일]이 늘어남');
   await evaluate(target, `document.querySelector('.edit-history').lastElementChild.click()`);
   await until('되돌림', async () => readFileSync(file).equals(original) || undefined);
   check(true, '고치기 전의 파일로 되돌림');
