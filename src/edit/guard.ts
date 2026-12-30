@@ -176,11 +176,22 @@ export function decode(bytes: Uint8Array): string {
   return new TextDecoder(wide).decode(bytes);
 }
 
+/** 꾸러미 안의 이름을 견줄 수 있게 고른다. 대소문자를 가리지 않고, `%20` 처럼 적은 것은 한 번만 푼다. 풀 수 없는 `%` 는 글자 그대로 둔다. */
+export const partName = (name: string): string =>
+  name
+    .replace(/(?:%[0-9a-f]{2})+/gi, (coded) => {
+      try {
+        return decodeURIComponent(coded);
+      } catch {
+        return coded;
+      }
+    })
+    .toLowerCase();
+
 /** XML 을 모두 읽어 관계가 가리키지만 들어 있지 않은 것을 찾는다. 읽을 수 없는 XML 이 있으면 던진다. */
 async function missing(zip: JSZip): Promise<Set<string>> {
   const found = new Set<string>();
-  // 꾸러미 안의 이름은 대소문자를 가리지 않는다.
-  const names = new Set(Object.keys(zip.files).map((name) => name.toLowerCase()));
+  const names = new Set(Object.keys(zip.files).map(partName));
   for (const [name, entry] of Object.entries(zip.files)) {
     if (entry.dir || !/\.(xml|rels)$/i.test(name)) continue;
     const parsed = parse(decode(await entry.async('uint8array')));
@@ -190,8 +201,8 @@ async function missing(zip: JSZip): Promise<Set<string>> {
       if (relation.getAttribute('TargetMode') === 'External') continue;
       const target = relation.getAttribute('Target')!.split('#')[0];
       if (!target || target === 'NULL') continue;
-      const path = decodeURIComponent(new URL(target, `http://part/${base}`).pathname.slice(1)).toLowerCase();
-      if (!names.has(path) && !names.has(decodeURI(path))) found.add(path);
+      const path = partName(new URL(target, `http://part/${base}`).pathname.slice(1));
+      if (!names.has(path)) found.add(path);
     }
   }
   return found;

@@ -52,6 +52,14 @@ interface Stream {
   pause(): Stream;
 }
 
+/** 빈칸이나 `<`. XML 은 이것으로 시작한다. */
+const OPENS = [9, 10, 13, 32, 60];
+
+/** 첫 두 바이트가 UTF-8 이나 UTF-16 으로 적은 XML 의 것인가. JPEG(FF D8)나 글꼴(00 01)과 가리려면 둘을 보아야 한다. */
+export function isXml([one, two]: ArrayLike<number> & Iterable<number>): boolean {
+  return OPENS.includes(one) || (one === 0xef && two === 0xbb) || (one === 0xff && two === 0xfe) || (one === 0xfe && two === 0xff) || (one === 0 && OPENS.includes(two));
+}
+
 /** 다 풀면 지나치게 큰 글 */
 const HUGE = 1e8;
 /** 표시(`<w:p>` 등)가 이보다 많으면 여는 데 1분 넘게 걸릴 수 있다. 553페이지 문서가 20만 개다. */
@@ -66,7 +74,7 @@ export async function isHuge(data: ArrayBuffer | Uint8Array): Promise<boolean> {
   let tags = 0;
   for (const part of (await JSZip.loadAsync(data)).filter((_, file) => !file.dir)) {
     await new Promise<void>((done) => {
-      let first = true;
+      const head: number[] = [];
       let over = false;
       const stream = (part as unknown as Streamed).internalStream('uint8array');
       const stop = () => {
@@ -77,9 +85,10 @@ export async function isHuge(data: ArrayBuffer | Uint8Array): Promise<boolean> {
       stream
         .on('data', (bytes) => {
           if (over || !bytes.length) return;
-          // 빈칸, `<`, UTF-8 표시로 시작하지 않으면 XML 이 아니다.
-          if (first && ![9, 10, 13, 32, 60, 0xef].includes(bytes[0])) return stop();
-          first = false;
+          if (head.length < 2) {
+            head.push(...bytes.subarray(0, 2 - head.length));
+            if (head.length === 2 && !isXml(head)) return stop();
+          }
           size += bytes.length;
           for (const byte of bytes) if (byte === 60) tags++;
           if (size >= HUGE || tags >= TAGS) stop();

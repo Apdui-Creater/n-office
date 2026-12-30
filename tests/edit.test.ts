@@ -7,11 +7,11 @@ import { EditorState, TextSelection } from 'prosemirror-state';
 import { nextParagraph } from '../src/edit/enter.ts';
 import { withHangul } from '../src/edit/fonts.ts';
 import { isKorean } from '../src/edit/korean.ts';
-import { decode, emptyHeaders, errorsIn, lockedCells, tally, tallySheets, tallySlides } from '../src/edit/guard.ts';
+import { decode, emptyHeaders, errorsIn, lockedCells, partName, tally, tallySheets, tallySlides } from '../src/edit/guard.ts';
 import { blankTable, easeText, followLayout, isBullet, promptOf, withBullets } from '../src/edit/slide-fix.ts';
 import { keepSections } from '../src/edit/slide-store.ts';
 import { pageOf, spotOf } from '../src/edit/spot.ts';
-import { isHuge, isOwn } from '../src/engines/docx-safe.ts';
+import { isHuge, isOwn, isXml } from '../src/engines/docx-safe.ts';
 
 // 편집 부품이 쓰는 표시와 같은 이름
 const schema = new Schema({
@@ -240,4 +240,30 @@ test('UTF-16 으로 적은 XML 도 읽는다', () => {
   const little = Buffer.from(xml, 'utf16le');
   const big = Buffer.from(little).swap16();
   for (const bytes of [Buffer.from(xml), little, big, Buffer.concat([Buffer.from([0xff, 0xfe]), little]), Buffer.concat([Buffer.from([0xfe, 0xff]), big]), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(xml)])]) assert.equal(decode(bytes), xml);
+});
+
+test('UTF-16 으로 적은 큰 글도 알아보고, 그림과 글꼴은 글로 보지 않는다', async () => {
+  const wide = (text: string, big = false) => {
+    const bytes = Buffer.from(text, 'utf16le');
+    return big ? bytes.swap16() : bytes;
+  };
+  const pack = (data: Buffer) => new JSZip().file('word/document.xml', '<a/>').file('customXml/item1.xml', data).generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+  const many = '<a/>'.repeat(3e6);
+  const long = `<a>${' '.repeat(5e7)}</a>`;
+  for (const mark of ['', '\ufeff']) {
+    for (const big of [false, true]) {
+      for (const text of [many, long]) assert.equal(await isHuge(await pack(wide(mark + text, big))), true, `${mark.length} ${big} ${text.length}`);
+      assert.equal(await isHuge(await pack(wide(`${mark}<a>가나</a>`, big))), false);
+    }
+  }
+  for (const head of [[60], [0xef, 0xbb], [0xff, 0xfe], [0xfe, 0xff], [0, 60], [60, 0], [32, 0]]) assert.ok(isXml(head), String(head));
+  for (const head of [[0xff, 0xd8], [0x89, 0x50], [0, 1], [1, 0], [0x47, 0x49]]) assert.ok(!isXml(head), String(head));
+});
+
+test('꾸러미의 이름은 적은 방법이 달라도 같은 것으로 본다', () => {
+  const same = (...names: string[]) => assert.equal(new Set(names.map(partName)).size, 1, names.join());
+  same('word/media/100%25.png', 'word/media/100%.png', 'WORD/media/100%.PNG');
+  same('word/media/그림 1.png', 'word/media/%EA%B7%B8%EB%A6%BC%201.png');
+  same('word/media/%ff.png', 'word/media/%FF.png');
+  assert.notEqual(partName('a%2525.png'), partName('a%.png'));
 });
