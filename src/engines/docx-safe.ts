@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import { DocumentError } from '../errors.ts';
+import { DocumentError, damaged } from '../errors.ts';
 import type { OpenOptions } from './types.ts';
 
 /** docx-preview 가 만드는 선택자. 문서의 글자에서 시작해, 그 안쪽만 가리킨다. */
@@ -65,14 +65,22 @@ const HUGE = 1e8;
 /** 표시(`<w:p>` 등)가 이보다 많으면 여는 데 1분 넘게 걸릴 수 있다. 553페이지 문서가 20만 개다. */
 const TAGS = 3e6;
 
+interface Measured {
+  /** 지나치게 큰가. 그렇다면 세다가 멈춘 것이라 `broken` 은 다 모은 것이 아니다. */
+  huge: boolean;
+  /** 압축을 풀지 못한 부품 */
+  broken: string[];
+}
+
 /**
- * 지나치게 큰 문서인가. 꾸러미에 적힌 크기는 없거나 거짓일 수 있어, 조금씩 풀며 직접 세고 한도를 넘으면 바로 멈춘다.
+ * 지나치게 큰 문서인지, 풀리지 않는 부품이 있는지 잰다. 꾸러미에 적힌 크기는 없거나 거짓일 수 있어, 조금씩 풀며 직접 세고 한도를 넘으면 바로 멈춘다.
  * 머리말과 각주처럼 본문 밖에 적은 것도 함께 그린다. 이름과 확장자는 문서가 정할 수 있어, 그림이 아니라 글로 시작하는 것을 모두 센다.
  */
-export async function isHuge(data: ArrayBuffer | Uint8Array): Promise<boolean> {
+export async function measure(zip: JSZip): Promise<Measured> {
+  const broken: string[] = [];
   let size = 0;
   let tags = 0;
-  for (const part of (await JSZip.loadAsync(data)).filter((_, file) => !file.dir)) {
+  for (const part of zip.filter((_, file) => !file.dir)) {
     await new Promise<void>((done) => {
       const head: number[] = [];
       let over = false;
@@ -93,18 +101,65 @@ export async function isHuge(data: ArrayBuffer | Uint8Array): Promise<boolean> {
           for (const byte of bytes) if (byte === 60) tags++;
           if (size >= HUGE || tags >= TAGS) stop();
         })
-        // 쓰이지 않는 부품만 깨졌을 수 있다. 꼭 필요한 것이면 뒤에 그리면서 알린다.
-        .on('error', () => done())
+        // 여기서 끝내지 않고 나머지도 센다. 문서를 열 수 있는지는 어떤 부품인지에 달렸다.
+        .on('error', () => {
+          broken.push(part.name);
+          done();
+        })
         .on('end', () => done())
         .resume();
     });
-    if (size >= HUGE || tags >= TAGS) return true;
+    if (size >= HUGE || tags >= TAGS) return { huge: true, broken };
   }
-  return false;
+  return { huge: false, broken };
 }
 
-/** 압축된 채로는 작아도 풀면 지나치게 큰 문서는 화면이 멈추므로 먼저 묻는다. 물을 수 없는 곳에서는 열지 않는다. */
-export async function checkSize(data: ArrayBuffer, askLarge: OpenOptions['askLarge']): Promise<void> {
-  if (!(await isHuge(data)) || (await askLarge?.())) return;
-  throw new DocumentError('본문이 지나치게 큰 문서입니다', '여는 동안 화면이 멈출 수 있어 열지 않았습니다.');
+/** 문서를 그리려면 읽어야 하는 것의 관계 종류(주소의 마지막 마디). docx-preview 가 읽는 것과 같다. 그림은 없어도 글은 볼 수 있어 뺀다. */
+const READ = new Set([
+  ...['officeDocument', 'styles', 'numbering', 'theme', 'fontTable', 'settings', 'header', 'footer'],
+  ...['footnotes', 'endnotes', 'comments', 'commentsExtended', 'core-properties', 'extended-properties', 'custom-properties'],
+]);
+
+/**
+ * 문서를 그리려면 꼭 읽어야 하는 부품들. 부품의 이름은 문서가 마음대로 정하므로 이름으로 가리지 않고, 첫 관계에서 시작해 관계를 따라간다.
+ * 관계를 적은 것이 깨졌으면 그것까지만 돌려준다.
+ */
+export async function neededParts(zip: JSZip): Promise<Set<string>> {
+  const needed = new Set(['[Content_Types].xml']);
+  const follow = async (part: string): Promise<void> => {
+    const cut = part.lastIndexOf('/') + 1;
+    const rels = `${part.slice(0, cut)}_rels/${part.slice(cut)}.rels`;
+    needed.add(rels);
+    const xml = await zip.file(rels)?.async('string').catch(() => '');
+    for (const [tag] of (xml ?? '').matchAll(/<(?:\w+:)?Relationship\s[^>]*>/g)) {
+      const valueOf = (name: string) => new RegExp(`\\s${name}\\s*=\\s*(["'])(.*?)\\1`).exec(tag)?.[2] ?? '';
+      if (valueOf('TargetMode') === 'External' || !READ.has(valueOf('Type').split('/').pop()!)) continue;
+      const target = valueOf('Target');
+      const path = target.startsWith('/') ? target.slice(1) : posix(part.slice(0, cut) + target);
+      if (needed.has(path)) continue;
+      needed.add(path);
+      await follow(path);
+    }
+  };
+  await follow('');
+  return needed;
+}
+
+/** `word/../a.xml` 을 `a.xml` 로 */
+const posix = (path: string): string => path.split('/').reduce<string[]>((made, each) => (each === '..' ? made.slice(0, -1) : each === '.' ? made : [...made, each]), []).join('/');
+
+/**
+ * 그리기 전에 문서를 살핀다. 꼭 필요한 부품이 풀리지 않으면 손상된 문서이고, 쓰이지 않는 부품만 그렇다면 보여 준다([수정]은 guard.ts 가 막는다).
+ * 압축된 채로는 작아도 풀면 지나치게 큰 문서는 화면이 멈추므로 먼저 묻는다. 물을 수 없는 곳에서는 열지 않는다.
+ */
+export async function checkDocx(data: ArrayBuffer | Uint8Array, askLarge?: OpenOptions['askLarge']): Promise<void> {
+  const zip = await JSZip.loadAsync(data);
+  const { huge, broken } = await measure(zip);
+  // 지나치게 큰 것은 관계를 읽는 것부터 멈출 수 있어 먼저 묻는다.
+  if (huge && !(await askLarge?.())) throw new DocumentError('본문이 지나치게 큰 문서입니다', '여는 동안 화면이 멈출 수 있어 열지 않았습니다.');
+  if (!broken.length) return;
+  const needed = await neededParts(zip);
+  const lost = broken.filter((name) => needed.has(name));
+  console.warn('압축을 풀지 못한 부품', broken, '그 가운데 꼭 필요한 것', lost);
+  if (lost.length) throw damaged();
 }

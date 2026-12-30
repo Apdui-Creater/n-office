@@ -82,6 +82,7 @@ npx tauri dev           # 실행
 npx tauri build         # 설치 파일
 ```
 
+무엇을 어느 시험이 확인하는지는 [tests/EVIDENCE.md](tests/EVIDENCE.md)에 있습니다.
 `tests/fixtures/` 에는 직접 만든 문서만 둡니다. 회사 자료나 받은 문서는 올리지 않습니다.
 화면만 볼 때는 `N_OFFICE_CORPUS=<문서 폴더> npm run dev` 뒤 `http://localhost:5173/?file=/@fs/<문서 경로>` 를 엽니다.
 

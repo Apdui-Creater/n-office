@@ -1,6 +1,6 @@
 import { renderAsync } from 'docx-preview';
 import type { Heading } from '../outline.ts';
-import { checkSize, disarmLinks, keepOwnStyles } from './docx-safe.ts';
+import { checkDocx, disarmLinks, keepOwnStyles } from './docx-safe.ts';
 import { DomText, createStage, stagedText } from './dom-text.ts';
 import type { Engine, OpenOptions, PageSize } from './types.ts';
 
@@ -180,7 +180,7 @@ function outlineOf(pages: readonly Page[], styles: readonly Style[]): Heading[] 
 }
 
 export async function openDocx(data: ArrayBuffer, { changes = false, askLarge }: Pick<OpenOptions, 'changes' | 'askLarge'> = {}): Promise<Engine> {
-  await checkSize(data, askLarge);
+  await checkDocx(data, askLarge);
   // 크기를 재려면 화면에 붙어 있어야 하므로 보이지 않는 자리에 전체를 한 번 그린다.
   const styles = document.createElement('div');
   document.body.append(styles);

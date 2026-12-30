@@ -12,7 +12,8 @@ import { decode, emptyHeaders, errorsIn, lockedCells, partName, tally, tallyShee
 import { blankTable, easeText, followLayout, isBullet, promptOf, withBullets } from '../src/edit/slide-fix.ts';
 import { keepSections } from '../src/edit/slide-store.ts';
 import { pageOf, spotOf } from '../src/edit/spot.ts';
-import { isHuge, isOwn, isXml } from '../src/engines/docx-safe.ts';
+import { addMoves, movesOf, pivotsOf } from './kept.ts';
+import { checkDocx, isOwn, isXml, measure, neededParts } from '../src/engines/docx-safe.ts';
 
 // 편집 부품이 쓰는 표시와 같은 이름
 const schema = new Schema({
@@ -201,6 +202,8 @@ test('Word 문서에 끼운 모양은 문서 안의 것만 남긴다', () => {
   for (const other of ['header', '.docx, header', 'body:has(.docx) button', '.docx ~ header', '.docx + *', '*', ':root', '.zz']) assert.ok(!isOwn(other), other);
 });
 
+const isHuge = async (data: Uint8Array) => (await measure(await JSZip.loadAsync(data))).huge;
+
 test('풀면 지나치게 큰 Word 문서를 어디에 숨겨도, 크기를 속여도 알아본다', async () => {
   const pack = async (name: string, text: string) => {
     const zip = await JSZip.loadAsync(readFileSync('tests/fixtures/elements.docx'));
@@ -234,6 +237,32 @@ test('풀면 지나치게 큰 Word 문서를 어디에 숨겨도, 크기를 속�
   assert.equal(await isHuge(await broken(many)), true);
   // 그림은 아무리 커도 세지 않는다.
   assert.equal(await isHuge(await pack('word/media/big.png', `\x89PNG${'<'.repeat(4e6)}`)), false);
+});
+
+test('압축이 깨진 부품이 꼭 필요한 것인지 이름이 아니라 관계로 가린다', async () => {
+  const source = await JSZip.loadAsync(readFileSync('tests/fixtures/elements.docx'));
+  // 본문의 이름을 흔치 않은 것으로 바꾸고, 필요한 것처럼 보이는 이름을 안 쓰는 부품에 붙인다.
+  const swap = async (name: string, from: string, to: string) => source.file(name, (await source.file(name)!.async('string')).replaceAll(from, to));
+  for (const [from, to] of [['word/document.xml', 'word/글.bin'], ['word/_rels/document.xml.rels', 'word/_rels/글.bin.rels']]) source.file(to, await source.file(from)!.async('uint8array')).remove(from);
+  await swap('_rels/.rels', 'word/document.xml', 'word/글.bin');
+  await swap('[Content_Types].xml', 'word/document.xml', 'word/글.bin');
+  source.file('word/document.xml', `<a>${'가나다'.repeat(50)}</a>`).file('customXml/item9.xml', `<a>${'라마바'.repeat(50)}</a>`);
+  const whole = await source.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+  await checkDocx(whole);
+
+  const needed = await neededParts(await JSZip.loadAsync(whole));
+  for (const name of ['[Content_Types].xml', '_rels/.rels', 'word/글.bin', 'word/_rels/글.bin.rels', 'word/styles.xml', 'word/numbering.xml', 'word/header1.xml', 'word/settings.xml']) assert.ok(needed.has(name), name);
+  for (const name of Object.keys(source.files).filter((each) => !source.files[each].dir)) {
+    const data = whole.slice();
+    // 압축된 내용의 앞을 못 쓰게 만든다. 이름 뒤에 덧붙인 것이 있으면 그만큼 건너뛴다.
+    const at = Buffer.from(data).indexOf(name);
+    const from = at + Buffer.byteLength(name) + new DataView(data.buffer).getUint16(at - 2, true);
+    data.fill(0xff, from, from + 8);
+    const { broken } = await measure(await JSZip.loadAsync(data));
+    assert.deepEqual(broken, [name]);
+    if (needed.has(name)) await assert.rejects(checkDocx(data), /손상되어 열 수 없습니다/, name);
+    else await checkDocx(data);
+  }
 });
 
 test('UTF-16 으로 적은 XML 도 읽는다', () => {
@@ -281,4 +310,27 @@ test('클립보드를 다른 프로그램이 쥐고 있으면 다시 복사해 �
   assert.deepEqual(put, ['글']);
   held = 3;
   await assert.rejects(copyText('글'));
+});
+
+test('피벗과 애니메이션을 견주는 시험이 작은 차이도 알아본다', async () => {
+  const change = async (zip: JSZip, name: string, from: string, to: string) => {
+    const xml = await zip.file(name)!.async('string');
+    assert.ok(xml.includes(from), from);
+    return (await JSZip.loadAsync(await zip.generateAsync({ type: 'uint8array' }))).file(name, xml.replace(from, to));
+  };
+  const book = await JSZip.loadAsync(readFileSync('tests/fixtures/pivot.xlsx'));
+  const pivots = await pivotsOf(book);
+  for (const [name, from, to] of [
+    ['xl/pivotCache/pivotCacheRecords1.xml', '<n v="20"/>', '<n v="21"/>'],
+    ['xl/pivotCache/pivotCacheDefinition1.xml', 'ref="A1:B4"', 'ref="A1:B3"'],
+    ['xl/pivotTables/pivotTable1.xml', 'subtotal="sum"', 'subtotal="count"'],
+    ['xl/workbook.xml', 'cacheId="1"', 'cacheId="2"'],
+  ]) assert.notDeepEqual(await pivotsOf(await change(book, name, from, to)), pivots, name);
+
+  const deck = await JSZip.loadAsync(readFileSync('tests/fixtures/elements.pptx'));
+  await addMoves(deck);
+  const moves = await movesOf(deck);
+  for (const [from, to] of [['p14:dur="1250"', 'p14:dur="1251"'], ['thruBlk="1"', 'thruBlk="0"'], ['advTm="3000"', 'advTm="0"'], ['dur="1500"', 'dur="500"'], ['filter="fade"', 'filter="wipe(left)"'], ['nodeType="afterEffect"', 'nodeType="withEffect"'], ['spid="2"', 'spid="3"'], ['name="Title 1"', 'name="Title 9"']]) {
+    assert.notDeepEqual(await movesOf(await change(deck, 'ppt/slides/slide1.xml', from, to)), moves, from);
+  }
 });

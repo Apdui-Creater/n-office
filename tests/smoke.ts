@@ -5,9 +5,11 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, 
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { PDFDocument, degrees } from '@cantoo/pdf-lib';
 import JSZip from 'jszip';
+import { addMoves, movesOf, pivotsOf } from './kept.ts';
 import { DRAW_SCAN, jpgsIn, lightIn, scannedPdf, SECRETS, sensitivePdf, traces, type Box } from './secrets.ts';
 
 const PORT = 9222;
@@ -691,8 +693,26 @@ async function editWord(home: Target): Promise<void> {
   await sleep(1000);
   await save(target);
   check((await bodyOf(file)).includes('더'), '파일이 풀린 뒤 저장');
+  // 고치는 사이에 다른 프로그램이 같은 파일을 저장하면 덮어쓰지 않고 묻는다.
+  const others = await JSZip.loadAsync(readFileSync(file)).then((zip) => zip.file('docProps/남.txt', '남이 고친 것').generateAsync({ type: 'nodebuffer' }));
+  writeFileSync(file, others);
+  await type(target, '겹친글자');
+  const answer = async (label: string) => {
+    await press(target, '저장');
+    const asked = await until('바뀐 파일을 묻는 창', async () => (await evaluate<string>(target, `document.querySelector('dialog.ask[open]')?.textContent ?? ''`)) || undefined);
+    check(asked.includes('그사이 파일이 바뀌었습니다') && readFileSync(file).equals(others), '다른 프로그램이 저장한 파일을 덮어쓰지 않고 물음', asked);
+    await evaluate(target, `[...document.querySelectorAll('dialog.ask[open] button')].find((each) => each.textContent === '${label}').click()`);
+  };
+  await answer('취소');
+  await sleep(1000);
+  check(readFileSync(file).equals(others), '취소하면 다른 프로그램이 저장한 것이 그대로임');
+  await answer('덮어쓰기');
+  await until('덮어쓰기', async () => !readFileSync(file).equals(others) || undefined);
+  check((await bodyOf(file)).includes('겹친글자'), '덮어쓰기를 고르면 고친 것을 저장');
+  await until('덮어쓴 뒤', async () => (await said(target)).includes('저장했습니다') || undefined);
   await press(target, '이전 파일');
   await until('이전 파일 목록', async () => (await evaluate<boolean>(target, `!!document.querySelector('.edit-history button')`)) || undefined);
+  check((await evaluate<number>(target, `document.querySelectorAll('.edit-history button').length`)) >= 2, '덮어쓰기 전의 파일도 [이전 파일]에 남음');
   await evaluate(target, `document.querySelector('.edit-history').lastElementChild.click()`);
   await until('되돌림', async () => readFileSync(file).equals(original) || undefined);
   check(true, '고치기 전의 파일로 되돌림');
@@ -829,6 +849,8 @@ async function editSheet(home: Target): Promise<void> {
   await save(turned);
   const [had, has] = [await partsOf('tests/fixtures/pivot.xlsx'), await partsOf(pivot)];
   check(had.names.every((name) => has.names.includes(name)) && />15</.test(has.sheet) && has.sheet.includes('<mergeCell ') && has.sheet.includes('SUM(B2:B4)'), '엑셀을 고쳐도 피벗과 합친 칸, 수식이 남음', has.names);
+  const [first, last] = await Promise.all(['tests/fixtures/pivot.xlsx', pivot].map(async (path) => pivotsOf(await JSZip.loadAsync(readFileSync(path)))));
+  check(first['통합 문서의 캐시'].length === 1 && isDeepStrictEqual(first, last), '피벗의 정의와 캐시, 캐시의 값, 서로 가리키는 길이 한 글자도 바뀌지 않음', [first, last]);
   await press(turned, '수정 끝내기');
   await sleep(1000);
   await closeTab('피벗.xlsx');
@@ -940,8 +962,8 @@ async function editSlide(home: Target): Promise<void> {
   const part = (name: string, id: number) => `<p14:section name="${name}" id="{0000000${id % 10}-1111-2222-3333-444444444444}"><p14:sldIdLst><p14:sldId id="${id}"/></p14:sldIdLst></p14:section>`;
   deck.file(main, (await deck.file(main)!.async('string')).replace('</p:presentation>', `<p:extLst><p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}"><p14:sectionLst xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main">${part('앞', 256)}${part('뒤', 257)}</p14:sectionLst></p:ext></p:extLst></p:presentation>`));
   // 부품이 고치지 못하는 화면 전환과 애니메이션을 넣어 둔다.
-  const moves = '<p:transition spd="med"><p:fade/></p:transition><p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"/></p:par></p:tnLst></p:timing>';
-  for (const name of Object.keys(deck.files).filter((each) => /^ppt\/slides\/slide\d+\.xml$/.test(each))) deck.file(name, (await deck.file(name)!.async('string')).replace('</p:clrMapOvr>', `</p:clrMapOvr>${moves}`));
+  await addMoves(deck);
+  const moves = await movesOf(deck);
   writeFileSync(file, await deck.generateAsync({ type: 'uint8array', compression: 'DEFLATE' }));
   const state = (target: Target, wanted: string) => until(`${target.title} ${wanted}`, async () => (await evaluate<string>(target, 'document.body.dataset.state')) === wanted || undefined);
   /** 슬라이드에서 몇째 것을 두 번 눌러 그 끝에 쓴다. 비어 있는 자리는 한 번만 눌러도 된다. */
@@ -987,7 +1009,8 @@ async function editSlide(home: Target): Promise<void> {
   const written = after.slides.find((xml) => xml.includes('고친글자')) ?? '';
   check(/ b="1"/.test(written) && written.includes('prst="star5"') && /<a:ea typeface="나눔고딕"/.test(written), '발표 자료의 글과 모양을 고치고 도형을 넣어 원본에 저장');
   check(after.slides.length === before.slides.length && after.names.length === before.names.length, '고치지 않은 슬라이드와 차트, 노트가 남음', after.names);
-  check(after.slides.every((xml) => xml.includes('<p:fade') && xml.includes('<p:timing')), '발표 자료를 고쳐도 화면 전환과 애니메이션이 남음');
+  const kept = await movesOf(await JSZip.loadAsync(readFileSync(file)));
+  check(Object.values(moves).every((lines) => lines.length > 80) && isDeepStrictEqual(kept, moves), '화면 전환의 효과와 시간, 애니메이션의 순서와 대상 도형이 그대로임', [moves, kept]);
   check(readdirSync(folder).length === 1, '발표 자료를 저장하며 쓴 임시 파일이 남지 않음', readdirSync(folder));
   // 크기를 바꾸었다가 되돌리고, 슬라이드를 하나 더 넣는다.
   const inside = `document.querySelector('.edit-paper').shadowRoot`;
