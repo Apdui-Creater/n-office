@@ -857,6 +857,49 @@ async function hostileWord(): Promise<void> {
   await closeTab(own);
 }
 
+/** 일부가 깨진 Word 문서. 그리는 데 쓰는 곳이면 알리고, 쓰지 않는 곳이면 보여 주되 저장할 수 없으니 고치기 전에 알린다. */
+async function brokenWord(): Promise<void> {
+  const folder = mkdtempSync(join(tmpdir(), 'broken-'));
+  const open = async (own: string, wanted: string, change: (zip: JSZip) => void, broken?: string) => {
+    const zip = await JSZip.loadAsync(readFileSync('tests/fixtures/elements.docx'));
+    change(zip);
+    const data = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+    // 압축된 내용의 앞을 못 쓰게 만든다.
+    if (broken) data.fill(0xff, data.indexOf(broken) + broken.length, data.indexOf(broken) + broken.length + 8);
+    writeFileSync(join(folder, own), data);
+    run([join(folder, own)]);
+    const target = await windowOf(own);
+    await until(`${own} ${wanted}`, async () => (await evaluate<string>(target, 'document.body.dataset.state')) === wanted || undefined);
+    return target;
+  };
+  const unused = 'customXml/item9.xml';
+
+  const body = await open('본문이 깨진 문서.docx', 'failed', () => {}, 'word/document.xml');
+  check((await evaluate<string>(body, 'document.body.innerText')).includes('손상'), '본문이 깨진 Word 문서는 깨졌다고 알림');
+  await closeTab('본문이 깨진 문서.docx');
+
+  const part = await open('안 쓰는 곳이 깨진 문서.docx', 'complete', (zip) => void zip.file(unused, `<a>${'가나다'.repeat(50)}</a>`), unused);
+  await evaluate(part, `document.getElementById('edit-open').click()`);
+  const why = await until('고칠 수 없는 까닭', async () => (await evaluate<string>(part, `document.querySelector('dialog.ask[open]')?.textContent ?? ''`)) || undefined);
+  check(why.includes('일부가 손상된 문서'), '쓰지 않는 곳이 깨진 Word 문서는 보여 주고, 고치기 전에 알림', why);
+  await press(part, '확인');
+  await closeTab('안 쓰는 곳이 깨진 문서.docx');
+
+  const rels = 'word/_rels/document.xml.rels';
+  const link = await JSZip.loadAsync(readFileSync('tests/fixtures/elements.docx')).then((zip) => zip.file(rels)!.async('string'));
+  const own = '그림이 없는 문서.docx';
+  const gone = await open(own, 'complete', (zip) => void zip.file(rels, link.replace('</Relationships>', '<Relationship Id="zz9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/gone.png"/></Relationships>')));
+  await evaluate(gone, `document.getElementById('edit-open').click()`);
+  await until(`${own} 고치기`, async () => (await evaluate<string>(gone, 'document.body.dataset.state')) === 'editing' || undefined);
+  await command(gone, 'Input.insertText', { text: '고친글자' });
+  await until('저장 단추', async () => (await evaluate<boolean>(gone, `!document.querySelector('.edit-top [title^="원본"]').disabled`)) || undefined);
+  await press(gone, '저장');
+  await until('저장', async () => (await evaluate<string>(gone, `document.querySelector('.edit-status').textContent`)).includes('저장했습니다') || undefined);
+  const saved = await JSZip.loadAsync(readFileSync(join(folder, own)));
+  check((await saved.file('word/document.xml')!.async('string')).includes('고친글자'), '처음부터 그림이 빠져 있던 Word 문서도 고쳐 저장');
+  await closeTab(own);
+}
+
 /** 발표 자료를 고쳐 원본에 저장하고, 새 발표 자료를 만드는지 본다. */
 async function editSlide(home: Target): Promise<void> {
   const folder = mkdtempSync(join(tmpdir(), 'slide-'));
@@ -1843,6 +1886,7 @@ try {
   await editSheet(empty);
   await editSlide(empty);
   await hostileWord();
+  await brokenWord();
   await bundle(empty, bundled);
   await versus(empty, bundled);
   // 덮어 설치와 제거 시험에 쓸 노트를 남긴다.

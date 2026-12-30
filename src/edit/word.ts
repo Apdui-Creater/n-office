@@ -163,10 +163,10 @@ export class WordEditor implements Editor {
     return new Uint8Array(await (await this.binding.save()).arrayBuffer());
   }
 
-  async checked(): Promise<Uint8Array> {
+  async checked(missing: Set<string>): Promise<Uint8Array> {
     const data = await this.bytes();
     const shown = tally(this.binding.element.documentModel);
-    await checkPackage(data, 'word/document.xml');
+    await checkPackage(data, 'word/document.xml', missing);
     const saved = tally((await loadDocument(data)).model);
     if (saved.text !== shown.text) throw new Error(`글이 달라짐: ${shown.text.length} → ${saved.text.length}`);
     if (saved.tables !== shown.tables || saved.drawings !== shown.drawings) {

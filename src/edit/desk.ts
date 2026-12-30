@@ -43,6 +43,8 @@ export class Desk {
   /** 고친 횟수. 저장하는 동안 더 고쳤는지 안다. */
   private edits = 0;
   /** 초안에서 되살려, 부품은 모르지만 아직 저장하지 않은 것 */
+  /** 원본의 관계가 가리키지만 처음부터 없던 것 */
+  private missing = new Set<string>();
   private restored = false;
   private readOnly = false;
   /** 원본에 처음 저장했을 때 한 번만, 고치기 전 파일이 어디 있는지 알린다. */
@@ -73,7 +75,7 @@ export class Desk {
 
   /** 보던 자리에서 고치기 시작한다. 고칠 수 없는 문서면 까닭을 던진다. */
   async show(data: ArrayBuffer, name: string, format: string, spot: Spot): Promise<void> {
-    await checkEditable(data);
+    this.missing = await checkEditable(data);
     const { draft, read_only } = await beginEdit();
     let content: ArrayBuffer = data;
     this.restored = false;
@@ -95,7 +97,7 @@ export class Desk {
     const bar = element('div', { className: 'edit-bar', role: 'toolbar', ariaLabel: '글자와 문단 모양' });
     this.host.replaceChildren(this.top(), bar, paper);
     drawIcons(this.host);
-    this.say(read_only ? '이 파일에는 저장할 수 없습니다. [다른 이름으로]를 쓰세요' : '문서를 여는 중입니다…');
+    this.say('문서를 여는 중입니다…');
     const editor = (this.editor = await EDITORS[format](paper, content, name));
     this.refresh = editor.tools(bar);
     editor.onChange = (state) => this.follow(state);
@@ -111,8 +113,10 @@ export class Desk {
         console.error(error);
         lost = '보던 자리를 찾지 못해 처음부터 보여 줍니다';
       });
-    if (!read_only) this.say(this.restored ? '되살린 내용입니다. 아직 저장하지 않았습니다' : lost);
+    // 되살린 내용은 처음부터 저장하지 않은 것이라 follow 가 다른 말을 적는다. 그 뒤에 알린다.
+    const about = [read_only && '이 파일에는 저장할 수 없습니다. [다른 이름으로]를 쓰세요', !read_only && this.restored && '되살린 내용입니다. 아직 저장하지 않았습니다', lost];
     this.follow(editor.state);
+    this.say(about.filter(Boolean).join('. '));
     addEventListener('keydown', this.key, { capture: true });
     editor.focus();
   }
@@ -221,7 +225,7 @@ export class Desk {
     const edits = this.edits;
     let data: Uint8Array;
     try {
-      data = await editor.checked();
+      data = await editor.checked(this.missing);
     } catch (error) {
       console.error(error);
       this.say('저장하지 못했습니다');

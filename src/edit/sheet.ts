@@ -155,9 +155,9 @@ export class SheetEditor implements Editor {
     return this.context.grid()?.isEditing() ? undefined : this.binding.saveBytes('xlsx');
   }
 
-  async checked(): Promise<Uint8Array> {
+  async checked(missing: Set<string>): Promise<Uint8Array> {
     const data = await this.binding.saveBytes('xlsx');
-    await checkPackage(data, 'xl/workbook.xml');
+    await checkPackage(data, 'xl/workbook.xml', missing);
     const book = this.binding.element.workbook!;
     const blank = emptyHeaders(book);
     const shown = tallySheets(book, blank);

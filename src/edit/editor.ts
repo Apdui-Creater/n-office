@@ -35,8 +35,8 @@ export interface Editor {
   tools(host: HTMLElement): () => void;
   /** 초안으로 적을 내용. 확인은 하지 않는다. 지금 적으면 쓰던 것을 방해할 때는 없다. */
   bytes(): Promise<Uint8Array | undefined>;
-  /** 저장할 내용. 다시 열어 화면의 문서와 견주어, 빠진 것이 있으면 던진다. */
-  checked(): Promise<Uint8Array>;
+  /** 저장할 내용. 다시 열어 화면의 문서와 견주어, 빠진 것이 있으면 던진다. `missing` 은 원본에 처음부터 없던 것이다. */
+  checked(missing: Set<string>): Promise<Uint8Array>;
   /** 저장하기 전에 알릴 것. 알리고도 저장한 것은 다시 알리지 않는다. */
   concern(): string | undefined;
   /** 쓰던 글을 문서에 넣는다. 넣지 못했으면 그 까닭을 돌려준다. */

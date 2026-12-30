@@ -255,12 +255,12 @@ export class SlideEditor implements Editor {
     return this.writing ? undefined : tidyDeck((await this.viewer.getSaveSnapshot()).content, this.pairs);
   }
 
-  async checked(): Promise<Uint8Array> {
+  async checked(missing: Set<string>): Promise<Uint8Array> {
     const shown = tallySlides(this.viewer.getSlides());
     const { revision, content: made, keepOriginal } = await this.viewer.getSaveSnapshot();
     if (keepOriginal) throw new Error('원본에 있던 기능이 빠짐');
     const content = await tidyDeck(made, this.pairs);
-    await checkPackage(content, 'ppt/presentation.xml');
+    await checkPackage(content, 'ppt/presentation.xml', missing);
     const again = await loadPresentation(content.slice().buffer);
     const saved = tallySlides(again.slides);
     again.handler.dispose?.();

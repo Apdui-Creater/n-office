@@ -16,8 +16,11 @@ const valueOf = (node: Element, name: string): string | undefined => [...node.at
 /** `w:val` 처럼 켜고 끄는 값 */
 const on = (value: string) => !['0', 'false', 'off'].includes(value);
 
-/** 만든 사람이 막아 두었거나 고치면 잃는 것이 있는 문서는 고치지 않는다. 그 까닭을 던진다. */
-export async function checkEditable(data: ArrayBuffer | Uint8Array): Promise<void> {
+/**
+ * 만든 사람이 막아 두었거나, 고치면 잃는 것이 있거나, 일부가 깨져 고쳐도 저장할 수 없는 문서는 고치지 않는다. 그 까닭을 던진다.
+ * 관계가 가리키지만 처음부터 문서에 없던 것들을 돌려준다.
+ */
+export async function checkEditable(data: ArrayBuffer | Uint8Array): Promise<Set<string>> {
   const zip = await JSZip.loadAsync(data);
   const names = Object.keys(zip.files);
   if (names.some((name) => name.startsWith('_xmlsignatures/'))) {
@@ -35,15 +38,20 @@ export async function checkEditable(data: ArrayBuffer | Uint8Array): Promise<voi
     throw new DocumentError('편집을 막아 둔 문서입니다', '만든 사람이 암호 없이는 고치지 못하게 해 두었습니다. 보기만 할 수 있습니다.');
   }
   const settings = await zip.file('word/settings.xml')?.async('string');
-  if (!settings) return;
-  const parsed = parse(settings);
-  const lock = first(parsed, 'documentProtection');
+  const parsed = settings && parse(settings);
+  const lock = parsed && first(parsed, 'documentProtection');
   const enforced = lock && valueOf(lock, 'enforcement');
   if (enforced !== undefined && on(enforced)) {
     throw new DocumentError('편집을 막아 둔 문서입니다', '만든 사람이 고치지 못하게 해 두었습니다. Word에서 편집 제한을 푼 뒤 고쳐 주세요.');
   }
-  if (first(parsed, 'writeProtection')) {
+  if (parsed && first(parsed, 'writeProtection')) {
     throw new DocumentError('읽기 전용으로 저장한 문서입니다', '만든 사람이 읽기 전용으로 열도록 해 두었습니다. 보기만 할 수 있습니다.');
+  }
+  try {
+    return await missing(zip);
+  } catch (error) {
+    console.error(error);
+    throw new DocumentError('일부가 손상된 문서입니다', '고쳐도 온전하게 저장할 수 없어 보기만 할 수 있습니다. 원본을 다시 받아 고쳐 주세요.');
   }
 }
 
@@ -161,10 +169,9 @@ export function tallySlides(slides: readonly { elements: readonly unknown[]; not
   });
 }
 
-/** 저장할 파일이 온전한가. 관계가 가리키는 것이 모두 들어 있고 XML 이 깨지지 않았는지 본다. */
-export async function checkPackage(data: Uint8Array, main: string): Promise<void> {
-  const zip = await JSZip.loadAsync(data);
-  if (!zip.file(main)) throw new Error('본문이 없음');
+/** XML 을 모두 읽어 관계가 가리키지만 들어 있지 않은 것을 찾는다. 읽을 수 없는 XML 이 있으면 던진다. */
+async function missing(zip: JSZip): Promise<Set<string>> {
+  const found = new Set<string>();
   for (const [name, entry] of Object.entries(zip.files)) {
     if (entry.dir || !/\.(xml|rels)$/.test(name)) continue;
     const parsed = parse(await entry.async('string'));
@@ -175,7 +182,16 @@ export async function checkPackage(data: Uint8Array, main: string): Promise<void
       const target = relation.getAttribute('Target')!.split('#')[0];
       if (!target || target === 'NULL') continue;
       const path = decodeURIComponent(new URL(target, `http://part/${base}`).pathname.slice(1));
-      if (!zip.file(path) && !zip.file(decodeURI(path))) throw new Error(`${name} 이 가리키는 ${path} 이 없음`);
+      if (!zip.file(path) && !zip.file(decodeURI(path))) found.add(path);
     }
   }
+  return found;
+}
+
+/** 저장할 파일이 온전한가. XML 이 깨지지 않았고, 처음부터 없던 것(`before`) 말고는 관계가 가리키는 것이 모두 들어 있는지 본다. */
+export async function checkPackage(data: Uint8Array, main: string, before: Set<string>): Promise<void> {
+  const zip = await JSZip.loadAsync(data);
+  if (!zip.file(main)) throw new Error('본문이 없음');
+  const lost = [...(await missing(zip))].filter((path) => !before.has(path));
+  if (lost.length) throw new Error(`관계가 가리키는 ${lost.join(', ')} 이 없음`);
 }
