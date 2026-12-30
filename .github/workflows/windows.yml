@@ -6,6 +6,11 @@ on:
     paths-ignore: ['**.md']
   pull_request:
   workflow_dispatch:
+    inputs:
+      release:
+        description: 시험을 통과하면 설치 파일을 시험판으로 올리기 (main 에 합치기 전에 써 볼 때)
+        type: boolean
+        default: false
 permissions:
   contents: write # 시험판을 Releases 에 올린다
 jobs:
@@ -128,7 +133,7 @@ jobs:
           path: smoke-out/
           retention-days: 3
       - name: 시험판 올리기
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || inputs.release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
