@@ -127,7 +127,8 @@ fn read_document(window: Webview, documents: State<Documents>) -> Result<Respons
 fn release_document(window: Webview, documents: State<Documents>, writers: State<Writers>) {
     documents.forget(window.label());
     writers.release(window.label(), None);
-    tabs::name_tab(&window, None);
+    // 이름을 지우면 탭에 "여는 중…"이 그대로 남는다.
+    tabs::name_tab(&window, Some("열지 못한 문서"));
 }
 
 /// 기록을 끄면(`keep` 이 false) 목록에 올리지 않는다. 목록에 없는 문서는 보던 페이지도 저장하지 않는다.
