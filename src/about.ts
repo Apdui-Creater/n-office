@@ -1,4 +1,5 @@
 import { version } from '../package.json';
+import { copyText } from './copy.ts';
 import { button, element } from './dom.ts';
 import { FORMATS } from './formats.ts';
 import logo from './logo.png';
@@ -12,7 +13,7 @@ const kind = Number.parseInt(version, 10) < 1 || version.includes('-') ? '시험
 /** 눌러서 복사하고, 됐는지를 단추에 잠깐 보여 준다. */
 function copyButton(label: string, text: string): HTMLButtonElement {
   const made = button(label, async () => {
-    made.textContent = await navigator.clipboard.writeText(text).then(
+    made.textContent = await copyText(text).then(
       () => '복사함',
       (error) => (console.error(error), '복사 실패'),
     );

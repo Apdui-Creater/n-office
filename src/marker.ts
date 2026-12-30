@@ -1,5 +1,6 @@
 import { Caret } from './caret.ts';
 import type { Content } from './content.ts';
+import { copyText } from './copy.ts';
 import { button, element } from './dom.ts';
 import type { Engine, PageText } from './engines/types.ts';
 import type { Box } from './engines/text.ts';
@@ -555,7 +556,7 @@ export class Marker {
     const spans = await this.spans();
     if (!spans.length) return;
     if (spans.some(({ page }) => this.engine.copyBlocked?.(page))) return this.say('만든 사람이 복사를 막아 둔 문서입니다.');
-    await navigator.clipboard.writeText(spans.map(({ text }) => text).join('\n')).then(
+    await copyText(spans.map(({ text }) => text).join('\n')).then(
       () => this.say('복사했습니다.'),
       (error) => (console.error(error), this.say('복사하지 못했습니다.')),
     );

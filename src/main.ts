@@ -3,6 +3,7 @@ import { JoinedEngine, openMember, type Member } from './bundle/joined.ts';
 import { JoinedNotes } from './bundle/notes.ts';
 import { Comparer } from './compare/comparer.ts';
 import { Content } from './content.ts';
+import { copyText } from './copy.ts';
 import { drawDefaultsNotice } from './default-apps.ts';
 import { ask, askSecret, dialogOpen } from './dialog.ts';
 import { button, element, toolCards } from './dom.ts';
@@ -992,7 +993,7 @@ async function copyPage(): Promise<void> {
   let label = '글자 없음';
   if (source?.engine.copyBlocked?.(view.current)) label = '복사 막힌 문서';
   else if (text.trim()) {
-    label = await navigator.clipboard.writeText(text).then(
+    label = await copyText(text).then(
       () => '복사함',
       (error) => (console.error(error), '복사 실패'),
     );

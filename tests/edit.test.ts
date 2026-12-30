@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import JSZip from 'jszip';
 import { Schema } from 'prosemirror-model';
 import { EditorState, TextSelection } from 'prosemirror-state';
+import { copyText } from '../src/copy.ts';
 import { nextParagraph } from '../src/edit/enter.ts';
 import { withHangul } from '../src/edit/fonts.ts';
 import { isKorean } from '../src/edit/korean.ts';
@@ -266,4 +267,18 @@ test('꾸러미의 이름은 적은 방법이 달라도 같은 것으로 본다'
   same('word/media/그림 1.png', 'word/media/%EA%B7%B8%EB%A6%BC%201.png');
   same('word/media/%ff.png', 'word/media/%FF.png');
   assert.notEqual(partName('a%2525.png'), partName('a%.png'));
+});
+
+test('클립보드를 다른 프로그램이 쥐고 있으면 다시 복사해 본다', async () => {
+  let held = 2;
+  const put: string[] = [];
+  const writeText = async (text: string) => {
+    if (held-- > 0) throw new Error('쥐고 있음');
+    put.push(text);
+  };
+  Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText } }, configurable: true });
+  await copyText('글');
+  assert.deepEqual(put, ['글']);
+  held = 3;
+  await assert.rejects(copyText('글'));
 });

@@ -1,5 +1,6 @@
 import { openMember } from '../bundle/joined.ts';
 import { Content, pageList } from '../content.ts';
+import { copyItem } from '../copy.ts';
 import { detectFormat } from '../detect.ts';
 import { askSecret } from '../dialog.ts';
 import { button, element } from '../dom.ts';
@@ -521,7 +522,7 @@ export class Comparer {
     const html = table.outerHTML.replaceAll('\n', '<br>');
     const plain = this.changed.map((row) => `[${this.kindOf(row)}] ${this.labelOf(row)}\n${SIDES[0]}: ${row.before?.text ?? '없음'}\n${SIDES[1]}: ${row.after?.text ?? '없음'}`).join('\n\n');
     const kinds = { 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([plain], { type: 'text/plain' }) };
-    const done = await navigator.clipboard.write([new ClipboardItem(kinds)]).then(
+    const done = await copyItem(kinds).then(
       () => true,
       (error) => (console.error(error), false),
     );

@@ -1,4 +1,5 @@
 import type { Content } from './content.ts';
+import { copyText } from './copy.ts';
 import { button, element } from './dom.ts';
 import { NO_TEXT } from './side.ts';
 import { summarize, toText, type Length, type Sentence, type Summary } from './summary.ts';
@@ -97,7 +98,7 @@ export class SummaryPane {
   private async copy(summary: Summary, copy: HTMLButtonElement): Promise<void> {
     copy.textContent = this.content.copyBlocked
       ? '복사 막힌 문서'
-      : await navigator.clipboard.writeText(toText(summary, this.name)).then(
+      : await copyText(toText(summary, this.name)).then(
           () => '복사함',
           (error) => (console.error(error), '복사 실패'),
         );

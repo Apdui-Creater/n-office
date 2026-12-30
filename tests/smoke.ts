@@ -1622,8 +1622,9 @@ try {
       const copied = await evaluate<string>(
         target,
         `document.getElementById('copy').click();
-         new Promise((done) => setTimeout(() => done(document.getElementById('copy').textContent), 700))`,
+         new Promise((done) => setTimeout(() => done(document.getElementById('copy').textContent), 1000))`,
       );
+      if (copied !== '복사함') console.log('복사하지 못한 까닭', await evaluate<string>(target, `navigator.clipboard.writeText('시험').then(() => '다시 하니 됨', (error) => String(error)).then((why) => why + ' / 앞에 있음 ' + document.hasFocus())`));
       check(copied === '복사함', name, copied);
       copies++;
     }
