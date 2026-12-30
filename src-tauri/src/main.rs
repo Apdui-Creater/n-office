@@ -125,10 +125,11 @@ fn read_document(window: Webview, documents: State<Documents>) -> Result<Respons
 /// 창은 그대로 두고 문서만 뗀다. 다음 문서가 이 창에 열린다.
 #[tauri::command]
 fn release_document(window: Webview, documents: State<Documents>, writers: State<Writers>) {
+    let name = documents.of(window.label()).and_then(|path| Some(format!("열지 못함: {}", path.file_name()?.to_string_lossy())));
     documents.forget(window.label());
     writers.release(window.label(), None);
-    // 이름을 지우면 탭에 "여는 중…"이 그대로 남는다.
-    tabs::name_tab(&window, Some("열지 못한 문서"));
+    // 이름을 지우면 탭에 "여는 중…"이 그대로 남고, 어느 파일을 열지 못했는지도 알 수 없다.
+    tabs::name_tab(&window, name.as_deref());
 }
 
 /// 기록을 끄면(`keep` 이 false) 목록에 올리지 않는다. 목록에 없는 문서는 보던 페이지도 저장하지 않는다.

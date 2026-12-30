@@ -876,7 +876,7 @@ async function brokenWord(): Promise<void> {
 
   const body = await open('본문이 깨진 문서.docx', 'failed', () => {}, 'word/document.xml');
   check((await evaluate<string>(body, 'document.body.innerText')).includes('손상'), '본문이 깨진 Word 문서는 깨졌다고 알림');
-  await closeTab('열지 못한 문서');
+  await closeTab('열지 못함: 본문이 깨진 문서.docx');
 
   const part = await open('안 쓰는 곳이 깨진 문서.docx', 'complete', (zip) => void zip.file(unused, `<a>${'가나다'.repeat(50)}</a>`), unused);
   await evaluate(part, `document.getElementById('edit-open').click()`);
