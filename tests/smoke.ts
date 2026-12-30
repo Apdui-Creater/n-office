@@ -890,9 +890,18 @@ async function brokenWord(): Promise<void> {
   };
   const unused = 'customXml/item9.xml';
 
-  const body = await open('본문이 깨진 문서.docx', 'failed', () => {}, 'word/document.xml');
-  check((await evaluate<string>(body, 'document.body.innerText')).includes('손상'), '본문이 깨진 Word 문서는 깨졌다고 알림');
-  await closeTab('열지 못함: 본문이 깨진 문서.docx');
+  // 부품의 이름은 문서가 정할 수 있어 이름으로 가리지 않는다. 그리는 데 쓰는 것이면 무엇이 깨져도 알려야 한다.
+  for (const [own, name] of [
+    ['본문이 깨진 문서.docx', 'word/document.xml'],
+    ['연결이 깨진 문서.docx', 'word/_rels/document.xml.rels'],
+    ['모양이 깨진 문서.docx', 'word/styles.xml'],
+    ['번호가 깨진 문서.docx', 'word/numbering.xml'],
+    ['머리말이 깨진 문서.docx', 'word/header1.xml'],
+  ]) {
+    const failed = await open(own, 'failed', () => {}, name);
+    check((await evaluate<string>(failed, 'document.body.innerText')).includes('손상'), 'Word 문서에서 그리는 데 쓰는 것이 깨지면 알림', name);
+    await closeTab(`열지 못함: ${own}`);
+  }
 
   const part = await open('안 쓰는 곳이 깨진 문서.docx', 'complete', (zip) => void zip.file(unused, `<a>${'가나다'.repeat(50)}</a>`), unused);
   await evaluate(part, `document.getElementById('edit-open').click()`);
