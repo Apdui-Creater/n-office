@@ -169,20 +169,29 @@ export function tallySlides(slides: readonly { elements: readonly unknown[]; not
   });
 }
 
+/** XML 은 UTF-16 으로도 적는다. 엑셀의 파워 쿼리가 그렇게 적는다. */
+export function decode(bytes: Uint8Array): string {
+  const [one, two] = bytes;
+  const wide = (one === 0xff && two === 0xfe) || (one === 60 && two === 0) ? 'utf-16le' : (one === 0xfe && two === 0xff) || (one === 0 && two === 60) ? 'utf-16be' : 'utf-8';
+  return new TextDecoder(wide).decode(bytes);
+}
+
 /** XML 을 모두 읽어 관계가 가리키지만 들어 있지 않은 것을 찾는다. 읽을 수 없는 XML 이 있으면 던진다. */
 async function missing(zip: JSZip): Promise<Set<string>> {
   const found = new Set<string>();
+  // 꾸러미 안의 이름은 대소문자를 가리지 않는다.
+  const names = new Set(Object.keys(zip.files).map((name) => name.toLowerCase()));
   for (const [name, entry] of Object.entries(zip.files)) {
-    if (entry.dir || !/\.(xml|rels)$/.test(name)) continue;
-    const parsed = parse(await entry.async('string'));
-    if (!name.endsWith('.rels')) continue;
-    const base = name.replace(/_rels\/[^/]*$/, '');
+    if (entry.dir || !/\.(xml|rels)$/i.test(name)) continue;
+    const parsed = parse(decode(await entry.async('uint8array')));
+    if (!/\.rels$/i.test(name)) continue;
+    const base = name.replace(/_rels\/[^/]*$/i, '');
     for (const relation of parsed.getElementsByTagName('Relationship')) {
       if (relation.getAttribute('TargetMode') === 'External') continue;
       const target = relation.getAttribute('Target')!.split('#')[0];
       if (!target || target === 'NULL') continue;
-      const path = decodeURIComponent(new URL(target, `http://part/${base}`).pathname.slice(1));
-      if (!zip.file(path) && !zip.file(decodeURI(path))) found.add(path);
+      const path = decodeURIComponent(new URL(target, `http://part/${base}`).pathname.slice(1)).toLowerCase();
+      if (!names.has(path) && !names.has(decodeURI(path))) found.add(path);
     }
   }
   return found;

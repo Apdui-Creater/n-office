@@ -888,7 +888,11 @@ async function brokenWord(): Promise<void> {
   const rels = 'word/_rels/document.xml.rels';
   const link = await JSZip.loadAsync(readFileSync('tests/fixtures/elements.docx')).then((zip) => zip.file(rels)!.async('string'));
   const own = '그림이 없는 문서.docx';
-  const gone = await open(own, 'complete', (zip) => void zip.file(rels, link.replace('</Relationships>', '<Relationship Id="zz9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/gone.png"/></Relationships>')));
+  const gone = await open(own, 'complete', (zip) => {
+    zip.file(rels, link.replace('</Relationships>', '<Relationship Id="zz9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/gone.png"/></Relationships>'));
+    // 엑셀의 파워 쿼리처럼 UTF-16 으로 적은 것도 멀쩡한 것이다.
+    zip.file(unused, Buffer.from('\ufeff<a>가나</a>', 'utf16le'));
+  });
   await evaluate(gone, `document.getElementById('edit-open').click()`);
   await until(`${own} 고치기`, async () => (await evaluate<string>(gone, 'document.body.dataset.state')) === 'editing' || undefined);
   await command(gone, 'Input.insertText', { text: '고친글자' });
@@ -896,7 +900,7 @@ async function brokenWord(): Promise<void> {
   await press(gone, '저장');
   await until('저장', async () => (await evaluate<string>(gone, `document.querySelector('.edit-status').textContent`)).includes('저장했습니다') || undefined);
   const saved = await JSZip.loadAsync(readFileSync(join(folder, own)));
-  check((await saved.file('word/document.xml')!.async('string')).includes('고친글자'), '처음부터 그림이 빠져 있던 Word 문서도 고쳐 저장');
+  check((await saved.file('word/document.xml')!.async('string')).includes('고친글자'), '처음부터 그림이 빠져 있고 UTF-16 이 든 Word 문서도 고쳐 저장');
   await closeTab(own);
 }
 

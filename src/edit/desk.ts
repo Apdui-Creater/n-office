@@ -42,9 +42,9 @@ export class Desk {
   private format = '';
   /** 고친 횟수. 저장하는 동안 더 고쳤는지 안다. */
   private edits = 0;
-  /** 초안에서 되살려, 부품은 모르지만 아직 저장하지 않은 것 */
   /** 원본의 관계가 가리키지만 처음부터 없던 것 */
   private missing = new Set<string>();
+  /** 초안에서 되살려, 부품은 모르지만 아직 저장하지 않은 것 */
   private restored = false;
   private readOnly = false;
   /** 원본에 처음 저장했을 때 한 번만, 고치기 전 파일이 어디 있는지 알린다. */
@@ -101,12 +101,15 @@ export class Desk {
     const editor = (this.editor = await EDITORS[format](paper, content, name));
     this.refresh = editor.tools(bar);
     editor.onChange = (state) => this.follow(state);
+    let lost = '';
     editor.onEdit = () => {
       this.edits++;
+      // 고치기 시작하면 자리 안내는 지난 일이다.
+      if (lost && this.status.textContent!.endsWith(lost)) this.say(this.status.textContent!.slice(0, -lost.length).replace(/\. $/, ''));
+      lost = '';
       this.planDraft();
     };
     // 보던 자리를 찾지 못해도 처음부터 고칠 수 있다.
-    let lost = '';
     await Promise.resolve(spot)
       .then((to) => editor.goTo(to))
       .catch((error) => {

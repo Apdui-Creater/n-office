@@ -7,7 +7,7 @@ import { EditorState, TextSelection } from 'prosemirror-state';
 import { nextParagraph } from '../src/edit/enter.ts';
 import { withHangul } from '../src/edit/fonts.ts';
 import { isKorean } from '../src/edit/korean.ts';
-import { emptyHeaders, errorsIn, lockedCells, tally, tallySheets, tallySlides } from '../src/edit/guard.ts';
+import { decode, emptyHeaders, errorsIn, lockedCells, tally, tallySheets, tallySlides } from '../src/edit/guard.ts';
 import { blankTable, easeText, followLayout, isBullet, promptOf, withBullets } from '../src/edit/slide-fix.ts';
 import { keepSections } from '../src/edit/slide-store.ts';
 import { pageOf, spotOf } from '../src/edit/spot.ts';
@@ -233,4 +233,11 @@ test('풀면 지나치게 큰 Word 문서를 어디에 숨겨도, 크기를 속�
   assert.equal(await isHuge(await broken(many)), true);
   // 그림은 아무리 커도 세지 않는다.
   assert.equal(await isHuge(await pack('word/media/big.png', `\x89PNG${'<'.repeat(4e6)}`)), false);
+});
+
+test('UTF-16 으로 적은 XML 도 읽는다', () => {
+  const xml = '<?xml version="1.0"?><a>가나</a>';
+  const little = Buffer.from(xml, 'utf16le');
+  const big = Buffer.from(little).swap16();
+  for (const bytes of [Buffer.from(xml), little, big, Buffer.concat([Buffer.from([0xff, 0xfe]), little]), Buffer.concat([Buffer.from([0xfe, 0xff]), big]), Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(xml)])]) assert.equal(decode(bytes), xml);
 });
