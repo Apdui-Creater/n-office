@@ -850,7 +850,7 @@ async function editSheet(home: Target): Promise<void> {
   const [had, has] = [await partsOf('tests/fixtures/pivot.xlsx'), await partsOf(pivot)];
   check(had.names.every((name) => has.names.includes(name)) && />15</.test(has.sheet) && has.sheet.includes('<mergeCell ') && has.sheet.includes('SUM(B2:B4)'), '엑셀을 고쳐도 피벗과 합친 칸, 수식이 남음', has.names);
   const [first, last] = await Promise.all(['tests/fixtures/pivot.xlsx', pivot].map(async (path) => pivotsOf(await JSZip.loadAsync(readFileSync(path)))));
-  check(first['통합 문서의 캐시'].length === 1 && isDeepStrictEqual(first, last), '피벗의 정의와 캐시, 캐시의 값, 서로 가리키는 길이 한 글자도 바뀌지 않음', [first, last]);
+  check(first['통합 문서의 캐시'].length === 1 && isDeepStrictEqual(first, last), '피벗의 정의와 캐시, 캐시의 값, 서로 가리키는 길이 그대로임', [first, last]);
   await press(turned, '수정 끝내기');
   await sleep(1000);
   await closeTab('피벗.xlsx');

@@ -131,7 +131,8 @@ export async function neededParts(zip: JSZip): Promise<Set<string>> {
     const rels = `${part.slice(0, cut)}_rels/${part.slice(cut)}.rels`;
     needed.add(rels);
     const xml = await zip.file(rels)?.async('string').catch(() => '');
-    for (const [tag] of (xml ?? '').matchAll(/<(?:\w+:)?Relationship\s[^>]*>/g)) {
+    // `<` 도 빼야 닫히지 않은 표시가 되풀이될 때 느려지지 않는다.
+    for (const [tag] of (xml ?? '').matchAll(/<(?:\w+:)?Relationship\s[^<>]*>/g)) {
       const valueOf = (name: string) => new RegExp(`\\s${name}\\s*=\\s*(["'])(.*?)\\1`).exec(tag)?.[2] ?? '';
       if (valueOf('TargetMode') === 'External' || !READ.has(valueOf('Type').split('/').pop()!)) continue;
       const target = valueOf('Target');

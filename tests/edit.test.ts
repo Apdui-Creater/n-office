@@ -271,6 +271,12 @@ test('압축이 깨진 부품이 꼭 필요한 것인지 이름이 아니라 관
   }
 });
 
+test('닫히지 않은 관계가 되풀이되어도 금방 본다', async () => {
+  const start = performance.now();
+  await neededParts(new JSZip().file('_rels/.rels', '<Relationship '.repeat(1e5)));
+  assert.ok(performance.now() - start < 2000);
+});
+
 test('편집 화면으로 열지 못한 까닭이 깨진 그림이면 그렇게 알린다', async () => {
   const name = 'word/media/a.png';
   const data = await new JSZip().file(name, 'PNG'.repeat(100)).generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
