@@ -86,6 +86,7 @@ jobs:
           }
           Clear-Item "$classes/.hwp"
       - name: 설치 창에서 기본 앱 고르기
+        timeout-minutes: 12
         shell: pwsh
         run: ./tests/installer.ps1 -Setup (Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe)
       - name: 문서 열기

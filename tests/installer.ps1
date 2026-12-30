@@ -154,6 +154,12 @@ if ((Get-ItemProperty 'HKCU:/Software/N-Vkit').DefaultKinds -ne 'pdf hwp') { thr
 
 # 다른 프로그램이 가져간 종류는 말없이 되찾지 않는다. /P 는 고르는 화면 없이 진행 상황만 보이는 설치다.
 Set-Item 'HKCU:/Software/Classes/.hwp' 'Other.Show'
-Start-Process $Setup -ArgumentList '/P' -Wait
+$process = Start-Process $Setup -ArgumentList '/P' -PassThru
+if (-not $process.WaitForExit(180000)) {
+  Save-Screen '3-auto-stuck'
+  Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -eq $process.Id -or $_.ParentProcessId -eq $process.Id -or $_.Name -match 'n-vkit|setup|OpenWith' } | ForEach-Object { "남은 프로세스: $($_.ProcessId) ← $($_.ParentProcessId) $($_.CommandLine)" }
+  Stop-Process $process
+  throw '자동 업데이트가 3분 안에 끝나지 않음'
+}
 Assert-Defaults '자동 업데이트' @{ '.pdf' = 'NVkit.pdf'; '.hwp' = 'Other.Show'; '.show' = 'Other.Show' }
 Set-Item 'HKCU:/Software/Classes/.hwp' 'NVkit.hwp'
