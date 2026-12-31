@@ -95,10 +95,13 @@ export function stepBack(change: Transaction, given: readonly Transaction[], was
 }
 
 /** 형식 선언에는 없지만 밖으로 내놓은 함수 */
-const endComposition = (views as unknown as { __endComposition(view: EditorView): void }).__endComposition;
+export const endComposition = (views as unknown as { __endComposition(view: EditorView): void }).__endComposition;
 
 /** 조합이 끝났다고 알린 뒤 편집 칸이 화면의 글을 마저 읽는 데 걸리는 시간(20ms)보다 조금 길게 */
 const COMPOSED = 24;
+
+/** Shift, Ctrl, Alt, Pause, Caps Lock, 한/영, 한자, Windows 키 */
+const HELPERS = new Set([16, 17, 18, 19, 20, 21, 25, 91, 92]);
 
 /** 그 자리의 앞(-1)이나 뒤(1)에 있는 한 글자. 문단의 끝이면 없다. */
 function beside(doc: Node, at: number, side: 1 | -1): { text: string; marks: readonly Mark[] } | undefined {
@@ -236,8 +239,9 @@ function wrap(tracking: Plugin): Plugin {
           timer = window.setTimeout(finish, COMPOSED, view);
         },
         // 이어서 누른 Enter 나 Ctrl+Z 가 모으는 중에 끼어들지 않게 먼저 적는다. 입력기가 받은 키는 229 로 온다.
+        // "있"처럼 조합하는 중에 누르는 Shift 나 [한/영]은 조합을 끝내는 키가 아니다.
         keydown(view, { keyCode }) {
-          if (keyCode !== 229) finish(view);
+          if (keyCode !== 229 && !HELPERS.has(keyCode)) finish(view);
         },
         mousedown: finish,
       },

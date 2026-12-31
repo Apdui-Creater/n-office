@@ -18,7 +18,7 @@ import { evaluatePresetShape } from 'ooxml-core/pptx';
 import { trackChangesPlugin, type RevisionRange } from 'ooxml-core/docx/ui';
 import { dragged, endsOf, isLine, moved, steady, strip, type Line } from '../src/edit/lines.ts';
 import { SHAPES, shapeAt, shapeBetween } from '../src/edit/shapes.ts';
-import { keepInsertion, keepInsertions, keepMarks, merged, plainMoves } from '../src/edit/struck.ts';
+import { endComposition, keepInsertion, keepInsertions, keepMarks, merged, plainMoves } from '../src/edit/struck.ts';
 import { countOutside, evenStamps, groupRanges, inOrder, separateIds, whenOf } from '../src/edit/tracks.ts';
 import { addMoves, movesOf, pivotsOf } from './kept.ts';
 import { checkDocx, isOwn, isXml, measure, neededParts } from '../src/engines/docx-safe.ts';
@@ -505,6 +505,8 @@ test('남이 넣은 글을 기록하며 지우면 "지움"과 먼저의 "넣음"
   };
   const syllable = (from: number, to: number) => ['ㅎ', '하', '한'].map((text, i) => ({ tr }: EditorState) => tr.replaceWith(from, i ? from + 1 : to, words.text(text)));
   const only = (from: number, to: number) => [{ stepType: 'replace', from, to, slice: { content: [{ type: 'text', text: '한' }] } }];
+  // 형식 선언에 없는 함수라 부품을 올리면 없어질 수 있다. 없으면 기록이 멈춘다.
+  assert.equal(typeof endComposition, 'function');
   assert.deepEqual(steps(plain, syllable(3, 3)), only(3, 3));
   // 편집 칸이 이어진 글을 통째로 다시 적어도 새 글자만 남긴다.
   assert.deepEqual(steps(plain, [({ tr }) => tr.replaceWith(1, 3, words.text('본한문'))]), only(2, 2));

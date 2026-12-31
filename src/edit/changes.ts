@@ -128,6 +128,8 @@ export class ChangesPane {
   /** 머리말 등에 수정내역이 있던 문서인가. 되돌리면 다시 생기므로 계속 센다. */
   private counted = false;
   private edited = false;
+  /** 목록을 누르고 있는가 */
+  private pressed = false;
   /** 마지막으로 간 것과 그때 고른 자리 */
   private last: Change | undefined;
   private lastAt = -1;
@@ -161,6 +163,16 @@ export class ChangesPane {
       element('label', { className: 'change-name', title: '[변경 기록]을 켜고 고치면 이 이름으로 적힙니다. 받는 사람도 봅니다.' }, '기록에 남길 내 이름', name),
     );
     drawIcons(this.host);
+    // 누르는 사이에 목록을 다시 그리면 누른 단추가 사라져 눌리지 않는다.
+    this.host.onpointerdown = () => {
+      this.pressed = true;
+      const done = new AbortController();
+      const free = () => {
+        done.abort();
+        setTimeout(() => (this.pressed = false));
+      };
+      for (const type of ['pointerup', 'pointercancel']) addEventListener(type, free, { capture: true, signal: done.signal });
+    };
   }
 
   /** 문서에 수정내역이 있는가 */
@@ -196,6 +208,7 @@ export class ChangesPane {
     this.edited ||= edited;
     this.waiting ||= window.setTimeout(() => {
       this.waiting = 0;
+      if (this.pressed) return this.refresh();
       const { edited } = this;
       this.edited = false;
       const same = this.drawn === this.deck.view().state.doc;
@@ -267,8 +280,19 @@ export class ChangesPane {
     this.show(chosen.at(next < chosen.length ? next : 0)!);
   }
 
+  /** 글을 고치고 목록이 따라오기 전에 눌렀으면 자리가 달라져 있다. 목록을 다시 읽고 같은 것을 찾는다. */
+  private current(change: Change): Change | undefined {
+    if (this.drawn === this.deck.view().state.doc) return change;
+    this.read();
+    const [{ id, from }] = change.ranges;
+    const far = ({ ranges }: Change) => Math.abs(ranges[0].from - from);
+    return this.changes.filter(({ kind, author, ranges }) => ranges[0].id === id && kind === change.kind && author === change.author).sort((a, b) => far(a) - far(b))[0];
+  }
+
   /** 그 자리를 고르고 보이게 한다. */
-  private show(change: Change): void {
+  private show(picked: Change): void {
+    const change = this.current(picked);
+    if (!change) return this.deck.back();
     const { ranges } = change;
     const view = this.deck.view();
     const { doc, selection, tr } = view.state;
@@ -283,8 +307,9 @@ export class ChangesPane {
     this.deck.back();
   }
 
-  private settle(change: Change, accept: boolean): void {
-    settle(this.deck.view(), change, accept);
+  private settle(picked: Change, accept: boolean): void {
+    const change = this.current(picked);
+    if (change) settle(this.deck.view(), change, accept);
     this.read();
     this.deck.back();
   }
