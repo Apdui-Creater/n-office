@@ -1,5 +1,7 @@
 import { Mark, type Node } from 'prosemirror-model';
 import { EditorState, Plugin, type Selection, type Transaction } from 'prosemirror-state';
+import { Mapping } from 'prosemirror-transform';
+import * as views from 'prosemirror-view';
 import type { EditorView } from 'prosemirror-view';
 
 /** 부품에서 고친 것을 수정내역으로 바꿔 적는 플러그인의 이름 */
@@ -92,18 +94,41 @@ export function stepBack(change: Transaction, given: readonly Transaction[], was
   return change.setSelection(kind.near(change.doc.resolve(now.from), -1));
 }
 
+/** 형식 선언에는 없지만 밖으로 내놓은 함수 */
+const endComposition = (views as unknown as { __endComposition(view: EditorView): void }).__endComposition;
+
 /** 조합이 끝났다고 알린 뒤 편집 칸이 화면의 글을 마저 읽는 데 걸리는 시간(20ms)보다 조금 길게 */
 const COMPOSED = 24;
 
-/** 조합하며 여러 번 바꿔 쓴 것("ㅎ", "하", "한")을 한 번에 바꾼 것으로 모은다. 따로 넘기면 부품이 조합하던 글자를 모두 남긴다. */
-export function merged(was: EditorState, now: EditorState): Transaction | undefined {
-  const [before, after] = [was.doc.content, now.doc.content];
-  const start = before.findDiffStart(after);
-  if (start === null) return;
-  const { a, b } = before.findDiffEnd(after)!;
-  // 같은 글자가 이어지면 앞뒤에서 찾은 자리가 겹친다.
-  const over = Math.max(0, start - Math.min(a, b));
-  const change = was.tr.replace(start, a + over, now.doc.slice(start, b + over));
+/** 그 자리의 앞(-1)이나 뒤(1)에 있는 한 글자. 문단의 끝이면 없다. */
+function beside(doc: Node, at: number, side: 1 | -1): { text: string; marks: readonly Mark[] } | undefined {
+  const { parent, parentOffset } = doc.resolve(at);
+  const { node, offset } = side > 0 ? parent.childAfter(parentOffset) : parent.childBefore(parentOffset);
+  return node?.isText ? { text: node.text![parentOffset - offset - (side > 0 ? 0 : 1)], marks: node.marks } : undefined;
+}
+
+/**
+ * 조합하며 여러 번 바꿔 쓴 것("ㅎ", "하", "한")을 한 번에 바꾼 것으로 모은다. 따로 넘기면 부품이 조합하던 글자를 모두 남긴다.
+ * 바뀐 범위는 단계마다의 자리 표로 구한다. 문서를 통째로 견주면 문단의 속성만 달라도 그 문단을 모두 바꾼 것이 된다.
+ */
+export function merged(given: readonly Transaction[], was: EditorState, now: EditorState): Transaction | undefined {
+  const all = new Mapping(given.flatMap(({ mapping }) => mapping.maps));
+  let [start, end] = [Infinity, -Infinity];
+  all.maps.forEach((map, index) => {
+    const later = all.slice(index + 1);
+    map.forEach((_from, _to, from, to) => ([start, end] = [Math.min(start, later.map(from, -1)), Math.max(end, later.map(to, 1))]));
+  });
+  if (start > end) return;
+  const back = all.invert();
+  let [from, to] = [back.map(start, -1), back.map(end, 1)];
+  // 편집 칸은 글자 하나가 바뀌어도 이어진 글을 통째로 다시 적는다. 그대로인 앞뒤는 뺀다.
+  const same = (at: number, next: number, side: 1 | -1) => {
+    const [old, made] = [beside(was.doc, at, side), beside(now.doc, next, side)];
+    return !!old && !!made && old.text === made.text && Mark.sameSet(old.marks, made.marks);
+  };
+  while (to > from && end > start && same(from, start, 1)) (from++, start++);
+  while (to > from && end > start && same(to, end, -1)) (to--, end--);
+  const change = was.tr.replace(from, to, now.doc.slice(start, end));
   return change.doc.eq(now.doc) ? change : undefined;
 }
 
@@ -111,10 +136,11 @@ export function merged(was: EditorState, now: EditorState): Transaction | undefi
  * 표시가 달린 글 안에서 한글을 조합하면, 편집 칸이 화면에서 그 글을 통째로 다시 읽으면서 "넣음"과 "지움" 같은 표시를 잃는다.
  * 그대로인 앞뒤의 글에는 있던 표시를 되돌려 놓고, 새 글자는 앞뒤가 같은 표시일 때 그것을 따른다.
  */
-export function keepMarks(given: readonly Transaction[], now: EditorState): Transaction | undefined {
+export function keepMarks(given: readonly Transaction[], now: EditorState, composing = false): Transaction | undefined {
   const change = now.tr;
   given.forEach((one, order) => {
-    if (one.getMeta('composition') === undefined) return;
+    // 확정하자마자 친 빈칸이나 마침표에는 조합이라는 표시가 없다.
+    if ((!composing && one.getMeta('composition') === undefined) || one.getMeta('history$')) return;
     one.steps.forEach((step, index) => {
       const { stepType, from, to } = step.toJSON();
       const old = one.docs[index];
@@ -169,11 +195,12 @@ function wrap(tracking: Plugin): Plugin {
       held ??= { given: [], was };
       held.given.push(...given);
       if (composing) return null;
-      if (held.was.doc.eq(now.doc)) {
-        held = undefined; // 조합하다 모두 지웠다.
+      // 조합하다 모두 지웠거나 되돌렸으면 적을 것이 없다.
+      if (held.was.doc.eq(now.doc) || held.given.some((one) => one.getMeta('history$'))) {
+        held = undefined;
         return null;
       }
-      const whole = merged(held.was, now);
+      const whole = merged(held.given, held.was, now);
       given = whole ? [whole] : held.given;
       was = held.was;
       held = undefined;
@@ -183,9 +210,17 @@ function wrap(tracking: Plugin): Plugin {
   };
   tracking.spec.appendTransaction = append;
   let timer = 0;
+  /** 모은 것을 적는다. */
+  const finish = (view: EditorView) => {
+    clearTimeout(timer);
+    if (!composing) return;
+    endComposition(view); // 화면의 글을 마저 읽게 한다.
+    composing = false;
+    if (held && !view.isDestroyed) view.dispatch(view.state.tr);
+  };
   return new Plugin({
     appendTransaction(given, _was, now) {
-      const change = keepMarks(given, now);
+      const change = keepMarks(given, now, composing);
       // 부품이 이것을 서식을 바꾼 것으로 기록하지 않게 한다.
       if (change) held?.given.push(change.setMeta(DERIVED, true));
       return change;
@@ -198,11 +233,13 @@ function wrap(tracking: Plugin): Plugin {
         },
         compositionend(view) {
           clearTimeout(timer);
-          timer = window.setTimeout(() => {
-            composing = false;
-            if (held && !view.isDestroyed) view.dispatch(view.state.tr);
-          }, COMPOSED);
+          timer = window.setTimeout(finish, COMPOSED, view);
         },
+        // 이어서 누른 Enter 나 Ctrl+Z 가 모으는 중에 끼어들지 않게 먼저 적는다. 입력기가 받은 키는 229 로 온다.
+        keydown(view, { keyCode }) {
+          if (keyCode !== 229) finish(view);
+        },
+        mousedown: finish,
       },
     },
   });

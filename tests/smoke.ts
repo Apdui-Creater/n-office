@@ -1073,6 +1073,13 @@ async function reviewWord(): Promise<void> {
   await press1('ArrowRight', 39);
   await compose(['ㅅ', '새']);
   await wait('남이 넣은 글 안에서 한글을 쳐도 앞뒤는 그 사람의 것으로 남음', [first[0], '바꿈:안에:한글', '넣음:새', '넣음:새', '넣음: 문단 하나 새 문단 둘'.replace(': ', ':'), ...first.slice(2)]);
+  // 조합이 끝나자마자 이어 친 빈칸과 Enter 도 친 만큼만 기록된다.
+  await compose(['ㄷ', '도']);
+  await command(target, 'Input.insertText', { text: ' ' });
+  await compose(['ㅁ', '모', '목']);
+  await press1('Enter', 13);
+  await compose(['ㄱ', '가']);
+  await wait('한글을 치고 바로 빈칸이나 Enter 를 눌러도 친 글만 기록됨', [first[0], '바꿈:안에:한글', '넣음:새', '넣음:새도 목 가', '넣음:문단 하나 새 문단 둘', ...first.slice(2)]);
   await save();
   await closeTab(own);
 }

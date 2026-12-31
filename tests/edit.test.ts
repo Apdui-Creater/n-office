@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import JSZip from 'jszip';
 import { history, undo } from 'prosemirror-history';
 import { Schema } from 'prosemirror-model';
-import { EditorState, TextSelection } from 'prosemirror-state';
+import { EditorState, TextSelection, type Transaction } from 'prosemirror-state';
 import { copyText } from '../src/copy.ts';
 import { nextParagraph } from '../src/edit/enter.ts';
 import { withHangul } from '../src/edit/fonts.ts';
@@ -498,10 +498,19 @@ test('남이 넣은 글을 기록하며 지우면 "지움"과 먼저의 "넣음"
 
   // 한글을 조합한 것은 한 번에 바꾼 것으로 모은다.
   const plain = EditorState.create({ doc });
-  const typed = ['ㅎ', '하', '한'].reduce((state, text, i) => state.apply(state.tr.replaceWith(3, i ? 4 : 3, words.text(text))), plain);
-  const whole = merged(plain, typed)!;
-  assert.deepEqual(whole.steps.map((step) => step.toJSON()), [{ stepType: 'replace', from: 3, to: 3, slice: { content: [{ type: 'text', text: '한' }] } }]);
-  assert.equal(merged(plain, plain), undefined);
+  const steps = (start: EditorState, make: ((state: EditorState) => Transaction)[]) => {
+    const given: Transaction[] = [];
+    const end = make.reduce((state, step) => (given.push(step(state)), state.apply(given.at(-1)!)), start);
+    return merged(given, start, end)?.steps.map((step) => step.toJSON());
+  };
+  const syllable = (from: number, to: number) => ['ㅎ', '하', '한'].map((text, i) => ({ tr }: EditorState) => tr.replaceWith(from, i ? from + 1 : to, words.text(text)));
+  const only = (from: number, to: number) => [{ stepType: 'replace', from, to, slice: { content: [{ type: 'text', text: '한' }] } }];
+  assert.deepEqual(steps(plain, syllable(3, 3)), only(3, 3));
+  // 편집 칸이 이어진 글을 통째로 다시 적어도 새 글자만 남긴다.
+  assert.deepEqual(steps(plain, [({ tr }) => tr.replaceWith(1, 3, words.text('본한문'))]), only(2, 2));
+  // 문단을 넘겨 골라 바꿔 써도 끝 문단에 남은 글은 바뀐 것이 아니다.
+  const two = EditorState.create({ doc: words.node('doc', null, [words.node('paragraph', { id: 'a' }, [words.text('앞문단')]), words.node('paragraph', { id: 'b' }, [words.text('뒷문단')])]) });
+  assert.deepEqual(steps(two, [...syllable(3, 7), ({ tr }) => tr.replaceWith(1, 6, words.text('앞문한문단'))]), only(3, 7));
 
   // 편집 칸이 표시를 잃은 채 글을 통째로 다시 읽어도, 그대로인 글의 표시와 그 사이에 친 글자의 표시가 남는다.
   const lost = plain.tr.replaceWith(3, 6, words.text('넣새은글')).setMeta('composition', 1);
