@@ -1035,14 +1035,14 @@ async function reviewWord(): Promise<void> {
   await tap('켜면 지금부터');
   await tap('앞에 있는');
   await press1('Delete', 46);
-  await wait('남이 넣은 글을 지운 것이 목록에 보임', [first[0], '지움:새 문단 하나 새 문단 둘', '문단 나눔:새 문단 둘', first[2], first[3]]);
+  await wait('남이 넣은 글을 지운 것이 목록에 보임', [first[0], '지움:새 문단 하나 새 문단 둘', '문단 나눔:(문단 사이의 줄 바꿈)', first[2], first[3]]);
   // 커서가 지운 글의 끝에 있어, 첫 번째는 그 글로 간다.
   for (let i = 0; i < 2; i++) {
     await tap('앞에 있는');
     await sleep(200);
   }
   await command(target, 'Input.insertText', { text: '90일' });
-  await wait('바꿔 쓴 것이 목록에 보임', ['지움:30일', '바꿈:60일:90일', '지움:새 문단 하나 새 문단 둘', '문단 나눔:새 문단 둘', first[2], first[3]]);
+  await wait('바꿔 쓴 것이 목록에 보임', ['지움:30일', '바꿈:60일:90일', '지움:새 문단 하나 새 문단 둘', '문단 나눔:(문단 사이의 줄 바꿈)', first[2], first[3]]);
   await save();
   const saved = await bodyOf();
   const mine = '<w:del [^>]*w:author="N-Vkit 사용자"[^>]*>';
@@ -1053,6 +1053,26 @@ async function reviewWord(): Promise<void> {
   await tap('목록에 있는 수정을 모두 버');
   await evaluate(target, `(() => { const who = document.querySelector('.edit-changes select[title^="이 사람"]'); who.value = ''; who.dispatchEvent(new Event('change')); })()`);
   await wait('내가 고친 것만 버리면 남의 수정내역으로 돌아감', first);
+  // Backspace 는 눌러 가며 앞으로 지우고, 되돌리기는 하나씩 된다.
+  await evaluate(target, `document.querySelector('.change-card .change-what').click()`);
+  for (let i = 0; i < 4; i++) await press1('ArrowRight', 39); // 고른 "60일"의 뒤에서 " 안에" 의 뒤로
+  await command(target, 'Input.insertText', { text: '가나' });
+  for (let i = 0; i < 4; i++) await press1('Backspace', 8);
+  await wait('기록하며 Backspace 를 잇달아 누르면 그만큼 지워짐', [first[0], '지움:안에', ...first.slice(1)]);
+  // 한글은 조합하는 동안 글자가 바뀐다. 친 글만 기록되고, 남이 넣은 글 안에서 쳐도 그 표시가 남아야 한다.
+  const compose = async (...syllables: string[][]) => {
+    for (const steps of syllables) {
+      for (const text of steps) await command(target, 'Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length });
+      await command(target, 'Input.insertText', { text: steps.at(-1) });
+    }
+  };
+  await compose(['ㅎ', '하', '한'], ['ㄱ', '그', '글']);
+  await wait('기록하며 한글을 치면 친 글만 기록됨', [first[0], '바꿈:안에:한글', ...first.slice(1)]);
+  await evaluate(target, `document.querySelector('.change-card:nth-child(3) .change-what').click()`);
+  await press1('ArrowLeft', 37);
+  await press1('ArrowRight', 39);
+  await compose(['ㅅ', '새']);
+  await wait('남이 넣은 글 안에서 한글을 쳐도 앞뒤는 그 사람의 것으로 남음', [first[0], '바꿈:안에:한글', '넣음:새', '넣음:새', '넣음: 문단 하나 새 문단 둘'.replace(': ', ':'), ...first.slice(2)]);
   await save();
   await closeTab(own);
 }
@@ -1132,18 +1152,18 @@ async function editSlide(home: Target): Promise<void> {
   const pulled = await until('옮긴 끝', async () => ((found) => (found.ends.length === 2 && Math.hypot(found.ends[1].x - spots[2].x, found.ends[1].y - spots[2].y) < 20 ? found : undefined))(await held()));
   check(Math.hypot(pulled.ends[0].x - drawn.ends[0].x, pulled.ends[0].y - drawn.ends[0].y) < 3, '선의 한쪽 끝을 끌면 다른 끝은 그대로임', [drawn, pulled]);
   // Windows 의 "애니메이션 효과"를 끄면 부품이 모양을 천천히 바꾸어 상자가 한순간 보였다. 고르는 동안 화면이 바뀔 때마다, 그리고 그릴 때마다 본다.
-  const click = async (at: { x: number; y: number }) => {
+  const clickAt = async (at: { x: number; y: number }) => {
     for (const type of ['mousePressed', 'mouseReleased']) await command(target, 'Input.dispatchMouseEvent', { type, ...at, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
   };
   const star = await evaluate<{ x: number; y: number }>(target, `(() => { const { x, y, width, height } = document.querySelector('.edit-paper').shadowRoot.querySelector('.pptxv-stage-wrap').getBoundingClientRect(); return { x: x + width / 2, y: y + height / 2 }; })()`);
   for (const motion of ['reduce', 'no-preference']) {
     await command(target, 'Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: motion }] });
     // 상자가 보이는 별을 골랐다가 선을 고른다. 아무것도 고르지 않았던 때에는 드러나지 않는다.
-    await click(star);
+    await clickAt(star);
     await until('고른 별', async () => ((now) => (now.box && !now.ends.length) || undefined)(await held()));
     await evaluate(target, `(() => { const root = document.querySelector('.edit-paper').shadowRoot; const seen = (window.seen = { lines: 0, boxes: 0 }); const look = () => { const box = root.querySelector('.pptxv-sel-box'); if (root.querySelector('.nv-end')) { seen.lines++; if (box && !box.hidden && getComputedStyle(box).visibility === 'visible') seen.boxes++; } }; seen.watch = new MutationObserver(look); seen.watch.observe(root, { subtree: true, childList: true, attributes: true }); const each = () => { if (window.seen !== seen) return; look(); requestAnimationFrame(each); }; each(); })()`);
     const middle = { x: (pulled.ends[0].x + pulled.ends[1].x) / 2, y: (pulled.ends[0].y + pulled.ends[1].y) / 2 };
-    await click(middle);
+    await clickAt(middle);
     await until('다시 고른 선', async () => (await held()).ends.length === 2 || undefined);
     await sleep(500);
     const seen = await evaluate<{ lines: number; boxes: number }>(target, `(() => { const { seen } = window; delete window.seen; seen.watch.disconnect(); return { lines: seen.lines, boxes: seen.boxes }; })()`);

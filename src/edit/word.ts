@@ -9,7 +9,7 @@ import { keepLookOnEnter } from './enter.ts';
 import { followKoreanFonts } from './fonts.ts';
 import { countOutside, openTracks, tidyTracks } from './tracks.ts';
 import { solid } from './spot.ts';
-import { keepInsertions } from './struck.ts';
+import { keepInsertions, keepRecording } from './struck.ts';
 import { checkPackage, tally } from './guard.ts';
 
 /** 부품으로 넘기는 Ctrl 단축키. W 는 탭을 닫는다. */
@@ -111,6 +111,7 @@ export class WordEditor implements Editor {
       binding.setView('print');
       const { view } = element as unknown as { view: EditorView };
       followKoreanFonts(view);
+      keepRecording(view);
       keepLookOnEnter(view, (style) => element.documentModel?.paragraphStyles?.styles?.[style]?.next);
       // 수정내역이 든 문서는 목록을 펼쳐 둔다.
       host.after(editor.changes.host);
@@ -234,7 +235,7 @@ export class WordEditor implements Editor {
     const at = this.binding.element.shadowRoot!.activeElement;
     if (!(at instanceof HTMLElement)) return;
     at.blur();
-    await new Promise((done) => setTimeout(done, 30));
+    await new Promise((done) => setTimeout(done, 60));
     at.focus({ preventScroll: true });
   }
 

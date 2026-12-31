@@ -18,7 +18,7 @@ import { evaluatePresetShape } from 'ooxml-core/pptx';
 import { trackChangesPlugin, type RevisionRange } from 'ooxml-core/docx/ui';
 import { dragged, endsOf, isLine, moved, steady, strip, type Line } from '../src/edit/lines.ts';
 import { SHAPES, shapeAt, shapeBetween } from '../src/edit/shapes.ts';
-import { keepInsertion, keepInsertions } from '../src/edit/struck.ts';
+import { keepInsertion, keepInsertions, keepMarks, merged, plainMoves } from '../src/edit/struck.ts';
 import { countOutside, evenStamps, groupRanges, inOrder, separateIds, whenOf } from '../src/edit/tracks.ts';
 import { addMoves, movesOf, pivotsOf } from './kept.ts';
 import { checkDocx, isOwn, isXml, measure, neededParts } from '../src/engines/docx-safe.ts';
@@ -473,10 +473,49 @@ test('남이 넣은 글을 기록하며 지우면 "지움"과 먼저의 "넣음"
   assert.ok(undo(after, (change) => (back = after.apply(change))));
   assert.ok(back.doc.eq(doc));
 
+  // Backspace: 커서를 지운 글의 앞에 둔다. 이어서 친 글은 그 자리에 들어간다.
+  const caret = (state: EditorState, at: number) => state.apply(state.tr.setSelection(TextSelection.create(state.doc, at)));
+  const backspace = (state: EditorState) => state.apply(state.tr.delete(state.selection.from - 1, state.selection.from));
+  const erased = [1, 2, 3].reduce(backspace, caret(begin, 7));
+  assert.equal(erased.selection.from, 4);
+  const struck = (state: EditorState) => {
+    let text = '';
+    state.doc.descendants((node) => void (node.isText && deletion.isInSet(node.marks) && (text += node.text)));
+    return text;
+  };
+  assert.equal(struck(erased), '은글끝');
+  assert.equal(erased.apply(erased.tr.insertText('새')).selection.from, 5);
+
+  // 남이 넣은 글을 옮긴 것은 양쪽 모두 "지움"과 "넣음"으로, 보통 글을 옮긴 것은 그대로 둔다.
+  const moved = (more: object) => {
+    const move = JSON.stringify({ name: 'm' });
+    const state = EditorState.create({ doc: words.node('doc', null, [words.node('paragraph', null, [words.text('옮길글', [runProperties.create({ props: more })]), words.text('붙인글')])]) });
+    const { doc: made } = plainMoves(state.tr.addMark(1, 4, deletion.create({ author: '나', id: '8', move })).addMark(4, 7, insertion.create({ author: '나', id: '9', move })));
+    return [made.nodeAt(1), made.nodeAt(4)].map((node) => node!.marks.find(({ type }) => type !== runProperties)!.attrs.move);
+  };
+  assert.deepEqual(moved({ insertion: { kind: 'insert', ...his } }), [null, null]);
+  assert.deepEqual(moved({}), ['{"name":"m"}', '{"name":"m"}']);
+
+  // 한글을 조합한 것은 한 번에 바꾼 것으로 모은다.
+  const plain = EditorState.create({ doc });
+  const typed = ['ㅎ', '하', '한'].reduce((state, text, i) => state.apply(state.tr.replaceWith(3, i ? 4 : 3, words.text(text))), plain);
+  const whole = merged(plain, typed)!;
+  assert.deepEqual(whole.steps.map((step) => step.toJSON()), [{ stepType: 'replace', from: 3, to: 3, slice: { content: [{ type: 'text', text: '한' }] } }]);
+  assert.equal(merged(plain, plain), undefined);
+
+  // 편집 칸이 표시를 잃은 채 글을 통째로 다시 읽어도, 그대로인 글의 표시와 그 사이에 친 글자의 표시가 남는다.
+  const lost = plain.tr.replaceWith(3, 6, words.text('넣새은글')).setMeta('composition', 1);
+  const [repaired] = [keepMarks([lost], plain.apply(lost))!];
+  assert.deepEqual([repaired.doc.nodeAt(3)!.text, repaired.doc.nodeAt(3)!.marks], ['넣새은글', doc.nodeAt(3)!.marks]);
+  assert.ok(repaired.doc.textContent === '본문넣새은글끝');
+  assert.equal(keepMarks([plain.tr.replaceWith(3, 6, words.text('넣새은글'))], plain), undefined);
+
   // 줄 나눔과 그림은 제 속성에 적힌다.
   const format = (value: object) => JSON.stringify(value);
-  const line = EditorState.create({ doc: words.node('doc', null, [words.node('paragraph', null, [words.node('br', { format: format({ revision: { kind: 'insert', ...his } }) })])]) });
-  const mine = deletion.create({ author: '나', id: '8' });
-  const change = line.tr.addMark(1, 2, mine).setNodeMarkup(1, undefined, { format: format({ revision: { kind: 'delete', author: '나', id: '8' } }) });
-  assert.deepEqual(JSON.parse(keepInsertion(change).doc.nodeAt(1)!.attrs.format), { revision: { kind: 'delete', author: '나', id: '8' }, insertion: { kind: 'insert', ...his } });
+  const mine = { author: '나', id: '8' };
+  for (const first of [{ kind: 'insert', ...his }, { kind: 'moveTo', ...his, move: { name: 'm' } }]) {
+    const { tr } = EditorState.create({ doc: words.node('doc', null, [words.node('paragraph', null, [words.node('br', { format: format({ revision: first }) })])]) });
+    tr.addMark(1, 2, deletion.create(mine)).setNodeMarkup(1, undefined, { format: format({ revision: { kind: 'delete', ...mine } }) });
+    assert.deepEqual(JSON.parse(keepInsertion(tr).doc.nodeAt(1)!.attrs.format), { revision: { kind: 'delete', ...mine }, insertion: { kind: 'insert', ...his } });
+  }
 });

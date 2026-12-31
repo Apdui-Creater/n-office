@@ -15,6 +15,8 @@ export interface Change {
   when: string;
   removed: string;
   added: string;
+  /** 지운 글이 다른 사람의 "넣음"이었으면 그 사람 */
+  from?: string;
 }
 
 const KINDS: Record<RevisionRange['kind'], string> = {
@@ -44,6 +46,16 @@ function stampOf(doc: Node, { id, from, to, tablePos, paragraphPos }: RevisionRa
   return whenOf(found ?? {});
 }
 
+/** 그 자리의 지운 글을 먼저 넣은 사람들 */
+function ownersIn(doc: Node, from: number, to: number): string[] {
+  const found: string[] = [];
+  doc.nodesBetween(from, to, (node) => {
+    const author = node.marks.map(({ attrs }) => attrs.props?.insertion?.author).find(Boolean);
+    if (author) found.push(String(author));
+  });
+  return found;
+}
+
 export function listChanges(doc: Node): Change[] {
   return groupRanges(collectRevisionRanges(doc)).map((ranges) => {
     const [first] = ranges;
@@ -52,8 +64,12 @@ export function listChanges(doc: Node): Change[] {
     const [removed, added] = [written('delete'), written('insert')];
     const kinds = new Set(ranges.map((range) => range.kind));
     const kind = first.move ? (first.kind === 'delete' ? '옮겨 감' : '옮겨 옴') : first.rowPos !== undefined ? `표의 줄 ${KINDS[first.kind]}` : kinds.has('delete') && kinds.has('insert') ? '바꿈' : KINDS[kinds.has('insert') ? 'insert' : kinds.has('delete') ? 'delete' : first.kind];
-    const plain = removed || added ? '' : doc.textBetween(Math.max(0, first.paragraphPos ?? first.from), Math.max(...ranges.map(({ to }) => to)), ' ', ' ').trim();
-    return { ranges, kind, author: first.author || '이름 없음', when: stampOf(doc, first), removed, added: added || plain };
+    const blank = (kind: RevisionRange['kind']) => ranges.some((range) => range.kind === kind && range.to > range.from);
+    // 띄어쓰기나 탭만 바뀌었으면 빈 줄로 보인다. 문단 나눔은 그 문단의 글을 적으면 글이 바뀐 것으로 읽힌다.
+    const nothing = kinds.size === 1 && first.kind === 'paragraphMark' ? '(문단 사이의 줄 바꿈)' : (blank('insert') || blank('delete')) && !removed && !added ? '(빈칸이나 탭)' : '';
+    const owners = new Set(ranges.filter((range) => range.kind === 'delete').flatMap(({ from, to }) => ownersIn(doc, from, to)));
+    const plain = nothing || (removed || added ? '' : doc.textBetween(Math.max(0, first.paragraphPos ?? first.from), Math.max(...ranges.map(({ to }) => to)), ' ', ' ').trim());
+    return { ranges, kind, author: first.author || '이름 없음', when: stampOf(doc, first), removed, added: added || plain, ...(owners.size && { from: [...owners].join(', ') }) };
   });
 }
 
@@ -233,6 +249,7 @@ export class ChangesPane {
     go.append(
       element('span', { className: 'change-who' }, element('b', {}, change.kind), ` ${change.author}${change.when ? ` · ${change.when}` : ''}`),
       ...(change.removed ? [element('del', {}, cut(change.removed))] : []),
+      ...(change.from ? [element('span', { className: 'change-who' }, `${change.from} 님이 넣었던 글을 지운 것입니다`)] : []),
       ...(change.added ? [element(/넣음|바꿈|옮겨 옴/.test(change.kind) ? 'ins' : 'span', {}, cut(change.added))] : []),
     );
     const act = (name: string, accept: boolean, title: string) => button(name, () => this.settle(change, accept), { title });
