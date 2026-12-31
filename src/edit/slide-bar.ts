@@ -1,5 +1,10 @@
 import type { PptxViewerInstance } from 'pptx-vanilla-viewer';
 import { translationsKo } from 'pptx-vanilla-viewer/i18n/ko';
+import type { ConnectorArrowType, ShapeStyle, StrokeDashType } from 'ooxml-core/pptx';
+import { element } from '../dom.ts';
+import type { Board } from './board.ts';
+import { isLine } from './lines.ts';
+import { iconOf, SHAPES } from './shapes.ts';
 import { blankTable } from './slide-fix.ts';
 import { COLORS, fonts, Toolbar, type Deed, type Swatch } from './tools.ts';
 
@@ -13,9 +18,10 @@ const LAYOUTS: Record<string, string> = {
   'Title Slide': '제목 슬라이드', 'Title and Content': '제목과 내용', 'Section Header': '구역 제목', 'Two Content': '내용 두 개', Comparison: '비교', 'Title Only': '제목만', Blank: '빈 화면',
   'Content with Caption': '내용과 설명', 'Picture with Caption': '그림과 설명', 'Title and Vertical Text': '제목과 세로 글', 'Vertical Title and Text': '세로 제목과 글',
 };
-const SHAPES: [name: string, shape: string][] = [
-  ['네모', 'rect'], ['둥근 네모', 'roundRect'], ['동그라미', 'ellipse'], ['세모', 'triangle'], ['마름모', 'diamond'], ['오른쪽 화살표', 'rightArrow'], ['왼쪽 화살표', 'leftArrow'], ['위쪽 화살표', 'upArrow'], ['아래쪽 화살표', 'downArrow'], ['선', 'line'], ['별', 'star5'],
-];
+/** 굵기는 pt 로 고르고, 부품은 96분의 1인치로 셈한다. */
+const WIDTHS = [0.5, 1, 1.5, 2.25, 3, 4.5, 6];
+const DASHES: [string, StrokeDashType][] = [['곧은 선', 'solid'], ['점선', 'sysDot'], ['짧은 줄 점선', 'dash'], ['긴 줄 점선', 'lgDash'], ['줄과 점', 'dashDot']];
+const HEADS: [string, ConnectorArrowType, ConnectorArrowType][] = [['화살표 없음', 'none', 'none'], ['끝에 화살표', 'none', 'triangle'], ['시작에 화살표', 'triangle', 'none'], ['양쪽 화살표', 'triangle', 'triangle'], ['끝에 동그라미', 'none', 'oval']];
 const TABLES: [columns: number, rows: number][] = [[2, 2], [2, 4], [3, 3], [3, 5], [4, 4], [4, 6], [5, 5], [6, 8]];
 
 /**
@@ -26,13 +32,12 @@ export class SlideBar extends Toolbar {
   private root: ShadowRoot;
   private known = new Map<string, HTMLElement>();
 
-  constructor(host: HTMLElement, viewer: PptxViewerInstance, root: ShadowRoot, size: () => { width: number; height: number }, back: () => void) {
+  constructor(host: HTMLElement, viewer: PptxViewerInstance, root: ShadowRoot, size: () => { width: number; height: number }, board: Board, back: () => void) {
     super(back);
     this.root = root;
     const insertTable = (columns: number, rows: number) => {
-      const made = blankTable(columns, rows, size().width, size().height);
-      viewer.addElement(made);
-      viewer.selectElements([made.id]);
+      const id = viewer.addElement(blankTable(columns, rows, size().width, size().height));
+      if (id) viewer.selectElements([id]);
     };
     const skipped = () => !!viewer.getSlides()[viewer.getCurrentSlide()]?.hidden;
     const some = () => viewer.getSelectedElementIds().length > 0;
@@ -54,7 +59,7 @@ export class SlideBar extends Toolbar {
       ),
       this.group(
         this.press('text', '글 상자 넣기', { run: () => this.insert({ kind: 'command', value: 'textBox' }), enabled: () => true }, '글 상자'),
-        this.menu('shape', '도형 넣기', '도형', SHAPES.map(([name, shape]) => [name, { run: () => this.ask('home.drawing.shapes', shape), enabled: () => true }])),
+        this.shapes(board),
         this.press('picture', '이 PC 의 그림 넣기', { run: () => this.insert({ kind: 'command', value: 'image' }), enabled: () => true }, '그림', true),
         this.menu('grid', '표 넣기', '표', TABLES.map(([columns, rows]) => [`${columns}열 ${rows}행`, { run: () => insertTable(columns, rows), enabled: () => true }])),
       ),
@@ -79,7 +84,8 @@ export class SlideBar extends Toolbar {
       ),
       this.group(
         this.palette('fill', '도형 안의 색', FILLS, (value) => this.ask('home.drawing.shapeFill', value), '채우기', some),
-        this.palette('outline', '도형 테두리 색', FILLS, (value) => this.ask('home.drawing.shapeOutline', value), '테두리', some),
+        this.palette('outline', '선과 도형 테두리의 색', FILLS, (value) => this.ask('home.drawing.shapeOutline', value), '선 색', some),
+        this.lineLook(viewer),
         this.menu('arrange', '겹친 차례와 줄 맞추기', '배치', [
           arrange('맨 앞으로', 'front'), arrange('앞으로', 'forward'), arrange('뒤로', 'backward'), arrange('맨 뒤로', 'back'),
           arrange('왼쪽 끝 맞추기', 'left'), arrange('가로 가운데 맞추기', 'centerH'), arrange('오른쪽 끝 맞추기', 'right'), arrange('위쪽 끝 맞추기', 'top'), arrange('세로 가운데 맞추기', 'middle'), arrange('아래쪽 끝 맞추기', 'bottom'),
@@ -93,6 +99,46 @@ export class SlideBar extends Toolbar {
         this.press('replace', '찾아 바꾸기 (Ctrl+H)', { run: () => this.ask('home.editing.replace'), enabled: () => true }, '찾아 바꾸기', true),
       ),
     );
+  }
+
+  /** 그림으로 고르는 도형. 고른 뒤 슬라이드에서 끌어 그린다. 키보드로 고르면 한가운데에 바로 넣는다. */
+  private shapes(board: Board): HTMLElement {
+    const panel = element('span', { className: 'edit-shapes' });
+    for (const [group, shapes] of SHAPES) {
+      const buttons = shapes.map(([name, kind]) => {
+        const made = element('button', { type: 'button', title: name, ariaLabel: name });
+        made.onclick = (event) => {
+          panel.hidePopover();
+          if (event.detail) board.draw(kind, name);
+          else board.put(kind);
+          this.refresh();
+        };
+        made.append(iconOf(kind));
+        made.onmousedown = (event) => event.preventDefault();
+        return made;
+      });
+      panel.append(element('strong', {}, group), element('span', {}, ...buttons));
+    }
+    return this.opens('shape', '도형 넣기', '도형', panel);
+  }
+
+  /** 고른 선과 도형 테두리의 굵기, 점선, 화살표 */
+  private lineLook(viewer: PptxViewerInstance): HTMLElement {
+    const chosen = () => viewer.getElements().filter((each) => viewer.getSelectedElementIds().includes(each.id) && (['shape', 'text', 'image', 'picture'].includes(each.type) || isLine(each)));
+    const change = (name: string, look: Partial<ShapeStyle>, lines = false): [string, Deed] => {
+      const fit = () => chosen().filter((each) => !lines || isLine(each));
+      const styleOf = (each: object) => (each as { shapeStyle?: ShapeStyle }).shapeStyle;
+      return [name, {
+        run: () => viewer.updateElements(fit().map((each) => ({ slideId: viewer.getSlides()[viewer.getCurrentSlide()].id, elementId: each.id, patch: { shapeStyle: { ...styleOf(each), ...(!isLine(each) && !styleOf(each)?.strokeColor && { strokeColor: '#404040' }), ...look } } }))),
+        enabled: () => fit().length > 0,
+        pressed: () => fit().length > 0 && fit().every((each) => Object.entries(look).every(([key, value]) => (styleOf(each)?.[key as keyof ShapeStyle] ?? (key === 'strokeDash' ? 'solid' : 'none')) === value)),
+      }];
+    };
+    return this.menu('line-look', '선의 굵기와 점선, 화살표', '선 모양', [
+      ...WIDTHS.map((width) => change(`굵기 ${width}pt`, { strokeWidth: (width * 4) / 3 })),
+      ...DASHES.map(([name, strokeDash]) => change(name, { strokeDash })),
+      ...HEADS.map(([name, connectorStartArrow, connectorEndArrow]) => change(name, { connectorStartArrow, connectorEndArrow }, true)),
+    ]);
   }
 
   /** 감춘 도구 줄에서 그 일을 맡은 것. 단추이거나 값을 고르는 칸이다. */

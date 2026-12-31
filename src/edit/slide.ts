@@ -4,6 +4,7 @@ import { translationsKo } from 'pptx-vanilla-viewer/i18n/ko';
 import look from 'pptx-vanilla-viewer/styles.css?inline';
 import type { Editor, EditState, Spot } from './editor.ts';
 import { checkPackage, tallySlides } from './guard.ts';
+import { Board, BOARD_LOOK } from './board.ts';
 import { SlideBar } from './slide-bar.ts';
 import { followLayout, fontPairs, isBullet, tidyDeck, withBullets } from './slide-fix.ts';
 import { mendStore } from './slide-store.ts';
@@ -106,6 +107,7 @@ export class SlideEditor implements Editor {
   private pairs: ReadonlySet<string>;
   private unfollow: () => void;
   private size: () => { width: number; height: number };
+  private board: Board;
   /** 글을 적고 있는 칸. 그 글은 문서에 아직 들어가지 않았다. */
   private typed: HTMLElement | undefined;
 
@@ -114,6 +116,7 @@ export class SlideEditor implements Editor {
     this.viewer = viewer;
     this.root = root;
     this.size = mendStore(viewer);
+    this.board = new Board(root, viewer, this.size);
     this.unfollow = followStyles(root);
     root.addEventListener('keydown', removeSlides);
     for (const kind of ['click', 'change']) root.addEventListener(kind, showQuestion);
@@ -142,12 +145,15 @@ export class SlideEditor implements Editor {
     // N-Vkit 의 단추 모양이 부품에 섞이지 않게 따로 둔다.
     const root = host.attachShadow({ mode: 'open' });
     const style = document.createElement('style');
-    style.textContent = `${look}\n${HIDE}`;
+    style.textContent = `${look}\n${HIDE}\n${BOARD_LOOK}`;
     const place = document.createElement('div');
     place.style.height = '100%';
     root.append(style, place);
     let editor: SlideEditor | undefined;
-    const tell = () => editor?.onChange?.(editor.state);
+    const tell = () => {
+      editor?.board.refresh();
+      editor?.onChange?.(editor.state);
+    };
     let settle!: { resolve: () => void; reject: (error: unknown) => void };
     const opened = new Promise<void>((resolve, reject) => (settle = { resolve, reject }));
     const viewer = createPptxViewer(place, {
@@ -226,7 +232,7 @@ export class SlideEditor implements Editor {
   }
 
   tools(host: HTMLElement): () => void {
-    const bar = new SlideBar(host, this.viewer, this.root, this.size, () => this.focus());
+    const bar = new SlideBar(host, this.viewer, this.root, this.size, this.board, () => this.focus());
     return () => bar.refresh();
   }
 
@@ -293,6 +299,7 @@ export class SlideEditor implements Editor {
   }
 
   close(): void {
+    this.board.close();
     this.unfollow();
     this.viewer.destroy();
   }

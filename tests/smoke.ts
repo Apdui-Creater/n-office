@@ -693,6 +693,24 @@ async function editWord(home: Target): Promise<void> {
   await sleep(1000);
   await save(target);
   check((await bodyOf(file)).includes('더'), '파일이 풀린 뒤 저장');
+  // 수정내역을 기록하고, 목록에서 그것을 버린다.
+  const mark = (title: string) => evaluate(target, `document.querySelector('.edit-bar button[title^="${title}"]').click()`);
+  await mark('켜면 지금부터');
+  await type(target, '남길 글');
+  if (await evaluate<boolean>(target, `document.querySelector('.edit-changes').hidden`)) await mark('수정내역을 보고');
+  const card = `[...document.querySelectorAll('.change-card')].find((each) => each.textContent.includes('남길 글'))`;
+  const listed = await until('수정내역', async () => (await evaluate<string | undefined>(target, `${card}?.textContent`)) || undefined);
+  check(/^넣음 N-Vkit 사용자 · \d{4}-/.test(listed), '기록을 켜고 쓴 글이 수정내역 목록에 나옴', listed);
+  await shoot(target, 'edit-changes');
+  await save(target);
+  const tracked = await bodyOf(file);
+  check(/<w:ins [^>]*w:author="N-Vkit 사용자"[^>]*w:date="[^".]*:00Z"/.test(tracked), '기록한 것을 Word 의 수정내역으로 저장', tracked.match(/<w:ins [^>]*>/)?.[0]);
+  await evaluate(target, `${card}.querySelector('button[title^="이 수정을 버"]').click()`);
+  await until('버린 뒤', async () => (await evaluate<boolean>(target, `!${card}`)) || undefined);
+  await save(target);
+  const refused = await bodyOf(file);
+  check(!refused.includes('남길 글') && refused.includes('고친글자'), '[적용 안 함]을 누르면 그 글만 빠짐');
+  await mark('켜면 지금부터');
   // 고치는 사이에 다른 프로그램이 같은 파일을 저장하면 덮어쓰지 않고 묻는다.
   const others = await JSZip.loadAsync(readFileSync(file)).then((zip) => zip.file('docProps/남.txt', '남이 고친 것').generateAsync({ type: 'nodebuffer' }));
   writeFileSync(file, others);
@@ -1000,7 +1018,31 @@ async function editSlide(home: Target): Promise<void> {
   await tool(target, '굵게');
   await until('굵게', async () => (await evaluate<boolean>(target, `document.querySelector('.edit-bar [title^="굵게"]').ariaPressed === 'true'`)) || undefined);
   await evaluate(target, `(() => { const font = document.getElementById('font-name'); font.focus(); font.value = '나눔고딕'; font.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', cancelable: true })); })()`);
-  await evaluate(target, `[...document.querySelectorAll('.edit-bar [popover] button')].find((each) => each.textContent === '별').click()`);
+  await evaluate(target, `document.querySelector('.edit-shapes button[title="별"]').click()`);
+  // 화살표를 골라 슬라이드에서 끌어 긋고, 끝을 옮긴다. 선에는 상자가 아니라 양 끝의 점만 있어야 한다.
+  const drag = async (from: { x: number; y: number }, to: { x: number; y: number }) => {
+    const mouse = (type: string, at: object, buttons: number) => command(target, 'Input.dispatchMouseEvent', { type, ...at, button: type === 'mouseMoved' && !buttons ? 'none' : 'left', buttons, clickCount: 1 });
+    await mouse('mouseMoved', from, 0);
+    await mouse('mousePressed', from, 1);
+    for (const part of [0.3, 0.6, 1]) await mouse('mouseMoved', { x: from.x + (to.x - from.x) * part, y: from.y + (to.y - from.y) * part }, 1);
+    await mouse('mouseReleased', to, 0);
+  };
+  const spots = await evaluate<{ x: number; y: number }[]>(target, `(() => { const { x, y, width, height } = document.querySelector('.edit-paper').shadowRoot.querySelector('.pptxv-stage-wrap').getBoundingClientRect(); return [[.1, .06], [.5, .06], [.7, .12]].map(([a, b]) => ({ x: x + width * a, y: y + height * b })); })()`);
+  /** 고른 선의 두 끝, 보이는 상자 */
+  const held = () => evaluate<{ ends: { x: number; y: number }[]; box: boolean }>(target, `(() => { const root = document.querySelector('.edit-paper').shadowRoot; const box = root.querySelector('.pptxv-sel-box'); return { ends: [...root.querySelectorAll('.nv-end')].map((each) => { const { x, y, width, height } = each.getBoundingClientRect(); return { x: x + width / 2, y: y + height / 2 }; }), box: !box.hidden && getComputedStyle(box).visibility === 'visible' }; })()`);
+  // 앞에서 별을 넣어 부품의 상자가 떠 있다. 도구 줄을 실제로 눌러야 그리기로 들어간다.
+  const center = (selector: string) => evaluate<{ x: number; y: number }>(target, `(() => { const { x, y, width, height } = document.querySelector('${selector}').getBoundingClientRect(); return { x: x + width / 2, y: y + height / 2 }; })()`);
+  for (const selector of ['.edit-bar button[title="도형 넣기"]', '.edit-shapes button[title="화살표"]']) {
+    const at = await center(selector);
+    for (const type of ['mousePressed', 'mouseReleased']) await command(target, 'Input.dispatchMouseEvent', { type, ...at, button: 'left', buttons: 1, clickCount: 1 });
+    await sleep(300);
+  }
+  await drag(spots[0], spots[1]);
+  const drawn = await until('그은 선의 두 끝', async () => ((found) => (found.ends.length === 2 ? found : undefined))(await held()));
+  check(!drawn.box, '선을 고르면 상자 없이 양 끝의 점만 보임', drawn);
+  await drag(drawn.ends[1], spots[2]);
+  const pulled = await until('옮긴 끝', async () => ((found) => (found.ends.length === 2 && Math.hypot(found.ends[1].x - spots[2].x, found.ends[1].y - spots[2].y) < 20 ? found : undefined))(await held()));
+  check(Math.hypot(pulled.ends[0].x - drawn.ends[0].x, pulled.ends[0].y - drawn.ends[0].y) < 3, '선의 한쪽 끝을 끌면 다른 끝은 그대로임', [drawn, pulled]);
   const shown = await shownOn(target);
   check(shown.includes('찾아 바꾸기') && !/Microsoft|Office|OneDrive|Copilot|검토|디자인/.test(shown), '발표 자료를 고치는 화면에 N-Vkit 의 도구만 보임');
   await shoot(target, 'edit-slide');
@@ -1008,6 +1050,7 @@ async function editSlide(home: Target): Promise<void> {
   const [before, after] = [await partsOf('tests/fixtures/elements.pptx'), await partsOf(file)];
   const written = after.slides.find((xml) => xml.includes('고친글자')) ?? '';
   check(/ b="1"/.test(written) && written.includes('prst="star5"') && /<a:ea typeface="나눔고딕"/.test(written), '발표 자료의 글과 모양을 고치고 도형을 넣어 원본에 저장');
+  check(/<p:cxnSp>.*?prst="straightConnector1".*?<a:tailEnd type="triangle"/s.test(written), '그은 화살표를 이어지는 선으로 저장', written.match(/<p:cxnSp>.*?<\/p:cxnSp>/s)?.[0]);
   check(after.slides.length === before.slides.length && after.names.length === before.names.length, '고치지 않은 슬라이드와 차트, 노트가 남음', after.names);
   const kept = await movesOf(await JSZip.loadAsync(readFileSync(file)));
   check(Object.values(moves).every((lines) => lines.length > 80) && isDeepStrictEqual(kept, moves), '화면 전환의 효과와 시간, 애니메이션의 순서와 대상 도형이 그대로임', [moves, kept]);

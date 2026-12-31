@@ -649,5 +649,30 @@ textarea:focus-visible, input:focus-visible { outline: 0; border-color: var(--ac
 .edit-menu { position: fixed; inset: auto; min-width: 168px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); background: #fff; }
 .edit-menu:popover-open { display: grid; }
 .edit-bar .edit-menu button { justify-content: flex-start; padding: 6px 10px; text-align: left; }
-.edit-paper { flex: 1; min-height: 0; --office-accent: var(--accent); }
+.edit-shapes { position: fixed; inset: auto; width: 326px; max-height: calc(100vh - 170px); overflow: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); background: #fff; }
+.edit-shapes:popover-open { display: grid; gap: 4px; }
+.edit-shapes strong { margin-top: 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.edit-shapes > span { display: grid; grid-template-columns: repeat(8, 1fr); gap: 2px; }
+.edit-bar .edit-shapes button { padding: 5px 4px; border-radius: 6px; }
+.edit-shapes svg { width: 26px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round; }
+.edit-body { flex: 1; display: flex; min-height: 0; }
+.edit-changes { flex: none; display: flex; flex-direction: column; gap: 8px; width: 300px; box-sizing: border-box; padding: 12px; border-left: 1px solid var(--line); background: #fff; }
+.edit-changes[hidden] { display: none; }
+.change-head { display: flex; align-items: center; justify-content: space-between; }
+.change-head button { padding: 4px; border-color: transparent; background: none; }
+.change-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.change-row button { padding: 4px 10px; font-size: 13px; }
+.change-row select, .change-name input { flex: 1; min-width: 0; height: 30px; padding: 0 8px; background: #fff; font: inherit; }
+.change-list { flex: 1; min-height: 0; overflow: auto; display: grid; align-content: start; gap: 8px; }
+.change-note:empty { display: none; }
+.change-note { margin: 0; font-size: 12px; }
+.change-note, .change-list p { color: var(--muted); }
+.change-card { display: grid; gap: 6px; padding: 9px; border: 1px solid var(--line); border-radius: 10px; }
+.edit-changes .change-what { display: grid; justify-content: start; justify-items: start; gap: 3px; padding: 0; border: 0; background: none; text-align: left; overflow-wrap: anywhere; }
+.change-who { color: var(--muted); font-size: 12px; }
+.change-who b { color: var(--accent); }
+.change-what del { color: #b3261e; }
+.change-what ins { color: #0b57d0; }
+.change-name { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+.edit-paper { flex: 1; min-width: 0; min-height: 0; --office-accent: var(--accent); }
 .edit-history { display: grid; gap: 6px; max-height: 40vh; overflow: auto; }

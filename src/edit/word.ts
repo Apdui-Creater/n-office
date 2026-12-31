@@ -1,11 +1,13 @@
 import type { EditorView } from 'prosemirror-view';
 import { createWordEditorState, loadDocument, mountEditor, type EditorBinding } from 'docx-vanilla-viewer';
 import { WordBar } from './bar.ts';
+import { authorName, ChangesPane, type Display } from './changes.ts';
 import { Controls } from './controls.ts';
 import { nameDialogs } from './dialogs.ts';
 import type { Editor, EditState, Spot } from './editor.ts';
 import { keepLookOnEnter } from './enter.ts';
 import { followKoreanFonts } from './fonts.ts';
+import { countOutside, tidyTracks } from './tracks.ts';
 import { solid } from './spot.ts';
 import { checkPackage, tally } from './guard.ts';
 
@@ -30,6 +32,9 @@ export class WordEditor implements Editor {
   private controls: Controls;
   private binding: EditorBinding;
   private stop: () => void;
+  private changes: ChangesPane;
+  /** 이 창에서 수정내역에 적은 이름 */
+  private authors = new Set<string>();
   /** 마지막으로 글을 쓰던 자리. 본문과 머리말, 표가 저마다 다른 칸일 수 있다. */
   private writing: HTMLElement | undefined;
 
@@ -48,8 +53,32 @@ export class WordEditor implements Editor {
       const { ctrlKey, code } = event as KeyboardEvent;
       if (ctrlKey && code === 'KeyH') this.controls.startSearch();
     }, { capture: true });
+    const { element } = binding;
+    const { authors } = this;
+    authors.add(element.reviewAuthor);
+    this.changes = new ChangesPane({
+      view: () => this.view,
+      get display() {
+        return element.reviewDisplay as Display;
+      },
+      set display(value) {
+        element.reviewDisplay = value;
+      },
+      get author() {
+        return element.reviewAuthor;
+      },
+      set author(value) {
+        element.reviewAuthor = value;
+        authors.add(value);
+      },
+      outside: () => countOutside(element.documentModel),
+      back: () => this.focus(),
+    });
     const state = createWordEditorState(binding.element);
-    const stop = state.subscribe(() => this.onChange?.(this.state));
+    const stop = state.subscribe(() => {
+      this.changes.refresh();
+      this.onChange?.(this.state);
+    });
     this.stop = () => (unname(), stop(), state.dispose());
     binding.element.addEventListener('document-change', () => this.onEdit?.());
   }
@@ -69,8 +98,8 @@ export class WordEditor implements Editor {
     const { element } = binding;
     element.googleFonts = false;
     element.emailProvider = false;
-    // 오른쪽 단추로 단 메모의 작성자
-    element.reviewAuthor = 'N-Vkit 사용자';
+    // 수정내역과 메모의 작성자
+    element.reviewAuthor = authorName();
     const editor = new WordEditor(binding);
     try {
       await binding.load(data);
@@ -78,6 +107,10 @@ export class WordEditor implements Editor {
       const { view } = element as unknown as { view: EditorView };
       followKoreanFonts(view);
       keepLookOnEnter(view, (style) => element.documentModel?.paragraphStyles?.styles?.[style]?.next);
+      // 수정내역이 든 문서는 목록을 펼쳐 둔다.
+      host.after(editor.changes.host);
+      editor.changes.read();
+      if (editor.changes.any) editor.changes.toggle(true);
       return editor;
     } catch (error) {
       editor.close();
@@ -141,7 +174,8 @@ export class WordEditor implements Editor {
   }
 
   tools(host: HTMLElement): () => void {
-    const bar = new WordBar(host, this.controls, () => this.focus());
+    const bar = new WordBar(host, this.controls, this.changes, () => this.focus());
+    this.changes.onToggle = () => bar.refresh();
     return () => bar.refresh();
   }
 
@@ -160,7 +194,9 @@ export class WordEditor implements Editor {
   }
 
   async bytes(): Promise<Uint8Array> {
-    return new Uint8Array(await (await this.binding.save()).arrayBuffer());
+    const data = new Uint8Array(await (await this.binding.save()).arrayBuffer());
+    this.changes.read();
+    return this.changes.any ? tidyTracks(data, this.authors) : data;
   }
 
   async checked(missing: Set<string>): Promise<Uint8Array> {
@@ -203,6 +239,7 @@ export class WordEditor implements Editor {
   }
 
   close(): void {
+    this.changes.close();
     this.stop();
     this.binding.destroy();
   }

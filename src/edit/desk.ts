@@ -95,7 +95,7 @@ export class Desk {
     this.edits = 0;
     const paper = element('div', { className: 'edit-paper' });
     const bar = element('div', { className: 'edit-bar', role: 'toolbar', ariaLabel: '글자와 문단 모양' });
-    this.host.replaceChildren(this.top(), bar, paper);
+    this.host.replaceChildren(this.top(), bar, element('div', { className: 'edit-body' }, paper));
     drawIcons(this.host);
     this.say('문서를 여는 중입니다…');
     const editor = (this.editor = await EDITORS[format](paper, content, name).catch(async (error) => {

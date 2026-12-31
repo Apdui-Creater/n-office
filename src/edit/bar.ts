@@ -1,4 +1,5 @@
 import { element } from '../dom.ts';
+import type { ChangesPane } from './changes.ts';
 import type { Action, Controls } from './controls.ts';
 import { COLORS, fonts, Toolbar, type Deed, type Swatch } from './tools.ts';
 
@@ -12,7 +13,7 @@ const LIGHTS: Swatch[] = [
 export class WordBar extends Toolbar {
   private controls: Controls;
 
-  constructor(host: HTMLElement, controls: Controls, back: () => void) {
+  constructor(host: HTMLElement, controls: Controls, changes: ChangesPane, back: () => void) {
     super(back);
     this.controls = controls;
     this.fill(
@@ -46,6 +47,10 @@ export class WordBar extends Toolbar {
         this.press('letters', '글자 모양 자세히', this.deed({ type: 'formatDialog', kind: 'font' }), '글자', true),
         this.press('paragraph', '문단 모양 자세히', this.deed({ type: 'formatDialog', kind: 'paragraph' }), '문단', true),
         this.press('replace', '찾아 바꾸기 (Ctrl+H)', this.searching(), '찾아 바꾸기', true),
+      ),
+      this.group(
+        this.press('track', '켜면 지금부터 고치는 것을 누가 언제 바꾸었는지 기록합니다', this.deed({ type: 'review', key: 'trackChanges' }, true), '변경 기록'),
+        this.press('changes', '수정내역을 보고 적용하거나 버리기', { run: () => changes.toggle(), enabled: () => true, pressed: () => changes.shown }, '수정내역', true),
       ),
     );
   }

@@ -117,7 +117,7 @@ export class Toolbar {
   }
 
   /** 누르면 아래로 펼쳐지는 칸. 안에서 고르면 닫힌다. */
-  private opens(icon: string, title: string, label: string, panel: HTMLElement, enabled?: () => boolean): HTMLElement {
+  protected opens(icon: string, title: string, label: string, panel: HTMLElement, enabled?: () => boolean): HTMLElement {
     panel.popover = 'auto';
     const opener = button('', () => undefined, { title, ariaLabel: label || title, ariaHasPopup: 'true' });
     // 이어 두지 않으면, 펼친 채로 다시 누를 때 닫혔다가 바로 다시 열린다.

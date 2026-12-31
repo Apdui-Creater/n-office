@@ -1,0 +1,256 @@
+import type { Node } from 'prosemirror-model';
+import type { EditorView } from 'prosemirror-view';
+import { acceptAllChanges, acceptRevisionRange, collectRevisionRanges, goToNextChange, goToPreviousChange, rejectAllChanges, rejectRevisionRange, type RevisionRange } from 'ooxml-core/docx/ui';
+import { button, element } from '../dom.ts';
+import { drawIcons } from '../icons.ts';
+import { prefs, savePrefs } from '../prefs.ts';
+import { groupRanges, whenOf } from './tracks.ts';
+
+/** 목록의 한 줄. 지우고 그 자리에 새로 적은 것은 하나로 묶는다. */
+export interface Change {
+  ranges: RevisionRange[];
+  kind: string;
+  author: string;
+  /** "2026-12-01 10:00". 모르면 빈 글 */
+  when: string;
+  removed: string;
+  added: string;
+}
+
+const KINDS: Record<RevisionRange['kind'], string> = {
+  insert: '넣음', delete: '지움', formatChange: '글자 모양', paragraphChange: '문단 모양', numberingChange: '번호 모양', paragraphMark: '문단 나눔', sectionChange: '페이지 모양', tableChange: '표 모양', cellInsert: '칸 넣음', cellDelete: '칸 지움', cellMerge: '칸 합침',
+};
+
+/** 속성 안에서 그 번호의 수정내역을 찾는다. */
+function stampIn(value: unknown, id: string, depth = 0): { date?: unknown; dateUtc?: unknown } | undefined {
+  if (!value || typeof value !== 'object' || depth > 4) return undefined;
+  const found = value as { id?: unknown; date?: unknown; dateUtc?: unknown };
+  if (String(found.id) === id && (found.date || found.dateUtc)) return found;
+  for (const each of Object.values(value)) {
+    const inside = stampIn(each, id, depth + 1);
+    if (inside) return inside;
+  }
+  return undefined;
+}
+
+function stampOf(doc: Node, { id, from, to, tablePos, paragraphPos }: RevisionRange): string {
+  let found: { date?: unknown; dateUtc?: unknown } | undefined;
+  const start = Math.max(0, tablePos ?? paragraphPos ?? from - 1);
+  doc.nodesBetween(start, Math.min(doc.content.size, Math.max(to, start + 1)), (node) => {
+    if (found) return false;
+    found = node.marks.map(({ attrs }) => stampIn(attrs, id)).find(Boolean) ?? stampIn(node.attrs, id);
+    return !found;
+  });
+  return whenOf(found ?? {});
+}
+
+export function listChanges(doc: Node): Change[] {
+  return groupRanges(collectRevisionRanges(doc)).map((ranges) => {
+    const [first] = ranges;
+    // 글자마다 따로 적힌 것은 붙이고, 문단이 바뀌면 띄운다.
+    const written = (kind: RevisionRange['kind']) => ranges.filter((range) => range.kind === kind).map(({ from, to }, i, all) => (i && from !== all[i - 1].to ? ' ' : '') + doc.textBetween(from, to, ' ', ' ')).join('').trim();
+    const [removed, added] = [written('delete'), written('insert')];
+    const kinds = new Set(ranges.map((range) => range.kind));
+    const kind = first.move ? (first.kind === 'delete' ? '옮겨 감' : '옮겨 옴') : first.rowPos !== undefined ? `표의 줄 ${KINDS[first.kind]}` : kinds.has('delete') && kinds.has('insert') ? '바꿈' : KINDS[kinds.has('insert') ? 'insert' : kinds.has('delete') ? 'delete' : first.kind];
+    const plain = removed || added ? '' : doc.textBetween(Math.max(0, first.paragraphPos ?? first.from), first.to, ' ', ' ').trim();
+    return { ranges, kind, author: first.author || '이름 없음', when: stampOf(doc, first), removed, added: added || plain };
+  });
+}
+
+/** 한 줄에 묶인 것을 한꺼번에 적용하거나 되돌린다. 되돌리기도 한 번에 되게 한 번의 고침으로 모은다. */
+export function settle(view: EditorView, { ranges }: Change, accept: boolean): void {
+  const act = accept ? acceptRevisionRange : rejectRevisionRange;
+  if (ranges.length === 1) return act(view, ranges[0]);
+  let { state } = view;
+  const all = state.tr;
+  // 뒤에서부터 하면 앞의 자리가 밀리지 않는다.
+  for (const range of [...ranges].reverse()) {
+    const stage = {
+      editable: view.editable,
+      get state() {
+        return state;
+      },
+      dispatch(tr: typeof all) {
+        for (const step of tr.steps) all.step(step);
+        for (const [key, value] of Object.entries((tr as unknown as { meta: Record<string, unknown> }).meta)) all.setMeta(key, value);
+        state = state.apply(tr);
+      },
+    };
+    act(stage as unknown as EditorView, range);
+  }
+  view.dispatch(all.scrollIntoView());
+}
+
+export type Display = 'all' | 'final' | 'original';
+const DISPLAYS: [Display, string][] = [['all', '모두 표시'], ['final', '적용한 모습'], ['original', '고치기 전 모습']];
+
+/** 목록에 한 번에 그리는 수. 처리하면 다음 것이 올라온다. */
+const MOST = 200;
+
+/** Word 편집 부품에서 목록이 쓰는 것 */
+export interface Reviewed {
+  view(): EditorView;
+  display: Display;
+  author: string;
+  /** 머리말, 꼬리말, 각주에 든 수정내역의 수. 목록에는 본문의 것만 든다. */
+  outside(): number;
+  back(): void;
+}
+
+/** 문서 오른쪽의 수정내역 목록. 누가 언제 무엇을 바꾸었는지 보고, 하나씩 또는 모두 적용하거나 되돌린다. */
+export class ChangesPane {
+  readonly host = element('aside', { className: 'edit-changes', hidden: true, ariaLabel: '수정내역' });
+  onToggle?: () => void;
+  private deck: Reviewed;
+  private title = element('strong');
+  private list = element('div', { className: 'change-list' });
+  private who = element('select', { title: '이 사람이 바꾼 것만 보기', ariaLabel: '바꾼 사람' });
+  private whole: HTMLElement;
+  private changes: Change[] = [];
+  private drawn: Node | undefined;
+  private waiting = 0;
+  private outside = 0;
+  private note = element('p', { className: 'change-note' });
+
+  constructor(deck: Reviewed) {
+    this.deck = deck;
+    const display = element('select', { title: '수정내역을 문서에 보이는 방법', ariaLabel: '수정내역 보기' }, ...DISPLAYS.map(([value, name]) => element('option', { value }, name)));
+    display.value = deck.display;
+    display.onchange = () => {
+      deck.display = display.value as Display;
+      this.draw();
+      deck.back();
+    };
+    this.who.onchange = () => this.draw();
+    const go = (move: (view: EditorView) => boolean) => () => {
+      move(deck.view());
+      deck.back();
+    };
+    this.whole = element('span', { className: 'change-row' }, button('모두 적용', () => this.all(true), { title: '목록에 있는 수정을 모두 받아들입니다. 되돌리기로 되살릴 수 있습니다.' }), button('모두 적용 안 함', () => this.all(false), { title: '목록에 있는 수정을 모두 버리고 고치기 전으로 돌립니다. 되돌리기로 되살릴 수 있습니다.' }));
+    const name = element('input', { value: deck.author, maxLength: 60, autocomplete: 'off', spellcheck: false, ariaLabel: '내 이름' });
+    name.onchange = () => {
+      savePrefs({ author: name.value.trim() });
+      deck.author = authorName();
+      name.value = deck.author;
+    };
+    const close = button('', () => this.toggle(false), { title: '수정내역 닫기', className: 'icon-button' });
+    close.dataset.icon = 'drop';
+    this.host.append(
+      element('div', { className: 'change-head' }, this.title, close),
+      element('div', { className: 'change-row' }, display, this.who),
+      element('div', { className: 'change-row' }, button('이전', go(goToPreviousChange), { title: '앞에 있는 수정으로 가기' }), button('다음', go(goToNextChange), { title: '뒤에 있는 수정으로 가기' }), this.whole),
+      this.note,
+      this.list,
+      element('label', { className: 'change-name', title: '[변경 기록]을 켜고 고치면 이 이름으로 적힙니다. 받는 사람도 봅니다.' }, '기록에 남길 내 이름', name),
+    );
+    drawIcons(this.host);
+  }
+
+  /** 문서에 수정내역이 있는가 */
+  get any(): boolean {
+    return this.changes.length + this.outside > 0;
+  }
+
+  /** 머리말 등을 세려면 문서 전체를 훑어야 해서, 달라질 만할 때만 센다. */
+  private count(): void {
+    this.outside = this.deck.outside();
+  }
+
+  get shown(): boolean {
+    return !this.host.hidden;
+  }
+
+  toggle(shown = !this.shown): void {
+    this.host.hidden = !shown;
+    if (shown) this.count();
+    this.draw();
+    this.onToggle?.();
+  }
+
+  /** 글을 칠 때마다 불린다. 문서가 바뀌었을 때만, 잠깐 쉴 때 다시 그린다. */
+  refresh(): void {
+    if (this.waiting || this.drawn === this.deck.view().state.doc) return;
+    this.waiting = window.setTimeout(() => {
+      this.waiting = 0;
+      this.read(this.outside > 0);
+    }, this.drawn ? 250 : 0);
+  }
+
+  read(full = true): void {
+    const { doc } = this.deck.view().state;
+    this.drawn = doc;
+    this.changes = listChanges(doc);
+    if (full) this.count();
+    this.draw();
+    this.onToggle?.();
+  }
+
+  close(): void {
+    clearTimeout(this.waiting);
+    this.waiting = -1;
+  }
+
+  private get chosen(): Change[] {
+    const { value } = this.who;
+    return value ? this.changes.filter(({ author }) => author === value) : this.changes;
+  }
+
+  private draw(): void {
+    const authors = [...new Set(this.changes.map(({ author }) => author))];
+    const kept = authors.includes(this.who.value) ? this.who.value : '';
+    this.who.replaceChildren(element('option', { value: '' }, '모든 사람'), ...authors.map((value) => element('option', { value }, value)));
+    this.who.value = kept;
+    this.who.hidden = authors.length < 2;
+    const { chosen } = this;
+    this.title.textContent = `수정내역 ${chosen.length}개`;
+    for (const each of this.whole.querySelectorAll('button')) each.disabled = !chosen.length && !this.outside;
+    this.note.textContent = [
+      this.deck.display !== 'all' && '보이는 모습만 바꾼 것입니다. 수정내역은 문서에 그대로 남아 있습니다.',
+      this.outside && `머리말·꼬리말·각주에도 ${this.outside}개가 있습니다. 하나씩 고를 수는 없고 [모두 적용]과 [모두 적용 안 함]에 함께 들어갑니다.`,
+    ].filter(Boolean).join(' ');
+    this.list.replaceChildren(
+      ...chosen.slice(0, MOST).map((change) => this.card(change)),
+      ...(chosen.length > MOST ? [element('p', {}, `나머지 ${chosen.length - MOST}개는 위의 것을 처리하면 나타납니다.`)] : []),
+      ...(chosen.length || this.outside ? [] : [element('p', {}, '수정내역이 없습니다. 도구 줄의 [변경 기록]을 켜고 고치면 여기에 쌓입니다.')]),
+    );
+  }
+
+  private card(change: Change): HTMLElement {
+    const go = button('', () => this.show(change), { className: 'change-what', title: '누르면 문서의 그 자리로 갑니다' });
+    const cut = (text: string) => (text.length > 120 ? `${text.slice(0, 120)}…` : text);
+    go.append(
+      element('span', { className: 'change-who' }, element('b', {}, change.kind), ` ${change.author}${change.when ? ` · ${change.when}` : ''}`),
+      ...(change.removed ? [element('del', {}, cut(change.removed))] : []),
+      ...(change.added ? [element(/넣음|바꿈|옮겨 옴/.test(change.kind) ? 'ins' : 'span', {}, cut(change.added))] : []),
+    );
+    const act = (name: string, accept: boolean, title: string) => button(name, () => this.settle(change, accept), { title });
+    return element('div', { className: 'change-card' }, go, element('span', { className: 'change-row' }, act('적용', true, '이 수정을 받아들입니다'), act('적용 안 함', false, '이 수정을 버리고 고치기 전으로 돌립니다')));
+  }
+
+  /** 그 자리를 고르고 보이게 한다. */
+  private show({ ranges }: Change): void {
+    const view = this.deck.view();
+    const { doc, selection, tr } = view.state;
+    // 부품과 같은 prosemirror 의 것을 써야 해서 지금 고른 것의 종류에서 얻는다.
+    const kind = selection.constructor as unknown as { between?(from: unknown, to: unknown): typeof selection; near(at: unknown): typeof selection };
+    const [from, to] = [doc.resolve(ranges[0].from), doc.resolve(Math.min(doc.content.size, ranges.at(-1)!.to))];
+    view.dispatch(tr.setSelection(kind.between ? kind.between(from, to) : kind.near(from)).scrollIntoView());
+    this.deck.back();
+  }
+
+  private settle(change: Change, accept: boolean): void {
+    settle(this.deck.view(), change, accept);
+    this.read();
+    this.deck.back();
+  }
+
+  private all(accept: boolean): void {
+    const { value } = this.who;
+    const authors = value ? [...new Set(this.chosen.map(({ ranges }) => ranges[0].author))] : undefined;
+    (accept ? acceptAllChanges : rejectAllChanges)(this.deck.view(), authors && { authors });
+    this.read();
+    this.deck.back();
+  }
+}
+
+export const authorName = (): string => prefs().author || 'N-Vkit 사용자';

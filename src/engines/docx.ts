@@ -214,7 +214,7 @@ export async function openDocx(data: ArrayBuffer, { changes = false, askLarge }:
       complete: true,
       limits: [
         { text: '페이지 나눔이 Word와 다를 수 있습니다' },
-        ...(tracked ? [{ text: changes ? '변경 내용 추적: 넣은 글은 밑줄, 지운 글은 취소선' : '변경 내용 추적은 모두 적용한 모습입니다' }] : []),
+        ...(tracked ? [{ text: changes ? '변경 내용 추적: 넣은 글은 밑줄, 지운 글은 취소선' : '수정내역은 모두 적용한 모습입니다. [수정]을 누르면 하나씩 보고 고를 수 있습니다' }] : []),
       ],
       async render(index, host, scale) {
         const { section } = build(pages[index]);

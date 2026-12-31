@@ -13,6 +13,11 @@ import type { DocumentError } from '../src/errors.ts';
 import { blankTable, easeText, followLayout, isBullet, promptOf, withBullets } from '../src/edit/slide-fix.ts';
 import { keepSections } from '../src/edit/slide-store.ts';
 import { pageOf, spotOf } from '../src/edit/spot.ts';
+import { evaluatePresetShape } from 'ooxml-core/pptx';
+import type { RevisionRange } from 'ooxml-core/docx/ui';
+import { dragged, endsOf, isLine, moved, steady, strip, type Line } from '../src/edit/lines.ts';
+import { SHAPES, shapeAt, shapeBetween } from '../src/edit/shapes.ts';
+import { countOutside, evenStamps, groupRanges, whenOf } from '../src/edit/tracks.ts';
 import { addMoves, movesOf, pivotsOf } from './kept.ts';
 import { checkDocx, isOwn, isXml, measure, neededParts } from '../src/engines/docx-safe.ts';
 
@@ -355,4 +360,70 @@ test('피벗과 애니메이션을 견주는 시험이 작은 차이도 알아�
   for (const [from, to] of [['p14:dur="1250"', 'p14:dur="1251"'], ['thruBlk="1"', 'thruBlk="0"'], ['advTm="3000"', 'advTm="0"'], ['dur="1500"', 'dur="500"'], ['filter="fade"', 'filter="wipe(left)"'], ['nodeType="afterEffect"', 'nodeType="withEffect"'], ['spid="2"', 'spid="3"'], ['name="Title 1"', 'name="Title 9"']]) {
     assert.notDeepEqual(await movesOf(await change(deck, 'ppt/slides/slide1.xml', from, to)), moves, from);
   }
+});
+
+test('선의 두 끝은 뒤집고 돌려도 맞고, 한쪽을 옮기면 다른 쪽은 그대로다', () => {
+  const near = (a: { x: number; y: number }, b: { x: number; y: number }) => assert.ok(Math.hypot(a.x - b.x, a.y - b.y) < 1e-6, JSON.stringify([a, b]));
+  const line = (shapeType: string, more: object) => ({ type: 'connector', id: 'a', x: 10, y: 20, width: 100, height: 40, shapeType, ...more }) as Line;
+  assert.deepEqual(endsOf(line('straightConnector1', { flipVertical: true })), { start: { x: 10, y: 60 }, end: { x: 110, y: 20 } });
+  for (const rotation of [0, 30, 90, 270]) for (const flipHorizontal of [false, true]) for (const kind of ['line', 'bentConnector3', 'curvedConnector3']) {
+    const before = line(kind, { rotation, flipHorizontal });
+    const after = moved(before, 'end', { x: 300, y: -40 });
+    near(endsOf(after).end, { x: 300, y: -40 });
+    near(endsOf(after).start, endsOf(before).start);
+    // 꺾은선은 꺾이는 방향이 바뀌지 않게 각도를 지키고, 곧은 선은 각도를 없앤다.
+    assert.equal(after.rotation, kind === 'line' ? 0 : rotation);
+  }
+  assert.deepEqual([moved(line('line', {}), 'end', { x: 200, y: 20 }).height, isLine(line('line', {})), isLine({ type: 'shape', id: 'b', x: 0, y: 0, width: 1, height: 1, shapeType: 'rect' } as Line)], [0, true, false]);
+});
+
+test('Shift 를 누르면 45도와 정사각형으로 맞춘다', () => {
+  assert.deepEqual(steady({ x: 0, y: 0 }, { x: 100, y: 8 }), { x: 100, y: 0 });
+  const slanted = steady({ x: 0, y: 0 }, { x: -50, y: 60 });
+  assert.ok(Math.abs(slanted.x + slanted.y) < 1e-9 && slanted.y > 0);
+  assert.deepEqual(dragged({ x: 100, y: 100 }, { x: 40, y: 80 }, true), { x: 40, y: 40, width: 60, height: 60 });
+  assert.deepEqual(dragged({ x: 100, y: 100 }, { x: 40, y: 80 }, false), { x: 40, y: 80, width: 60, height: 20 });
+});
+
+test('도형으로 적힌 선은 선을 따라 난 띠만 눌린다', () => {
+  assert.equal(strip({ width: 100, height: 0 } as Line), 'polygon(-9.0px -9.0px, 109.0px -9.0px, 109.0px 9.0px, -9.0px 9.0px)');
+});
+
+test('고를 수 있는 도형은 모두 그릴 수 있고, 이름이 겹치지 않는다', () => {
+  const all = SHAPES.flatMap(([, shapes]) => shapes);
+  assert.equal(new Set(all.map(([name]) => name)).size, all.length);
+  for (const [name, kind] of all) {
+    const made = shapeAt(kind, { x: 400, y: 300 });
+    assert.deepEqual([made.x + made.width / 2, made.y + made.height / 2], [400, 300], name);
+    if (made.type !== 'connector') assert.ok(evaluatePresetShape(kind, 22, 16)?.paths.length, name);
+  }
+  const back = shapeBetween('<bent>', { x: 90, y: 10 }, { x: 10, y: 60 }) as Line;
+  assert.deepEqual([back.type, back.shapeType, back.flipHorizontal, back.shapeStyle?.connectorStartArrow, back.shapeStyle?.connectorEndArrow], ['connector', 'bentConnector3', true, 'triangle', 'triangle']);
+});
+
+test('잇달아 지우고 넣은 것은 한 줄로, 다른 사람이나 떨어진 것은 따로 보인다', () => {
+  const range = (kind: string, from: number, to: number, author = '갑', more = {}) => ({ id: `${from}`, kind, from, to, author, ...more }) as RevisionRange;
+  const sizes = (...ranges: RevisionRange[]) => groupRanges(ranges).map(({ length }) => length);
+  assert.deepEqual(sizes(range('delete', 5, 8), range('insert', 8, 11)), [2]);
+  assert.deepEqual(sizes(range('delete', 5, 8), range('insert', 8, 11, '을')), [1, 1]);
+  assert.deepEqual(sizes(range('insert', 5, 8), range('insert', 10, 11)), [1, 1]);
+  assert.deepEqual(sizes(range('insert', 5, 8), range('paragraphMark', 8, 8), range('insert', 10, 11)), [3]);
+  assert.deepEqual(sizes(range('delete', 5, 8, '갑', { move: 'm' }), range('insert', 8, 11, '갑', { move: 'm' })), [1, 1]);
+  assert.deepEqual(sizes(range('formatChange', 5, 8), range('insert', 8, 11)), [1, 1]);
+});
+
+test('수정내역의 시각은 이 프로그램이 적은 것만 분까지로 고른다', () => {
+  const tag = (author: string, date: string) => `<w:ins w:id="1" w:author="${author}" w:date="${date}"><w:r/></w:ins>`;
+  const local = whenOf({ dateUtc: '2026-12-31T00:50:55.422Z' }).replace(' ', 'T');
+  const own = new Set(['나 & 너']);
+  assert.equal(evenStamps(tag('나 &amp; 너', '2026-12-31T00:50:55.422Z'), own), tag('나 &amp; 너', `${local}:00Z`));
+  for (const kept of [tag('남', '2026-12-31T00:50:55.422Z'), tag('나 &amp; 너', '2026-12-31T00:50:00Z')]) assert.equal(evenStamps(kept, own), kept);
+  assert.equal(whenOf({ date: '2026-12-01T10:20:00Z' }), '2026-12-01 10:20');
+  assert.equal(whenOf({}), '');
+});
+
+test('머리말과 각주의 수정내역을 센다', () => {
+  const revision = (id: string) => ({ runs: [{ revision: { id, author: '갑', kind: 'insert' } }] });
+  assert.equal(countOutside({ blocks: [revision('1')], sections: [{ headers: { default: { blocks: [revision('2'), revision('2')] } } }], footnotes: [{ id: 3, blocks: [revision('4')] }] }), 2);
+  assert.equal(countOutside(undefined), 0);
 });

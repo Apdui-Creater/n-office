@@ -21,6 +21,8 @@ export interface Prefs {
   askBeforeEnd: boolean;
   /** 기본 앱을 다시 고르면 아이콘이 바뀐다고 홈에서 알린다. */
   iconNotice: boolean;
+  /** Word 의 수정내역과 메모에 남길 이름. 비어 있으면 'N-Vkit 사용자' */
+  author: string;
 }
 
 const KEY = 'prefs';
@@ -36,6 +38,7 @@ const DEFAULTS: Prefs = {
   presenter: true,
   askBeforeEnd: false,
   iconNotice: true,
+  author: '',
 };
 
 export function prefs(): Prefs {
