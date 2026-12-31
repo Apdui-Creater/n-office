@@ -9,6 +9,7 @@ import { keepLookOnEnter } from './enter.ts';
 import { followKoreanFonts } from './fonts.ts';
 import { countOutside, openTracks, tidyTracks } from './tracks.ts';
 import { solid } from './spot.ts';
+import { keepInsertions } from './struck.ts';
 import { checkPackage, tally } from './guard.ts';
 
 /** 부품으로 넘기는 Ctrl 단축키. W 는 탭을 닫는다. */
@@ -87,6 +88,7 @@ export class WordEditor implements Editor {
   }
 
   static async open(host: HTMLElement, data: ArrayBuffer | Uint8Array, name: string): Promise<WordEditor> {
+    keepInsertions();
     const binding = mountEditor(host, {
       fileName: name,
       locale: 'ko',

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import JSZip from 'jszip';
+import { history, undo } from 'prosemirror-history';
 import { Schema } from 'prosemirror-model';
 import { EditorState, TextSelection } from 'prosemirror-state';
 import { copyText } from '../src/copy.ts';
@@ -14,9 +15,10 @@ import { blankTable, easeText, followLayout, isBullet, promptOf, withBullets } f
 import { keepSections } from '../src/edit/slide-store.ts';
 import { pageOf, spotOf } from '../src/edit/spot.ts';
 import { evaluatePresetShape } from 'ooxml-core/pptx';
-import type { RevisionRange } from 'ooxml-core/docx/ui';
+import { trackChangesPlugin, type RevisionRange } from 'ooxml-core/docx/ui';
 import { dragged, endsOf, isLine, moved, steady, strip, type Line } from '../src/edit/lines.ts';
 import { SHAPES, shapeAt, shapeBetween } from '../src/edit/shapes.ts';
+import { keepInsertion, keepInsertions } from '../src/edit/struck.ts';
 import { countOutside, evenStamps, groupRanges, inOrder, separateIds, whenOf } from '../src/edit/tracks.ts';
 import { addMoves, movesOf, pivotsOf } from './kept.ts';
 import { checkDocx, isOwn, isXml, measure, neededParts } from '../src/engines/docx-safe.ts';
@@ -411,6 +413,8 @@ test('잇달아 지우고 넣은 것은 한 줄로, 다른 사람이나 떨어�
   assert.deepEqual(sizes(range('delete', 5, 8, '갑', { move: 'm' }), range('insert', 8, 11, '갑', { move: 'm' })), [1, 1]);
   assert.deepEqual(sizes(range('formatChange', 5, 8), range('insert', 8, 11)), [1, 1]);
   assert.deepEqual(sizes(range('formatChange', 5, 6), range('formatChange', 6, 7)), [2]);
+  // 사이에 바꾸지 않은 글이 있으면 묶지 않으므로, 목록에 그 글이 끼어들지 않는다.
+  assert.deepEqual(sizes(range('formatChange', 5, 6), range('formatChange', 9, 11)), [1, 1]);
   // 새로 쓴 글을 굵게 하면 글자마다 둘씩 적힌다.
   const bold = [5, 6, 7].flatMap((at) => [range('formatChange', at, at + 1), range('insert', at, at + 1)]);
   assert.deepEqual(sizes(...bold), [6]);
@@ -441,4 +445,38 @@ test('머리말과 각주의 수정내역을 센다', () => {
   const revision = (id: string) => ({ runs: [{ revision: { id, author: '갑', kind: 'insert' } }] });
   assert.equal(countOutside({ blocks: [revision('1')], sections: [{ headers: { default: { blocks: [revision('2'), revision('2')] } } }], footnotes: [{ id: 3, blocks: [revision('4')] }] }), 2);
   assert.equal(countOutside(undefined), 0);
+});
+
+test('남이 넣은 글을 기록하며 지우면 "지움"과 먼저의 "넣음"을 함께 남기고, 한 번에 되돌린다', () => {
+  const stamp = { attrs: { author: { default: '' }, date: { default: null }, dateUtc: { default: null }, id: { default: '' }, move: { default: null } } };
+  const words = new Schema({
+    nodes: { doc: { content: 'paragraph+' }, paragraph: { content: 'inline*', attrs: { id: { default: null }, markRevision: { default: null } } }, text: { group: 'inline' }, br: { group: 'inline', inline: true, attrs: { format: { default: null } } } },
+    marks: { insertion: stamp, deletion: stamp, runProperties: { attrs: { props: {} } } },
+  });
+  const { insertion, deletion, runProperties } = words.marks;
+  const his = { author: '남', id: '7', date: '2026-12-01T10:00:00Z' };
+  const props = { fontFamilyEastAsia: '바탕' };
+  const doc = words.node('doc', null, [words.node('paragraph', null, [words.text('본문'), words.text('넣은글', [insertion.create(his), runProperties.create({ props })]), words.text('끝')])]);
+  keepInsertions();
+  keepInsertions(); // 문서를 열 때마다 불려도 한 번만 바꾼다.
+  const begin = EditorState.create({ doc, plugins: [history(), trackChangesPlugin(() => '나', () => true)] });
+  const after = begin.apply(begin.tr.delete(2, 7));
+  const parts: unknown[] = [];
+  after.doc.descendants((node) => void (node.isText && parts.push([node.text, node.marks.map(({ type, attrs }) => `${type.name}:${attrs.author ?? ''}`).sort(), node.marks.find(({ type }) => type === runProperties)?.attrs.props])));
+  assert.deepEqual(parts, [
+    ['본', [], undefined],
+    ['문', ['deletion:나'], undefined],
+    ['넣은글', ['deletion:나', 'runProperties:'], { ...props, insertion: { kind: 'insert', ...his } }],
+    ['끝', ['deletion:나'], undefined],
+  ]);
+  let back = after;
+  assert.ok(undo(after, (change) => (back = after.apply(change))));
+  assert.ok(back.doc.eq(doc));
+
+  // 줄 나눔과 그림은 제 속성에 적힌다.
+  const format = (value: object) => JSON.stringify(value);
+  const line = EditorState.create({ doc: words.node('doc', null, [words.node('paragraph', null, [words.node('br', { format: format({ revision: { kind: 'insert', ...his } }) })])]) });
+  const mine = deletion.create({ author: '나', id: '8' });
+  const change = line.tr.addMark(1, 2, mine).setNodeMarkup(1, undefined, { format: format({ revision: { kind: 'delete', author: '나', id: '8' } }) });
+  assert.deepEqual(JSON.parse(keepInsertion(change).doc.nodeAt(1)!.attrs.format), { revision: { kind: 'delete', author: '나', id: '8' }, insertion: { kind: 'insert', ...his } });
 });
