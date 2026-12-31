@@ -195,6 +195,7 @@ export class SlideEditor implements Editor {
       // 찾아 바꾸기 창은 감춘 도구 줄 안에 있어 밖으로 꺼내야 보인다.
       const find = root.querySelector('.pptxv-findreplace');
       if (find) root.querySelector('.pptxv')?.append(find);
+      editor.board.refresh();
       return editor;
     } catch (error) {
       editor.close();

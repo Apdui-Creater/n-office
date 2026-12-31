@@ -63,18 +63,23 @@ export class Board {
     setTimeout(() => this.refresh()); // 부품이 옮긴 자리를 적은 뒤에
   };
 
+  /** 부품은 다시 그릴 때 이 자리를 새로 만들기도 한다. 떼어진 판으로 재면 자리가 틀린다. */
+  private get place(): HTMLElement | null {
+    return this.root.querySelector('.pptxv-stage-wrap');
+  }
+
   private get scale(): number {
-    return this.layer.getBoundingClientRect().width / this.size().width || 1;
+    return (this.place?.getBoundingClientRect().width ?? 0) / this.size().width || 1;
   }
 
   private at({ clientX, clientY }: MouseEvent): Point {
-    const { left, top } = this.layer.getBoundingClientRect();
+    const { left = 0, top = 0 } = this.place?.getBoundingClientRect() ?? {};
     return { x: (clientX - left) / this.scale, y: (clientY - top) / this.scale };
   }
 
   /** 부품이 화면을 다시 그리면 판도 사라지므로 볼 때마다 다시 붙인다. */
   private attach(): boolean {
-    const place = this.root.querySelector('.pptxv-stage-wrap');
+    const { place } = this;
     if (place && this.layer.parentElement !== place) place.append(this.layer);
     return !!place;
   }
@@ -95,7 +100,7 @@ export class Board {
     if (this.look.textContent !== look) this.look.textContent = look;
     const { chosen } = this;
     this.root.querySelector('.pptxv')?.classList.toggle('nv-line', !!chosen);
-    if (this.stop || !this.attach()) return;
+    if (!this.attach() || this.stop) return;
     this.layer.replaceChildren(...(chosen && !this.held ? this.handles(chosen) : []));
   }
 
@@ -159,7 +164,7 @@ export class Board {
       this.stop?.();
       done(event);
     }, { signal });
-    layer.addEventListener('pointercancel', () => this.stop?.(), { signal });
+    for (const kind of ['pointercancel', 'lostpointercapture']) layer.addEventListener(kind, () => this.stop?.(), { signal });
     this.onEscape(signal);
   }
 
@@ -187,7 +192,8 @@ export class Board {
     const other = endsOf(line)[end === 'start' ? 'end' : 'start'];
     const aim = (now: PointerEvent) => {
       const at = this.at(now);
-      const { near, dots } = this.sites(at, line.id);
+      // 도형으로 적힌 선은 다른 도형과 이어지지 않는다.
+      const { near, dots } = line.type === 'connector' ? this.sites(at, line.id) : { near: null, dots: [] };
       return { near, dots, to: near ?? (now.shiftKey ? steady(other, at) : at) };
     };
     let went = false;
@@ -197,13 +203,12 @@ export class Board {
       const { dots, to, near } = aim(now);
       const { left, top } = this.dot('', to).style;
       Object.assign(handle.style, { left, top });
-      handle.classList.toggle('tied', !!near && line.type === 'connector');
+      handle.classList.toggle('tied', !!near);
       this.layer.replaceChildren(this.outline(other, to), ...dots, handle);
     }, (now) => {
       if (!went) return;
       const { near, to } = aim(now);
       const change: Partial<PptxElement> & { shapeStyle?: ShapeStyle } = moved(line, end, to);
-      // 도형으로 적힌 선은 자리만 맞고 이어지지는 않는다.
       if (line.type === 'connector') change.shapeStyle = { ...line.shapeStyle, [end === 'start' ? 'connectorStartConnection' : 'connectorEndConnection']: near && { shapeId: near.shapeId, connectionSiteIndex: near.siteIndex } };
       this.viewer.updateElement(line.id, change);
     });
@@ -225,13 +230,16 @@ export class Board {
   /** 슬라이드에서 끌어 그리기를 기다린다. 누르기만 하면 그 자리에 정해진 크기로 넣는다. */
   draw(kind: string, name: string): void {
     this.stop?.();
+    // 쓰던 글이 있으면 먼저 넣는다. 그리는 도중에 넣으면 부품이 화면을 다시 그려 끊긴다.
+    const at = this.root.activeElement;
+    if (at instanceof HTMLElement && at.isContentEditable) at.blur();
     this.viewer.selectElements([]);
     if (!this.attach()) return this.put(kind);
     const line = drawsLine(kind);
     const { layer } = this;
     const quit = new AbortController();
     const { signal } = quit;
-    const tip = element('span', { className: 'nv-tip' }, `끌어서 ${name}${line ? '을 그으세요' : ' 그리기'} · Shift: ${line ? '가로·세로·45도' : '가로세로 같게'} · Esc: 그만두기`);
+    const tip = element('span', { className: 'nv-tip' }, `끌어서 ${name}${line ? `${(name.charCodeAt(name.length - 1) - 0xac00) % 28 ? '을' : '를'} 그으세요` : ' 그리기'} · Shift: ${line ? '가로·세로·45도' : '가로세로 같게'} · Esc: 그만두기`);
     this.stop = () => {
       quit.abort();
       this.stop = undefined;

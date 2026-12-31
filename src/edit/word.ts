@@ -7,7 +7,7 @@ import { nameDialogs } from './dialogs.ts';
 import type { Editor, EditState, Spot } from './editor.ts';
 import { keepLookOnEnter } from './enter.ts';
 import { followKoreanFonts } from './fonts.ts';
-import { countOutside, tidyTracks } from './tracks.ts';
+import { countOutside, openTracks, tidyTracks } from './tracks.ts';
 import { solid } from './spot.ts';
 import { checkPackage, tally } from './guard.ts';
 
@@ -80,7 +80,10 @@ export class WordEditor implements Editor {
       this.onChange?.(this.state);
     });
     this.stop = () => (unname(), stop(), state.dispose());
-    binding.element.addEventListener('document-change', () => this.onEdit?.());
+    binding.element.addEventListener('document-change', () => {
+      this.changes.refresh(true);
+      this.onEdit?.();
+    });
   }
 
   static async open(host: HTMLElement, data: ArrayBuffer | Uint8Array, name: string): Promise<WordEditor> {
@@ -102,7 +105,7 @@ export class WordEditor implements Editor {
     element.reviewAuthor = authorName();
     const editor = new WordEditor(binding);
     try {
-      await binding.load(data);
+      await binding.load(await openTracks(new Uint8Array(data)));
       binding.setView('print');
       const { view } = element as unknown as { view: EditorView };
       followKoreanFonts(view);

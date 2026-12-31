@@ -20,7 +20,7 @@ const LAYOUTS: Record<string, string> = {
 };
 /** 굵기는 pt 로 고르고, 부품은 96분의 1인치로 셈한다. */
 const WIDTHS = [0.5, 1, 1.5, 2.25, 3, 4.5, 6];
-const DASHES: [string, StrokeDashType][] = [['곧은 선', 'solid'], ['점선', 'sysDot'], ['짧은 줄 점선', 'dash'], ['긴 줄 점선', 'lgDash'], ['줄과 점', 'dashDot']];
+const DASHES: [string, StrokeDashType][] = [['실선', 'solid'], ['점선', 'sysDot'], ['짧은 줄 점선', 'dash'], ['긴 줄 점선', 'lgDash'], ['줄과 점', 'dashDot']];
 const HEADS: [string, ConnectorArrowType, ConnectorArrowType][] = [['화살표 없음', 'none', 'none'], ['끝에 화살표', 'none', 'triangle'], ['시작에 화살표', 'triangle', 'none'], ['양쪽 화살표', 'triangle', 'triangle'], ['끝에 동그라미', 'none', 'oval']];
 const TABLES: [columns: number, rows: number][] = [[2, 2], [2, 4], [3, 3], [3, 5], [4, 4], [4, 6], [5, 5], [6, 8]];
 

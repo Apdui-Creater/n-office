@@ -16,6 +16,7 @@ export class WordBar extends Toolbar {
   constructor(host: HTMLElement, controls: Controls, changes: ChangesPane, back: () => void) {
     super(back);
     this.controls = controls;
+    const track = this.deed({ type: 'review', key: 'trackChanges' }, true);
     this.fill(
       host,
       this.styles(),
@@ -49,7 +50,7 @@ export class WordBar extends Toolbar {
         this.press('replace', '찾아 바꾸기 (Ctrl+H)', this.searching(), '찾아 바꾸기', true),
       ),
       this.group(
-        this.press('track', '켜면 지금부터 고치는 것을 누가 언제 바꾸었는지 기록합니다', this.deed({ type: 'review', key: 'trackChanges' }, true), '변경 기록'),
+        this.press('track', '켜면 지금부터 고치는 것을 누가 언제 바꾸었는지 기록합니다', { ...track, run: () => (track.run(), track.pressed!() && changes.begin()) }, '변경 기록'),
         this.press('changes', '수정내역을 보고 적용하거나 버리기', { run: () => changes.toggle(), enabled: () => true, pressed: () => changes.shown }, '수정내역', true),
       ),
     );

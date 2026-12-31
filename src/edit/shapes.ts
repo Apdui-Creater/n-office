@@ -1,4 +1,4 @@
-import { createConnectorElement, createShapeElement, evaluatePresetShape, type PptxElement } from 'ooxml-core/pptx';
+import { createConnectorElement, createShapeElement, evaluatePresetShape, type PptxElement, type ShapePptxElement } from 'ooxml-core/pptx';
 import { between, dragged, steady, type Point } from './lines.ts';
 
 /** 넣을 수 있는 도형. 선은 `선/꺾임/화살표` 로 적는다. */
@@ -54,7 +54,14 @@ const SIZE = { width: 200, height: 150 };
 /** 두 점 사이에 그린 도형 */
 export function shapeBetween(kind: string, from: Point, to: Point, even = false): PptxElement {
   const line = lineOf(kind);
-  if (!line) return createShapeElement(kind, dragged(from, to, even));
+  if (!line) {
+    const made = createShapeElement(kind, dragged(from, to, even)) as ShapePptxElement;
+    // 괄호는 선만 있는 도형이다. 칠한 도형에는 PowerPoint 처럼 흰 글씨를 한가운데에 쓴다.
+    const open = /Brace|Bracket/.test(kind);
+    if (open) made.shapeStyle = { fillMode: 'none', fillColor: 'transparent', strokeColor: '#404040', strokeWidth: 2 };
+    made.textStyle = { color: open ? '#000000' : '#ffffff', align: 'center', vAlign: 'middle' };
+    return made;
+  }
   const { rotation: _, ...box } = between(from, even ? steady(from, to) : to);
   return createConnectorElement({ ...line, ...box, stroke: { color: '#404040', width: 2 } });
 }

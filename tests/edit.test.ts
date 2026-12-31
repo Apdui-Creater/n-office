@@ -17,7 +17,7 @@ import { evaluatePresetShape } from 'ooxml-core/pptx';
 import type { RevisionRange } from 'ooxml-core/docx/ui';
 import { dragged, endsOf, isLine, moved, steady, strip, type Line } from '../src/edit/lines.ts';
 import { SHAPES, shapeAt, shapeBetween } from '../src/edit/shapes.ts';
-import { countOutside, evenStamps, groupRanges, whenOf } from '../src/edit/tracks.ts';
+import { countOutside, evenStamps, groupRanges, inOrder, separateIds, whenOf } from '../src/edit/tracks.ts';
 import { addMoves, movesOf, pivotsOf } from './kept.ts';
 import { checkDocx, isOwn, isXml, measure, neededParts } from '../src/engines/docx-safe.ts';
 
@@ -410,6 +410,13 @@ test('잇달아 지우고 넣은 것은 한 줄로, 다른 사람이나 떨어�
   assert.deepEqual(sizes(range('insert', 5, 8), range('paragraphMark', 8, 8), range('insert', 10, 11)), [3]);
   assert.deepEqual(sizes(range('delete', 5, 8, '갑', { move: 'm' }), range('insert', 8, 11, '갑', { move: 'm' })), [1, 1]);
   assert.deepEqual(sizes(range('formatChange', 5, 8), range('insert', 8, 11)), [1, 1]);
+  assert.deepEqual(sizes(range('formatChange', 5, 6), range('formatChange', 6, 7)), [2]);
+  // 새로 쓴 글을 굵게 하면 글자마다 둘씩 적힌다.
+  const bold = [5, 6, 7].flatMap((at) => [range('formatChange', at, at + 1), range('insert', at, at + 1)]);
+  assert.deepEqual(sizes(...bold), [6]);
+  assert.deepEqual(sizes(range('formatChange', 5, 6, '을'), range('insert', 5, 6)), [1, 1]);
+  // 글을 없애기 전에 모양부터, 나머지는 뒤에서부터
+  assert.deepEqual(inOrder(bold).map(({ kind, from }) => `${kind[0]}${from}`), ['f5', 'f6', 'f7', 'i7', 'i6', 'i5']);
 });
 
 test('수정내역의 시각은 이 프로그램이 적은 것만 분까지로 고른다', () => {
@@ -417,9 +424,17 @@ test('수정내역의 시각은 이 프로그램이 적은 것만 분까지로 �
   const local = whenOf({ dateUtc: '2026-12-31T00:50:55.422Z' }).replace(' ', 'T');
   const own = new Set(['나 & 너']);
   assert.equal(evenStamps(tag('나 &amp; 너', '2026-12-31T00:50:55.422Z'), own), tag('나 &amp; 너', `${local}:00Z`));
+  const both = `<w:ins w:id="1" w:author="나 &amp; 너" w:date="2026-12-31T00:50:55.422Z" xmlns:w16du="http://x" w16du:dateUtc="2026-12-31T00:50:55.422Z"/>`;
+  assert.equal(evenStamps(both, own), `<w:ins w:id="1" w:author="나 &amp; 너" w:date="${local}:00Z"/>`);
   for (const kept of [tag('남', '2026-12-31T00:50:55.422Z'), tag('나 &amp; 너', '2026-12-31T00:50:00Z')]) assert.equal(evenStamps(kept, own), kept);
   assert.equal(whenOf({ date: '2026-12-01T10:20:00Z' }), '2026-12-01 10:20');
   assert.equal(whenOf({}), '');
+});
+
+test('번호가 겹친 수정내역에만 새 번호를 준다', () => {
+  const doc = (...ids: number[]) => ids.map((id) => `<w:ins w:id="${id}" w:author="갑"><w:r/></w:ins>`).join('') + '<w:bookmarkStart w:id="7"/>';
+  assert.equal(separateIds(doc(0, 0, 3, 0)), doc(0, 8, 3, 9));
+  assert.equal(separateIds(doc(1, 2)), doc(1, 2));
 });
 
 test('머리말과 각주의 수정내역을 센다', () => {
