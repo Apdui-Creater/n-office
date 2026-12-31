@@ -705,6 +705,11 @@ async function editWord(home: Target): Promise<void> {
   await save(target);
   const tracked = await bodyOf(file);
   check(/<w:ins [^>]*w:author="N-Vkit 사용자"[^>]*w:date="[^".]*:00Z"/.test(tracked), '기록한 것을 Word 의 수정내역으로 저장', tracked.match(/<w:ins [^>]*>/)?.[0]);
+  // [다음]으로 고른 뒤 친 글은 고른 자리에 들어가야 한다.
+  await evaluate(target, `document.querySelector('.edit-changes button[title^="뒤에 있는"]').click()`);
+  await type(target, '남길 글둘');
+  const retyped = await until('고른 자리에 친 글', async () => ((texts) => (texts.some((each) => each.includes('글둘')) ? texts : undefined))(await evaluate<string[]>(target, `[...document.querySelectorAll('.change-card ins')].map((each) => each.textContent)`)));
+  check(retyped.length === 1 && retyped[0] === '남길 글둘', '[다음]으로 고른 자리에 이어서 친 글이 들어감', retyped);
   await evaluate(target, `${card}.querySelector('button[title^="이 수정을 버"]').click()`);
   await until('버린 뒤', async () => (await evaluate<boolean>(target, `!${card}`)) || undefined);
   await save(target);

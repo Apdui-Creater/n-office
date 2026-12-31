@@ -52,7 +52,7 @@ export function listChanges(doc: Node): Change[] {
     const [removed, added] = [written('delete'), written('insert')];
     const kinds = new Set(ranges.map((range) => range.kind));
     const kind = first.move ? (first.kind === 'delete' ? '옮겨 감' : '옮겨 옴') : first.rowPos !== undefined ? `표의 줄 ${KINDS[first.kind]}` : kinds.has('delete') && kinds.has('insert') ? '바꿈' : KINDS[kinds.has('insert') ? 'insert' : kinds.has('delete') ? 'delete' : first.kind];
-    const plain = removed || added ? '' : doc.textBetween(Math.max(0, first.paragraphPos ?? first.from), first.to, ' ', ' ').trim();
+    const plain = removed || added ? '' : doc.textBetween(Math.max(0, first.paragraphPos ?? first.from), Math.max(...ranges.map(({ to }) => to)), ' ', ' ').trim();
     return { ranges, kind, author: first.author || '이름 없음', when: stampOf(doc, first), removed, added: added || plain };
   });
 }
@@ -259,6 +259,8 @@ export class ChangesPane {
     const kind = selection.constructor as unknown as { between?(from: unknown, to: unknown): typeof selection; near(at: unknown): typeof selection };
     const [from, to] = [doc.resolve(ranges[0].from), doc.resolve(Math.min(doc.content.size, ranges.at(-1)!.to))];
     view.dispatch(tr.setSelection(kind.between ? kind.between(from, to) : kind.near(from)).scrollIntoView());
+    // 목록에 초점이 있으면 고른 자리가 브라우저에 전해지지 않아, 이어서 친 글이 앞서 있던 자리에 들어간다.
+    view.focus();
     this.last = change;
     this.lastAt = view.state.selection.from;
     this.deck.back();

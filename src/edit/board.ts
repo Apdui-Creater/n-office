@@ -9,7 +9,7 @@ import { drawsLine, shapeAt, shapeBetween } from './shapes.ts';
 export const BOARD_LOOK = `
   .pptxv:focus-visible { outline: none !important; }
   .pptxv-connector-endpoints { display: none !important; }
-  .pptxv.nv-line .pptxv-sel-box { visibility: hidden; }
+  .pptxv.nv-line .pptxv-sel-box { visibility: hidden; transition: none !important; }
   .pptxv.nv-line .pptxv-sel-box .pptxv-adjust-handle { visibility: visible; }
   .nv-board { position: absolute; inset: 0; z-index: 59; pointer-events: none; }
   .nv-board.drawing { pointer-events: auto; cursor: crosshair; touch-action: none; }
